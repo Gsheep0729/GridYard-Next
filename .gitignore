@@ -1,0 +1,42 @@
+# Rust & Cargo
+/target/
+**/*.rs.bk
+*.pdb
+
+# Node / TypeScript / Web UI
+node_modules/
+dist/
+.vite/
+apps/web-ui/dist/
+*.tsbuildinfo
+
+# Tauri / Electron / Packaging outputs
+apps/desktop-tauri/src-tauri/target/
+apps/desktop-tauri/src-tauri/gen/schemas/
+*.AppImage
+*.deb
+*.rpm
+*.dmg
+*.msi
+*.exe
+*.nsis
+
+# Local drafts, environment, and secrets
+*.local.md
+.env
+.env.*
+!.env.example
+
+# Phase 0 raw local captures (keep only sanitized summaries in repo)
+docs/phase0/results/*.pcap
+docs/phase0/results/*.pcapng
+docs/phase0/results/*.log
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
