@@ -1,0 +1,10 @@
+{
+  "browserBackends": [
+    "iab"
+  ],
+  "target": "https://127.0.0.1:37623/",
+  "observed": "ERR_CERT_AUTHORITY_INVALID",
+  "realChrome": false,
+  "realFirefox": false,
+  "phone": false
+}

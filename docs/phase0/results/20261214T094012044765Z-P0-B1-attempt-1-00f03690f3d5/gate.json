@@ -1,0 +1,27 @@
+{
+  "item": "P0-B1",
+  "state": "Blocked",
+  "platform": "linux/x86_64",
+  "metrics": {
+    "reason": "Tauri 2 Linux host source absent; environment inventory recorded"
+  },
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/host-inventory.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/invocation.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/20261214T094012060634Z-independent-check-288eed0247d5",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/20261214T094012060634Z-independent-check-288eed0247d5/command.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/20261214T094012060634Z-independent-check-288eed0247d5/exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/20261214T094012060634Z-independent-check-288eed0247d5/stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/20261214T094012060634Z-independent-check-288eed0247d5/stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/gate.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/wrapper-exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/wrapper-stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T094012044765Z-P0-B1-attempt-1-00f03690f3d5/wrapper-stderr.log"
+  ],
+  "notCovered": [
+    "X11/Wayland IME behavior",
+    "ksni tray",
+    "Nautilus/Dolphin drag and drop",
+    "deb/rpm/AppImage clean machine packaging"
+  ]
+}

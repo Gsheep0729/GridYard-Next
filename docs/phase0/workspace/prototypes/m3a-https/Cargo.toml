@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "p0-m3a-https"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+members = ["."]
+resolver = "3"
+
+[dependencies]
+axum = { version = "=0.8.8", features = ["ws"] }
+futures-util = { version = "=0.3.34", features = ["sink"] }
+rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
+ring = "=0.17.14"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.149"
+sha2 = "=0.10.9"
+tokio = { version = "=1.54.1", features = ["fs", "io-util", "io-std", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+tokio-util = { version = "=0.7.20", features = ["rt"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[[bin]]
+name = "p0-m3a-server"
+path = "src/server.rs"
+
+[[bin]]
+name = "p0-m3a-client"
+path = "src/client.rs"

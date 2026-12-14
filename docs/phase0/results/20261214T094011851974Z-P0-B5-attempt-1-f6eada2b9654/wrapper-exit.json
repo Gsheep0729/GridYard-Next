@@ -1,0 +1,25 @@
+{
+  "startedAt": "2026-12-14T09:40:11.852351+00:00",
+  "endedAt": "2026-12-14T09:40:11.999661+00:00",
+  "durationSeconds": 0.147305,
+  "exitCode": 10,
+  "lifecycle": {
+    "ownerPid": 80729,
+    "leaseId": "326e6437dfad4aea842730fec41795d5",
+    "depth": 0,
+    "group": {
+      "pid": 80730,
+      "ppid": 80729,
+      "pgid": 80730,
+      "sid": 80730,
+      "start": 1312105,
+      "state": "S"
+    },
+    "signalReceived": null,
+    "cancelReason": null,
+    "graceSeconds": 30,
+    "signalEvents": [],
+    "adoptedExits": [],
+    "cleanupErrors": []
+  }
+}

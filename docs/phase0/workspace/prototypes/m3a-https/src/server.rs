@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#![forbid(unsafe_code)]
+
+use axum::{
+    body::Body,
+    extract::{ConnectInfo, DefaultBodyLimit, Request, State, WebSocketUpgrade, ws::Message},
+    http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use futures_util::{SinkExt, StreamExt};
+use p0_m3a_https::{Error, Result, Ready, Secrets, ACK, arguments, constant_eq, hex, invalid,
+    json_private, new_secrets, private_new_dir, random_hex, required, write_private};
+use rcgen::generate_simple_self_signed;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{fs::File, io::{self, Write}, net::SocketAddr, path::PathBuf,
+    sync::{Arc, Mutex}, time::{Duration, Instant}};
+use tokio::{net::TcpListener, sync::{mpsc, oneshot, watch, Semaphore}};
+use tokio_rustls::{TlsAcceptor, server::TlsStream};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+struct TlsListener { tcp: TcpListener, tls: TlsAcceptor }
+impl axum::serve::Listener for TlsListener {
+    type Io = TlsStream<tokio::net::TcpStream>;
+    type Addr = SocketAddr;
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.tcp.accept().await {
+                Ok((tcp, peer)) => {
+                    match tokio::time::timeout(Duration::from_secs(5), self.tls.accept(tcp)).await {
+                        Ok(Ok(tls)) => return (tls, peer),
+                        _ => eprintln!("TLS handshake rejected or timed out"),
+                    }
+                }
+                Err(_) => { eprintln!("TCP accept failed"); tokio::time::sleep(Duration::from_millis(100)).await; }
+            }
+        }
+    }
+    fn local_addr(&self) -> io::Result<SocketAddr> { self.tcp.local_addr() }
+}
+
+#[derive(Clone)]
+struct Peer(SocketAddr);
+impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TlsListener>> for Peer {
+    fn connect_info(stream: axum::serve::IncomingStream<'_, TlsListener>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
+struct Auth { secrets: Secrets, failures: u8, locked_until: Option<Instant> }
+impl Auth {
+    fn locked(&self) -> bool { self.locked_until.is_some_and(|until| Instant::now() < until) }
+    fn authorized(&self, token: &str) -> bool { !self.locked() && constant_eq(token, &self.secrets.token) }
+}
+struct CompatCommand { enabled: bool, reply: oneshot::Sender<std::result::Result<Option<SocketAddr>, ()>> }
+struct App {
+    auth: Mutex<Auth>,
+    secrets_file: PathBuf,
+    uploads: PathBuf,
+    upload_slot: Arc<Semaphore>,
+    generation: watch::Sender<u64>,
+    shutdown: CancellationToken,
+    tracker: TaskTracker,
+    compat: mpsc::Sender<CompatCommand>,
+    fingerprint: String,
+}
+#[derive(Clone)]
+struct Boundary { host: String, origin: String }
+
+fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut all = headers.get_all(name).iter();
+    let first = all.next()?.to_str().ok()?;
+    if all.next().is_some() { return None; }
+    Some(first)
+}
+
+async fn boundary(State(bound): State<Boundary>, request: Request, next: Next) -> Response {
+    let valid_host = single_header(request.headers(), "host") == Some(bound.host.as_str());
+    let origin_present = request.headers().contains_key("origin");
+    let valid_origin = !origin_present || single_header(request.headers(), "origin") == Some(bound.origin.as_str());
+    let is_ws = request.uri().path() == "/ws";
+    if !valid_host || !valid_origin || ((is_ws || request.method() == axum::http::Method::POST) && !origin_present) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    response.headers_mut().insert("x-content-type-options", header::HeaderValue::from_static("nosniff"));
+    response
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    single_header(headers, "authorization")?.strip_prefix("Bearer ")
+}
+fn authorized(app: &App, token: &str) -> std::result::Result<bool, StatusCode> {
+    Ok(app.auth.lock().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.authorized(token))
+}
+
+// 六位 PIN 请求只容许十进制 ASCII；错误响应从不回显输入或秘密。
+async fn pin(State(app): State<Arc<App>>, body: String) -> Response {
+    if body.len() != 6 || !body.bytes().all(|v| v.is_ascii_digit()) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let result = (|| -> Result<Response> {
+        let mut auth = app.auth.lock().map_err(|_| invalid("auth mutex poisoned"))?;
+        if auth.locked() { return Ok(StatusCode::LOCKED.into_response()); }
+        if auth.locked_until.take().is_some() { auth.failures = 0; }
+        if constant_eq(&body, &auth.secrets.pin) {
+            auth.failures = 0;
+            // 消费一次性 PIN，已发令牌在下一次锁定时失效。
+            let mut next = new_secrets(auth.secrets.generation)?;
+            while next.pin == auth.secrets.pin { next = new_secrets(auth.secrets.generation)?; }
+            auth.secrets.pin = next.pin;
+            json_private(&app.secrets_file, &auth.secrets)?;
+            return Ok(Json(json!({"token": auth.secrets.token, "generation": auth.secrets.generation})).into_response());
+        }
+        auth.failures += 1;
+        if auth.failures == 5 {
+            let generation = auth.secrets.generation.checked_add(1).ok_or_else(|| invalid("generation overflow"))?;
+            // 先内存失效旧令牌，再持久化；磁盘失败也不会放行旧令牌。
+            auth.locked_until = Some(Instant::now() + Duration::from_secs(60));
+            auth.secrets = new_secrets(generation)?;
+            app.generation.send_replace(generation);
+            json_private(&app.secrets_file, &auth.secrets)?;
+            Ok(StatusCode::LOCKED.into_response())
+        } else { Ok(StatusCode::UNAUTHORIZED.into_response()) }
+    })();
+    match result { Ok(reply) => reply, Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response() }
+}
+
+async fn token_check(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    match bearer(&headers).map(|token| authorized(&app, token)) {
+        Some(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
+        Some(Err(status)) => status.into_response(),
+        _ => StatusCode::FORBIDDEN.into_response(),
+    }
+}
+
+// 先关闭唯一拥有的真实 File，再 unlink；即使处理 future 被取消，Drop 仍执行相同清理。
+struct Part { file: Option<File>, path: PathBuf }
+impl Part {
+    fn remove(&mut self) -> Result<()> {
+        drop(self.file.take());
+        match std::fs::remove_file(&self.path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+impl Drop for Part {
+    fn drop(&mut self) { if self.remove().is_err() { eprintln!("part cleanup failed"); } }
+}
+
+async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Response {
+    let token = match bearer(&headers) { Some(value) => value, None => return StatusCode::FORBIDDEN.into_response() };
+    if !matches!(authorized(&app, token), Ok(true)) { return StatusCode::FORBIDDEN.into_response(); }
+    let _slot = match Arc::clone(&app.upload_slot).try_acquire_owned() {
+        Ok(slot) => slot, Err(_) => return StatusCode::TOO_MANY_REQUESTS.into_response(),
+    };
+    let length = match single_header(&headers, "content-length").and_then(|value| value.parse::<u64>().ok()) {
+        Some(value) if (1..=4_000_000_000).contains(&value) => value,
+        _ => return StatusCode::LENGTH_REQUIRED.into_response(),
+    };
+    let outcome = stream_to_disk(&app, token, length, body).await;
+    match outcome {
+        Ok(value) => Json(value).into_response(),
+        Err(_) => StatusCode::BAD_REQUEST.into_response(),
+    }
+}
+
+async fn stream_to_disk(app: &App, token: &str, length: u64, body: Body) -> Result<serde_json::Value> {
+    let id = random_hex()?;
+    let path = app.uploads.join(format!("{id}.part"));
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+    let mut part = Part { file: Some(file), path };
+    let mut body = body.into_data_stream();
+    let mut hash = Sha256::new();
+    let mut bytes = 0u64;
+    loop {
+        let next = tokio::select! {
+            _ = app.shutdown.cancelled() => return Err(invalid("server shutting down")),
+            data = body.next() => data,
+        };
+        let Some(chunk) = next else { break; };
+        let chunk = chunk?;
+        if !authorized(app, token).map_err(|_| invalid("auth state unavailable"))? {
+            return Err(invalid("token revoked"));
+        }
+        bytes = bytes.checked_add(u64::try_from(chunk.len())?).ok_or_else(|| invalid("length overflow"))?;
+        if bytes > length { return Err(invalid("excess body")); }
+        // 单个网络 chunk 的同步写在可阻塞区，File 始终由 Part 独占，不留下 detached 文件 IO。
+        tokio::task::block_in_place(|| -> Result<()> {
+            part.file.as_mut().ok_or_else(|| invalid("closed file"))?.write_all(&chunk)?;
+            hash.update(&chunk);
+            Ok(())
+        })?;
+    }
+    if bytes != length { return Err(invalid("incomplete body")); }
+    tokio::task::block_in_place(|| -> Result<()> {
+        part.file.as_mut().ok_or_else(|| invalid("closed file"))?.sync_all()?;
+        Ok(())
+    })?;
+    drop(part.file.take());
+    let destination = app.uploads.join(format!("{id}.bin"));
+    let auth = app.auth.lock().map_err(|_| invalid("auth state unavailable"))?;
+    if !auth.authorized(token) { return Err(invalid("token revoked before publish")); }
+    std::fs::hard_link(&part.path, &destination)?;
+    part.remove()?;
+    Ok(json!({"bytes":bytes, "sha256":hex(&hash.finalize()), "file":destination}))
+}
+
+async fn websocket(State(app): State<Arc<App>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    let protocols = match single_header(&headers, "sec-websocket-protocol") {
+        Some(value) => value.split(',').map(str::trim).collect::<Vec<_>>(),
+        None => return StatusCode::FORBIDDEN.into_response(),
+    };
+    let token = protocols.iter().find_map(|v| v.strip_prefix("p0-token."));
+    let Some(token) = token else { return StatusCode::FORBIDDEN.into_response(); };
+    if !protocols.contains(&"p0") || !matches!(authorized(&app, token), Ok(true)) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let token = token.to_owned();
+    let tracker = app.tracker.clone();
+    ws.protocols(["p0"]).max_message_size(4096).on_upgrade(move |mut socket| async move {
+        let _guard = tracker.token();
+        let mut changed = app.generation.subscribe();
+        loop {
+            let message = tokio::select! {
+                _ = app.shutdown.cancelled() => break,
+                _ = changed.changed() => break,
+                incoming = socket.recv() => incoming,
+            };
+            if !matches!(authorized(&app, &token), Ok(true)) { break; }
+            match message {
+                Some(Ok(Message::Text(value))) => {
+                    if socket.send(Message::Text(value)).await.is_err() { break; }
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            }
+        }
+        let _closed = tokio::time::timeout(Duration::from_millis(100), socket.close()).await;
+    }).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompatInput { enabled: bool, acknowledgement: String }
+async fn compat(State(app): State<Arc<App>>, ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
+    headers: HeaderMap, Json(input): Json<CompatInput>) -> Response {
+    if !peer.ip().is_loopback() || !matches!(bearer(&headers).map(|value| authorized(&app, value)), Some(Ok(true))) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if input.enabled && input.acknowledgement != ACK { return StatusCode::FORBIDDEN.into_response(); }
+    let (reply, result) = oneshot::channel();
+    if app.compat.send(CompatCommand { enabled: input.enabled, reply }).await.is_err() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    match result.await {
+        Ok(Ok(address)) => Json(json!({"http_address":address,"enabled":address.is_some()})).into_response(),
+        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn index(State(app): State<Arc<App>>) -> Html<String> {
+    Html(include_str!("../panel.html").replace("FINGERPRINT_PLACEHOLDER", &app.fingerprint))
+}
+fn router(app: Arc<App>, bound: Boundary) -> Router {
+    let mut routes = Router::new();
+    if bound.origin.starts_with("https://") {
+        routes = routes.route("/compat", post(compat));
+    }
+    routes.route("/panel.js", get(|| async {
+        ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], include_str!("../panel.js"))
+    })).route("/", get(index)).route("/health", get(|| async { "p0-m3a-https" }))
+        .route("/pin", post(pin)).route("/authorized", get(token_check))
+        .route("/upload", post(upload).layer(DefaultBodyLimit::disable()))
+        .route("/ws", get(websocket))
+        .layer(DefaultBodyLimit::max(1024))
+        .layer(middleware::from_fn_with_state(bound, boundary)).with_state(app)
+}
+
+async fn stop_http(active: &mut Option<(CancellationToken, tokio::task::JoinHandle<io::Result<()>>)>) -> Result<()> {
+    if let Some((stop, mut task)) = active.take() {
+        stop.cancel();
+        match tokio::time::timeout(Duration::from_secs(2), &mut task).await {
+            Ok(joined) => { joined??; }
+            Err(_) => { task.abort(); let _joined = task.await; return Err(invalid("HTTP shutdown timeout")); }
+        }
+    }
+    Ok(())
+}
+async fn http_manager(app: Arc<App>, mut commands: mpsc::Receiver<CompatCommand>,
+    mut ready: Ready, ready_file: PathBuf, requested: SocketAddr) -> Result<()> {
+    let mut active = None;
+    loop {
+        let command = tokio::select! {
+            _ = app.shutdown.cancelled() => break,
+            command = commands.recv() => match command { Some(command) => command, None => break },
+        };
+        let result = async {
+            if command.enabled && active.is_none() {
+                let listener = TcpListener::bind(requested).await?;
+                let address = listener.local_addr()?;
+                let bound = Boundary { host: address.to_string(), origin: format!("http://{address}") };
+                let stop = CancellationToken::new();
+                let signal = stop.clone();
+                let serve = axum::serve(listener, router(Arc::clone(&app), bound).into_make_service_with_connect_info::<SocketAddr>())
+                    .with_graceful_shutdown(signal.cancelled_owned());
+                active = Some((stop, app.tracker.spawn(async move { serve.await })));
+                ready.http_enabled = true;
+                ready.http_address = Some(address);
+            } else if !command.enabled {
+                stop_http(&mut active).await?;
+                ready.http_enabled = false;
+                ready.http_address = None;
+            }
+            json_private(&ready_file, &ready)?;
+            Ok::<_, Error>(ready.http_address)
+        }.await;
+        let _sent = command.reply.send(result.map_err(|_| ()));
+    }
+    stop_http(&mut active).await
+}
+
+async fn signal() -> Result<()> {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! { signal = tokio::signal::ctrl_c() => { signal?; }, _ = term.recv() => {} }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await?;
+    Ok(())
+}
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
+async fn main() -> Result<()> {
+    let args = arguments()?;
+    if args.keys().any(|key| !["--work-dir", "--address", "--http-address"].contains(&key.as_str())) {
+        return Err(invalid("unknown server argument"));
+    }
+    let work = PathBuf::from(required(&args, "--work-dir")?);
+    private_new_dir(&work)?;
+    let requested: SocketAddr = args.get("--address").map(String::as_str).unwrap_or("127.0.0.1:0").parse()?;
+    let http_address: SocketAddr = args.get("--http-address").map(String::as_str).unwrap_or("127.0.0.1:0").parse()?;
+    if requested.ip().is_unspecified() || !http_address.ip().is_loopback() {
+        return Err(invalid("no wildcard binding; HTTP compatibility limited to loopback"));
+    }
+    // bind 成功证明该 IP 属于本机；没有扫描或向未知端点建连。
+    let tcp = TcpListener::bind(requested).await?;
+    let address = tcp.local_addr()?;
+    let certified = generate_simple_self_signed(vec!["localhost".to_owned(), "127.0.0.1".to_owned(), "::1".to_owned(), address.ip().to_string()])?;
+    let der = certified.cert.der().to_vec();
+    let fingerprint = hex(&Sha256::digest(&der));
+    let certificate = work.join("certificate.der");
+    write_private(&certificate, &der)?;
+    let key = certified.key_pair.serialize_der();
+    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()?.with_no_client_auth()
+        .with_single_cert(vec![CertificateDer::from(der)], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)))?;
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let uploads = work.join("uploads");
+    std::fs::create_dir(&uploads)?;
+    let secrets_file = work.join("secrets.json");
+    let secrets = new_secrets(0)?;
+    json_private(&secrets_file, &secrets)?;
+    let (generation, _) = watch::channel(0);
+    let (compat, commands) = mpsc::channel(1);
+    let shutdown = CancellationToken::new();
+    let tracker = TaskTracker::new();
+    let app = Arc::new(App { auth: Mutex::new(Auth { secrets, failures: 0, locked_until: None }),
+        secrets_file: secrets_file.clone(), uploads: uploads.clone(), upload_slot: Arc::new(Semaphore::new(1)),
+        generation, shutdown: shutdown.clone(), tracker: tracker.clone(), compat, fingerprint: fingerprint.clone() });
+    let origin = format!("https://{address}");
+    let ready = Ready { pid: std::process::id(), address, origin: origin.clone(), host: address.to_string(),
+        fingerprint_sha256_der: fingerprint, certificate, uploads, secrets: secrets_file,
+        http_enabled: false, http_address: None };
+    let ready_file = work.join("ready.json");
+    json_private(&ready_file, &ready)?;
+    // 这是宿主侧核对页，和经网络返回的页面严格区分；页内不包含 PIN、token 或私钥。
+    let owner = format!("<!doctype html><meta charset=utf-8><title>P0 本机证书</title><h1>仅 Phase 0 核对</h1><p>DER SHA-256（完整64位小写）</p><code>{}</code><p><a href=\"{}\">打开验证面板</a></p><p style=\"color:red\">HTTP兼容默认关闭。仅面板显式确认后启用；明文无防篡改加密，非 Secure Context。</p>", ready.fingerprint_sha256_der, ready.origin);
+    write_private(&work.join("owner-panel.html"), owner.as_bytes())?;
+    let http_app = Arc::clone(&app);
+    let http = tracker.spawn(http_manager(http_app, commands, ready.clone(), ready_file, http_address));
+    let listener = TlsListener { tcp, tls: TlsAcceptor::from(Arc::new(config)) };
+    let service = router(app, Boundary { host: ready.host.clone(), origin });
+    let serve = axum::serve(listener, service.into_make_service_with_connect_info::<Peer>())
+        .with_graceful_shutdown(shutdown.clone().cancelled_owned());
+    let mut https = tracker.spawn(async move { serve.await });
+    println!("{}", json!({"event":"ready", "pid":ready.pid, "ready_file":work.join("ready.json"),
+        "fingerprint_sha256_der":ready.fingerprint_sha256_der, "http_enabled":false}));
+    let early = tokio::select! {
+        outcome = &mut https => Some(outcome),
+        outcome = signal() => { outcome?; None },
+    };
+    shutdown.cancel();
+    if let Some(outcome) = early { outcome??; } else {
+        tokio::time::timeout(Duration::from_secs(5), &mut https).await.map_err(|_| invalid("HTTPS drain timeout"))???;
+    }
+    http.await??;
+    tracker.close();
+    tokio::time::timeout(Duration::from_secs(5), tracker.wait()).await.map_err(|_| invalid("task drain timeout"))?;
+    println!("{}", json!({"event":"stopped", "tasks":tracker.len()}));
+    Ok(())
+}

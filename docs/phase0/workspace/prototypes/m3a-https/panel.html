@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><title>P0 HTTPS 验证面板（非产品）</title>
+<style>body{font:16px sans-serif;max-width:850px;margin:2rem auto}code{overflow-wrap:anywhere}label{display:block;margin:1rem 0}input[type=text]{width:95%}.danger{color:#b00020;border:2px solid #b00020;padding:1rem}button{margin:.4rem}pre{white-space:pre-wrap}</style>
+<h1>Phase 0 HTTPS / 浏览器最小验证面板</h1>
+<p>非产品 UI。先在浏览器证书详情看完整 DER SHA-256，再和本机独立 owner-panel.html 对照。看不到完整指纹则 B4 为 Blocked，不输入 PIN。</p>
+<p>当前门户声明指纹（不独立构成可信依据）：<code id="expected">FINGERPRINT_PLACEHOLDER</code></p>
+<label>从本机独立核对页抄录的完整 64 位小写指纹<input id="trusted" type="text" maxlength="64" autocomplete="off"></label>
+<label>浏览器证书详情的完整 64 位小写指纹<input id="observed" type="text" maxlength="64" autocomplete="off"></label>
+<button id="verify">核对后解锁 PIN</button><p id="trust-status">尚未核对，禁止 PIN / 上传</p>
+<p id="secure"></p>
+<fieldset id="operations" disabled><legend>仅指纹核对后操作</legend>
+<label>本轮六位 PIN<input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label><button id="login">提交 PIN</button>
+<label>流式浏览器上传<input id="file" type="file"></label><button id="upload">上传</button><button id="cancel">主动取消</button>
+<button id="websocket">WebSocket 回声</button><button id="clipboard">复制非秘密测试文本</button>
+<div class="danger">HTTP 兼容默认关闭！明文无防篡改加密，非 Secure Context；仅本机回环验证，不可当作可信 HTTPS 引导。
+<label><input id="risk" type="checkbox">我已阅读并明确同意上述风险</label>
+<button id="http-on">显示红字确认后开启 HTTP</button><button id="http-off">立即关闭 HTTP</button></div>
+</fieldset><pre id="status" aria-live="polite"></pre><script type="module" src="/panel.js"></script>
+</html>

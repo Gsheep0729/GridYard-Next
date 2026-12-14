@@ -1,0 +1,28 @@
+{
+  "item": "P0-B4",
+  "state": "Blocked",
+  "platform": "linux/x86_64",
+  "metrics": {
+    "reason": "only IAB available; ERR_CERT_AUTHORITY_INVALID before fingerprint/PIN"
+  },
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/20261214T095201464178Z-independent-check-b1724d0805e9",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/invocation.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/browser-inventory.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/20261214T095201464178Z-independent-check-b1724d0805e9/command.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/20261214T095201464178Z-independent-check-b1724d0805e9/exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/20261214T095201464178Z-independent-check-b1724d0805e9/stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/20261214T095201464178Z-independent-check-b1724d0805e9/stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/gate.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/wrapper-exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/wrapper-stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/wrapper-stderr.log"
+  ],
+  "notCovered": [
+    "Android Chrome",
+    "iOS Safari",
+    "desktop Chrome",
+    "desktop Firefox",
+    "certificate replacement on real browser"
+  ]
+}
