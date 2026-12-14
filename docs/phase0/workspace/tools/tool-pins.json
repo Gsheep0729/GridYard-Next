@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "note": "维护员记录的当前工具来源指纹，不是独立安全批准。来源为 results/20261212T203022865936Z-public-repair-baseline-c97c0408f439/source-and-tool-inventory/stdout.log。变更需再次取证与复核，不自动学习新值。",
+  "tools": {
+    "rustc": {
+      "path": "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc",
+      "resolvedPath": "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc",
+      "sha256": "4b5fa0c9e8728ad557ac46724cfeee63b8e5849dd3c3e93f9f21ff32967730df"
+    },
+    "cargo": {
+      "path": "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+      "resolvedPath": "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+      "sha256": "f5feea24962b670205ff7e8d9d465e4a2444f8e5b741beb063d3060d09c40f7f"
+    },
+    "rustdoc": {
+      "path": "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustdoc",
+      "resolvedPath": "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustdoc",
+      "sha256": "0328c718cde614cfd697d164e09e4fd586aaecc9b34bf466dc5db6c9b8d57282"
+    },
+    "node": {
+      "path": "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/bin/node",
+      "resolvedPath": "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/bin/node",
+      "sha256": "ccacb2d6d87ba6d118b2bffc1ae33747a05cc5fc6b1f1ec4fc1d420b687e952d"
+    },
+    "npm": {
+      "path": "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/bin/npm",
+      "resolvedPath": "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/lib/node_modules/npm/bin/npm-cli.js",
+      "sha256": "8e5f6f3429f8cdbe693cdc29904e9d5a7b127a494bd15c804bd54c7403bfcbe7"
+    },
+    "python": {
+      "path": "/usr/bin/python3",
+      "resolvedPath": "/usr/bin/python3.12",
+      "sha256": "1319c137ea5d30f1d7599943cb0e72666648c20a94cf5932dd095364d07dafeb"
+    },
+    "typescript": {
+      "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tool-installs/typescript/node_modules/typescript/bin/tsc",
+      "resolvedPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tool-installs/typescript/node_modules/typescript/bin/tsc",
+      "sha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd"
+    }
+  },
+  "typescriptLockSha256": "d9e4e9faab22cf8fb3513a9760ad4da2e504356212da4a9b4e3a0a9ad7e3e7b0"
+}

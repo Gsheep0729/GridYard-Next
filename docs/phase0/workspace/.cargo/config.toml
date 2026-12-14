@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[build]
+# Cargo 从此 workspace cwd 调用；公共环境另外设置绝对 CARGO_TARGET_DIR。
+target-dir = "../../../target/phase0/cargo-target"
+jobs = 1
+
+[term]
+color = "never"

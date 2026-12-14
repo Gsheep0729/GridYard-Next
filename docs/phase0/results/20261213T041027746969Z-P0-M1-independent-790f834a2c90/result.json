@@ -1,0 +1,2267 @@
+{
+  "item": "P0-M1",
+  "state": "Pass",
+  "platform": "linux/x86_64",
+  "metrics": {
+    "mode": "full-independent",
+    "commands": [
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 447227,
+          "leaseId": "b0299c39b0c947b2a5e24050c2ed26d5",
+          "depth": 0,
+          "group": {
+            "pid": 447228,
+            "ppid": 447227,
+            "pgid": 447228,
+            "sid": 447228,
+            "start": 3291619,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "status",
+          "--short",
+          "--branch"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T04:10:27.765093+00:00",
+        "endedAt": "2026-12-13T04:10:27.895917+00:00",
+        "durationSeconds": 0.130838,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041027764999Z-P0-M1-git-status-before-7a41cec2ab64",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041027764999Z-P0-M1-git-status-before-7a41cec2ab64/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041027764999Z-P0-M1-git-status-before-7a41cec2ab64/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 447227,
+          "leaseId": "69b8d891be3f4a9d8d2c8ac542b5fffa",
+          "depth": 0,
+          "group": {
+            "pid": 447231,
+            "ppid": 447227,
+            "pgid": 447231,
+            "sid": 447231,
+            "start": 3291633,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "log",
+          "-1",
+          "--format=%H %s"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T04:10:27.901545+00:00",
+        "endedAt": "2026-12-13T04:10:28.039065+00:00",
+        "durationSeconds": 0.137536,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041027901404Z-P0-M1-git-head-before-b7aacb5d3294",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041027901404Z-P0-M1-git-head-before-b7aacb5d3294/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041027901404Z-P0-M1-git-head-before-b7aacb5d3294/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 447227,
+          "leaseId": "50c94fb7f17e4b66a1f2bfced18490ef",
+          "depth": 0,
+          "group": {
+            "pid": 447234,
+            "ppid": 447227,
+            "pgid": 447234,
+            "sid": 447234,
+            "start": 3291648,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "diff",
+          "--cached",
+          "--name-only"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T04:10:28.044513+00:00",
+        "endedAt": "2026-12-13T04:10:28.186211+00:00",
+        "durationSeconds": 0.141703,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041028044390Z-P0-M1-git-index-before-1354df591de8",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041028044390Z-P0-M1-git-index-before-1354df591de8/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041028044390Z-P0-M1-git-index-before-1354df591de8/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 447227,
+          "leaseId": "6b7af016157b45bc9423a8adbca29476",
+          "depth": 0,
+          "group": {
+            "pid": 447237,
+            "ppid": 447227,
+            "pgid": 447237,
+            "sid": 447237,
+            "start": 3291664,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+          "build",
+          "--offline",
+          "--locked",
+          "--release",
+          "--manifest-path",
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m1-rpk-yamux/Cargo.toml",
+          "--target-dir",
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m1-rpk-yamux/independent-20261213T041027746969Z-P0-M1-independent-790f834a2c90",
+          "--message-format=json-render-diagnostics"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T04:10:28.190070+00:00",
+        "endedAt": "2026-12-13T04:11:28.000464+00:00",
+        "durationSeconds": 59.810408,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041028189987Z-P0-M1-build-144fb49d62e1",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041028189987Z-P0-M1-build-144fb49d62e1/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041028189987Z-P0-M1-build-144fb49d62e1/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 447227,
+          "leaseId": "727ab072002742549c9b14511d4db2fd",
+          "depth": 0,
+          "group": {
+            "pid": 448643,
+            "ppid": 447227,
+            "pgid": 448643,
+            "sid": 448643,
+            "start": 3297646,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc",
+          "--version",
+          "--verbose"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T04:11:28.006142+00:00",
+        "endedAt": "2026-12-13T04:11:28.170182+00:00",
+        "durationSeconds": 0.164045,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128005950Z-P0-M1-rustc-version-ffedebb33b22",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128005950Z-P0-M1-rustc-version-ffedebb33b22/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128005950Z-P0-M1-rustc-version-ffedebb33b22/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 447227,
+          "leaseId": "0c16341e4adc4dd4afb894916a14dd29",
+          "depth": 0,
+          "group": {
+            "pid": 448647,
+            "ppid": 447227,
+            "pgid": 448647,
+            "sid": 448647,
+            "start": 3297662,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+          "--version",
+          "--verbose"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T04:11:28.174057+00:00",
+        "endedAt": "2026-12-13T04:11:28.324833+00:00",
+        "durationSeconds": 0.150787,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128173970Z-P0-M1-cargo-version-e350b457ca31",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128173970Z-P0-M1-cargo-version-e350b457ca31/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128173970Z-P0-M1-cargo-version-e350b457ca31/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 447227,
+          "leaseId": "4d4dd5c6cfc74844b1037637dc3f6b6b",
+          "depth": 0,
+          "group": {
+            "pid": 448666,
+            "ppid": 447227,
+            "pgid": 448666,
+            "sid": 448666,
+            "start": 3297679,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+          "metadata",
+          "--offline",
+          "--locked",
+          "--format-version",
+          "1",
+          "--manifest-path",
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m1-rpk-yamux/Cargo.toml",
+          "--filter-platform",
+          "x86_64-unknown-linux-gnu"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T04:11:28.330814+00:00",
+        "endedAt": "2026-12-13T04:11:28.492238+00:00",
+        "durationSeconds": 0.161429,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128330674Z-P0-M1-offline-closure-ff02bf1fc214",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128330674Z-P0-M1-offline-closure-ff02bf1fc214/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128330674Z-P0-M1-offline-closure-ff02bf1fc214/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 447227,
+          "leaseId": "278545815cfa40879346817e82a81e9a",
+          "depth": 0,
+          "group": {
+            "pid": 448670,
+            "ppid": 447227,
+            "pgid": 448670,
+            "sid": 448670,
+            "start": 3297819,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m1-rpk-yamux/independent-20261213T041027746969Z-P0-M1-independent-790f834a2c90/release/p0-m1-rpk-yamux",
+          "--full"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T04:11:29.739426+00:00",
+        "endedAt": "2026-12-13T04:12:00.917628+00:00",
+        "durationSeconds": 31.178207,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041129739298Z-P0-M1-full-strong-e90b6c00667a",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041129739298Z-P0-M1-full-strong-e90b6c00667a/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041129739298Z-P0-M1-full-strong-e90b6c00667a/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 447227,
+          "leaseId": "9a2da402b7e3406088c6c4122696a9cb",
+          "depth": 0,
+          "group": {
+            "pid": 448730,
+            "ppid": 447227,
+            "pgid": 448730,
+            "sid": 448730,
+            "start": 3300951,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "status",
+          "--short",
+          "--branch"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T04:12:00.982606+00:00",
+        "endedAt": "2026-12-13T04:12:01.213149+00:00",
+        "durationSeconds": 0.230555,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041200982458Z-P0-M1-git-status-after-8b50ac78cf59",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041200982458Z-P0-M1-git-status-after-8b50ac78cf59/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041200982458Z-P0-M1-git-status-after-8b50ac78cf59/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 447227,
+          "leaseId": "2e1705e6388a48d5acfbda90b066082b",
+          "depth": 0,
+          "group": {
+            "pid": 448733,
+            "ppid": 447227,
+            "pgid": 448733,
+            "sid": 448733,
+            "start": 3300967,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "diff",
+          "--cached",
+          "--name-only"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T04:12:01.216541+00:00",
+        "endedAt": "2026-12-13T04:12:01.372246+00:00",
+        "durationSeconds": 0.155714,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041201216458Z-P0-M1-git-index-after-386811102ecd",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041201216458Z-P0-M1-git-index-after-386811102ecd/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041201216458Z-P0-M1-git-index-after-386811102ecd/stderr.log"
+      }
+    ],
+    "staticReview": [
+      {
+        "where": "docs/phase0/workspace/prototypes/m1-rpk-yamux/src/tls.rs:28-77,89-110,238-280",
+        "what": "固定 Ed25519 SPKI、验证 TLS1.3 CertificateVerify、双向 only-RPK resolver/verifier；不是 skip verifier",
+        "kind": "read-only-source-review; not a runtime metric"
+      },
+      {
+        "where": "docs/phase0/workspace/prototypes/m1-rpk-yamux/src/tls.rs:142-153,191-235",
+        "what": "只绑定回环随机端口；两个错 pin 分支由双方 join 驱动，拒绝端握手失败且服务端应用分发为0字节",
+        "kind": "read-only-source-review; not a runtime metric"
+      },
+      {
+        "where": "docs/phase0/workspace/prototypes/m1-rpk-yamux/src/main.rs:96-168,328-389,421-450",
+        "what": "每个跟踪任务取消先 shutdown 再丢半帧，所有 handle 显式 await；启动/运行错误也进 finish；外部60秒监督另兜底",
+        "kind": "read-only-source-review; not a runtime metric"
+      },
+      {
+        "where": "docs/phase0/workspace/prototypes/m1-rpk-yamux/src/main.rs:200-314,392-418",
+        "what": "每条文件按1GiB真实收验/确认周期持续循环；小帧发送和接收并驱；检查独立重算吞吐/活动/P95/汇合，不只信 criteria.all",
+        "kind": "read-only-source-review; not a runtime metric"
+      }
+    ],
+    "independentValidation": [
+      {
+        "name": "real-rustc-version-command",
+        "state": "Pass"
+      },
+      {
+        "name": "real-cargo-version-command",
+        "state": "Pass"
+      },
+      {
+        "name": "actual-offline-closure-command",
+        "state": "Pass"
+      },
+      {
+        "name": "fresh-release-artifact",
+        "state": "Pass"
+      },
+      {
+        "name": "registry-closure-manifest-source-archives",
+        "state": "Pass"
+      },
+      {
+        "name": "strong-command-lifecycle-and-exit",
+        "state": "Pass"
+      },
+      {
+        "name": "full-contract-and-events",
+        "state": "Pass"
+      },
+      {
+        "name": "actual-versions-and-built-closure",
+        "state": "Pass"
+      },
+      {
+        "name": "mutual-rpk-and-both-wrong-pins",
+        "state": "Pass"
+      },
+      {
+        "name": "file-0-real-1gib-cycles-and-throughput",
+        "state": "Pass"
+      },
+      {
+        "name": "small-0-20ms-all-rtt-samples",
+        "state": "Pass"
+      },
+      {
+        "name": "file-1-real-1gib-cycles-and-throughput",
+        "state": "Pass"
+      },
+      {
+        "name": "small-1-20ms-all-rtt-samples",
+        "state": "Pass"
+      },
+      {
+        "name": "continuous-overlapping-progress",
+        "state": "Pass"
+      },
+      {
+        "name": "explicit-tasktracker-and-all-joins",
+        "state": "Pass"
+      },
+      {
+        "name": "author-criteria-agree",
+        "state": "Pass"
+      }
+    ],
+    "failures": [],
+    "sourceSha256Before": {
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/Cargo.toml": "5943f554a81758116387b4e4aa275a9b284432b489343f109503e54da45dc746",
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/Cargo.lock": "3f3ef07f41b44e50e36189e967fcae12ae7959d0526ed273755726660a11211e",
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/src/main.rs": "bd677b1dd331c8d4d058771a7d54541bd8e6a68ef4fc1c6575e6ba1b6d3ea0af",
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/src/tls.rs": "15cf6e8f7543b345ed8e3b4dad1817d1e6debadee1dfea2ed053117ae7d4c59c",
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/DEPENDENCIES.json": "139ec3550cb23ad3b1d2acaa74f1062ae2bb7c9c97895d98b0300271bf1d8ef7",
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/README.md": "f4ab64f43c38661cad328ddbde8c5a66f17b6cdf315c9069f67e25ca87be0e28",
+      "docs/phase0/workspace/tools/receipt.py": "7ac432e148a0572815efcdef5d81f787ff6f73155dab10d3bce6e9863b559926",
+      "docs/phase0/workspace/tools/environment.py": "583bfd4f7a1a417ecd6b75f2762456d0d8b213d1195de1fdb0a927394dd7d7ca",
+      "docs/phase0/workspace/tools/runtime.py": "e24b82e2d77e99a03017b6508686caac8a0131904fe74e9a3573bb20b069494e",
+      "docs/phase0/workspace/tools/exec_child.py": "9b855c3d752e110e21695dc7ce7fecbabc4810e75916bceb2ff456db26a65af6",
+      "docs/phase0/workspace/tools/tool-paths.json": "c673314e12ce74834adb7bd79fcc462ff4c7d438bc4a1c7d6c60d6affc36b887",
+      "docs/phase0/workspace/tools/tool-pins.json": "12936ceb7fabfb8f8fe8e0366f441f9c3a7f1fa38ccaffe978a88bca2d12beef"
+    },
+    "publicReceiptAcceptanceReused": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T013802833691Z-P0-SETUP-full-6846a34ec651/result.json",
+    "childEnvironmentPolicy": "reviewed public allowlist; no proxy mutation; all cargo commands offline; no sensitive values require binary-log replacement",
+    "diskBudgetOnlyNotLoad": {
+      "observedFreeBytes": 43906666496,
+      "payloadDiskBytes": 0,
+      "buildReserveBytes": 2147483648,
+      "logAndSafetyReserveBytes": 1073741824,
+      "requiredFreeBytes": 3221225472,
+      "reason": "两个1GiB逻辑周期持续复用64KiB缓冲，不落盘负载；全负载不缩减"
+    },
+    "targetDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m1-rpk-yamux/independent-20261213T041027746969Z-P0-M1-independent-790f834a2c90",
+    "toolVersions": {
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n",
+      "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\nrelease: 1.100.1\ncommit-hash: 3acc79c0c841844675bc53a605922dbfc441e750\ncommit-date: 2026-11-05\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Ubuntu 24.4.0 (noble) [64-bit]\n"
+    },
+    "buildArtifact": {
+      "reason": "compiler-artifact",
+      "package_id": "path+file:///home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m1-rpk-yamux#p0-m1-rpk-yamux@0.1.0",
+      "manifest_path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m1-rpk-yamux/Cargo.toml",
+      "target": {
+        "kind": [
+          "bin"
+        ],
+        "crate_types": [
+          "bin"
+        ],
+        "name": "p0-m1-rpk-yamux",
+        "src_path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m1-rpk-yamux/src/main.rs",
+        "edition": "2024",
+        "doc": true,
+        "doctest": false,
+        "test": true
+      },
+      "profile": {
+        "opt_level": "3",
+        "debuginfo": 1,
+        "debug_assertions": false,
+        "overflow_checks": false,
+        "test": false
+      },
+      "features": [],
+      "filenames": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m1-rpk-yamux/independent-20261213T041027746969Z-P0-M1-independent-790f834a2c90/release/p0-m1-rpk-yamux"
+      ],
+      "executable": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m1-rpk-yamux/independent-20261213T041027746969Z-P0-M1-independent-790f834a2c90/release/p0-m1-rpk-yamux",
+      "fresh": false
+    },
+    "registryClosureIntegrityReadOnly": {
+      "packages": [
+        {
+          "name": "bytes",
+          "version": "1.12.2",
+          "manifestSha256": "a736aa968e78955bf41e5e384d0e5a773e600f6f3de395ae9102c859658bccd7",
+          "archiveSha256": "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c",
+          "archiveFilesCompared": 41,
+          "archiveBytesCompared": 415941,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "cc",
+          "version": "1.14.0",
+          "manifestSha256": "e01ab6f254fd415c58b5d7d66b87e5c7e5fb716de1478c3879fbbfe175336fe1",
+          "archiveSha256": "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9",
+          "archiveFilesCompared": 39,
+          "archiveBytesCompared": 616572,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "cfg-if",
+          "version": "1.0.5",
+          "manifestSha256": "d646663ec1bd4e8e795bd6a386cff9c374880d6237bbfa36bbac08b7f26ce65c",
+          "archiveSha256": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600",
+          "archiveFilesCompared": 14,
+          "archiveBytesCompared": 26434,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "find-msvc-tools",
+          "version": "0.1.18",
+          "manifestSha256": "e9a9635c5120e833a0e3870ee6383bb8e57451a14bf2999779aa4c051a83f2d1",
+          "archiveSha256": "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1",
+          "archiveFilesCompared": 19,
+          "archiveBytesCompared": 123932,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "futures",
+          "version": "0.3.34",
+          "manifestSha256": "ed245fd7a5b103cd4729754fee28518e2e6618287bef273c4f41efee645f991b",
+          "archiveSha256": "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3",
+          "archiveFilesCompared": 68,
+          "archiveBytesCompared": 362809,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "futures-channel",
+          "version": "0.3.34",
+          "manifestSha256": "df27c9b8846e1c63057ae3b753328aa37c8c6a8b79c02beb12b6e6e375e780ee",
+          "archiveSha256": "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4",
+          "archiveFilesCompared": 19,
+          "archiveBytesCompared": 141730,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "futures-core",
+          "version": "0.3.34",
+          "manifestSha256": "fa88cec6d0c527df4ff51ad034de09d3c552f6174ab8e4aa83cfaeacc36c4c7d",
+          "archiveSha256": "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e",
+          "archiveFilesCompared": 14,
+          "archiveBytesCompared": 46877,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "futures-executor",
+          "version": "0.3.34",
+          "manifestSha256": "7c6f37af69a02c53db2bd3bedfc2e079d6644dbb454c1706be280670a37e1781",
+          "archiveSha256": "031b47cf1a3c6cc8bc2fc76cd437f521619387907d469316e7c0bc278f1f5432",
+          "archiveFilesCompared": 14,
+          "archiveBytesCompared": 67581,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "futures-io",
+          "version": "0.3.34",
+          "manifestSha256": "c42a07cdf88ac680f96f75df035d3193a449eec157d75b1c9e9024a05848654b",
+          "archiveSha256": "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed",
+          "archiveFilesCompared": 8,
+          "archiveBytesCompared": 35716,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "futures-macro",
+          "version": "0.3.34",
+          "manifestSha256": "fdb87996803b9b64594a0849d2b396f2581d79451adb8f1b91ed56da8c9421c3",
+          "archiveSha256": "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44",
+          "archiveFilesCompared": 11,
+          "archiveBytesCompared": 40699,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "futures-sink",
+          "version": "0.3.34",
+          "manifestSha256": "8f691b72a0ca88fbb82e626de2df8ae2d71a1c384da2dff9b47424d955ab258e",
+          "archiveSha256": "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d",
+          "archiveFilesCompared": 8,
+          "archiveBytesCompared": 23773,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "futures-task",
+          "version": "0.3.34",
+          "manifestSha256": "7d9159735fa6a29df379bfff623f6cece41584334ca022ebd34ef56152637fa8",
+          "archiveSha256": "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd",
+          "archiveFilesCompared": 14,
+          "archiveBytesCompared": 40308,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "futures-util",
+          "version": "0.3.34",
+          "manifestSha256": "7e672d306e8de25359ed9c452e7cdc115121dc7e985008af31c85a36b70ac835",
+          "archiveSha256": "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc",
+          "archiveFilesCompared": 193,
+          "archiveBytesCompared": 879393,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "getrandom",
+          "version": "0.2.17",
+          "manifestSha256": "032d84ffe843860402ec2339ae4179be20fd6f432109e595a3fa83be54893ec7",
+          "archiveSha256": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0",
+          "archiveFilesCompared": 38,
+          "archiveBytesCompared": 129665,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "getrandom",
+          "version": "0.3.4",
+          "manifestSha256": "5fd1d61c342777480822b8f8259a7bd8cbf6c2486a3d389b2d5b235f667a7952",
+          "archiveSha256": "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd",
+          "archiveFilesCompared": 43,
+          "archiveBytesCompared": 176212,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "itoa",
+          "version": "1.0.19",
+          "manifestSha256": "390761f23126428f121c5c23dff87d42d9e78a2c0ac5031a59605b7eda8cc356",
+          "archiveSha256": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+          "archiveFilesCompared": 14,
+          "archiveBytesCompared": 51829,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "libc",
+          "version": "0.2.191",
+          "manifestSha256": "c8e45fe04427917e1bbadf4b628353571c9a0f2574971231814bb71dc6a86f1f",
+          "archiveSha256": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
+          "archiveFilesCompared": 452,
+          "archiveBytesCompared": 4599651,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "lock_api",
+          "version": "0.4.14",
+          "manifestSha256": "dd67edbeff9cee46c3ea6411098aeec7363cb4fe865006c8eca321d321332484",
+          "archiveSha256": "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965",
+          "archiveFilesCompared": 10,
+          "archiveBytesCompared": 207633,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "log",
+          "version": "0.4.35",
+          "manifestSha256": "00ae82a037e32cc43c0f0826fb9e72e52b6b19ce109217c2f6f769537bac4145",
+          "archiveSha256": "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c",
+          "archiveFilesCompared": 25,
+          "archiveBytesCompared": 253547,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "memchr",
+          "version": "2.8.4",
+          "manifestSha256": "d29ccc079bac738b9e0e7fcb6b08f6148babf3f0fc85ededb623bc44d726aded",
+          "archiveSha256": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36",
+          "archiveFilesCompared": 59,
+          "archiveBytesCompared": 589939,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "mio",
+          "version": "1.2.6",
+          "manifestSha256": "2b593ec511af38c5caa48425b93a3b5572a81291f2ccc5c47553892680aff797",
+          "archiveSha256": "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b",
+          "archiveFilesCompared": 71,
+          "archiveBytesCompared": 513950,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "nohash-hasher",
+          "version": "0.2.0",
+          "manifestSha256": "cc6743a78a5e9dca05dc2db923c8d1b3f1dfb81510d9731e4357d88f024db790",
+          "archiveSha256": "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451",
+          "archiveFilesCompared": 9,
+          "archiveBytesCompared": 27110,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "once_cell",
+          "version": "1.21.4",
+          "manifestSha256": "87e5b7ee438abdef12e46386e86370f54ad70cabdcf949556b9ef012a9da9587",
+          "archiveSha256": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
+          "archiveFilesCompared": 29,
+          "archiveBytesCompared": 151142,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "parking_lot",
+          "version": "0.12.5",
+          "manifestSha256": "3a52d781dd42d10f8c2dd3336bb61c4beaa850b5d62ebe7580070b8d0a4e3b98",
+          "archiveSha256": "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a",
+          "archiveFilesCompared": 28,
+          "archiveBytesCompared": 215389,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "parking_lot_core",
+          "version": "0.9.12",
+          "manifestSha256": "617b6fd7c1133961c993fd5baa560180d688f6d42f59b73da11fb90089a93ca7",
+          "archiveSha256": "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1",
+          "archiveFilesCompared": 24,
+          "archiveBytesCompared": 144235,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "pin-project",
+          "version": "1.2.0",
+          "manifestSha256": "ef36f63aa3eee34d0635ef1204c0259081d93c956e7e686798821424e8988e8b",
+          "archiveSha256": "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9",
+          "archiveFilesCompared": 211,
+          "archiveBytesCompared": 460644,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "pin-project-internal",
+          "version": "1.2.0",
+          "manifestSha256": "1c9ddbacfb58888e2af2eb2d83c457b9e0d2ec5a9e5c4d5fd39821b1e5e540b4",
+          "archiveSha256": "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756",
+          "archiveFilesCompared": 14,
+          "archiveBytesCompared": 113904,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "pin-project-lite",
+          "version": "0.2.19",
+          "manifestSha256": "4ff65ab59960d6ea3eb6d051649ef7a2461d9a528dd6445f1ab555adaa61ae1c",
+          "archiveSha256": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
+          "archiveFilesCompared": 94,
+          "archiveBytesCompared": 254336,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "ppv-lite86",
+          "version": "0.2.21",
+          "manifestSha256": "aa9337145bd03a6e76fd42c2ee5f07c5c23ff6b2eb73cfc35c3070d76c5bacb8",
+          "archiveSha256": "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9",
+          "archiveFilesCompared": 12,
+          "archiveBytesCompared": 132641,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "proc-macro2",
+          "version": "1.0.107",
+          "manifestSha256": "6bdbe54a7f052e552dcfca90351764476e2767237ec3f954df8bd9f602861056",
+          "archiveSha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+          "archiveFilesCompared": 33,
+          "archiveBytesCompared": 270283,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "quote",
+          "version": "1.0.47",
+          "manifestSha256": "13d8c50837f14aff48cd622349f98fb2c46350b7a0c08fd574cf7de4def27d06",
+          "archiveSha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+          "archiveFilesCompared": 35,
+          "archiveBytesCompared": 136860,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "rand",
+          "version": "0.9.5",
+          "manifestSha256": "d2d5147bd54a734362612e553b13e29344e7264c6f8dcf85ed1556bf274b5cd2",
+          "archiveSha256": "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41",
+          "archiveFilesCompared": 40,
+          "archiveBytesCompared": 411680,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "rand_chacha",
+          "version": "0.9.0",
+          "manifestSha256": "f413a8d1156cb6c7271427e5f406ed65e3056e2422224ad5d13f7d40a0c35803",
+          "archiveSha256": "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb",
+          "archiveFilesCompared": 12,
+          "archiveBytesCompared": 61857,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "rand_core",
+          "version": "0.9.5",
+          "manifestSha256": "e5fe39a2caf72988fae221f41b825ad42ad19dc2a55486d9c7d740a67a2bf599",
+          "archiveSha256": "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c",
+          "archiveFilesCompared": 14,
+          "archiveBytesCompared": 83755,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "ring",
+          "version": "0.17.14",
+          "manifestSha256": "b81a19b27cc744410b056eb1d1195ecd41e25a163acadfca3c6457e96b797d3f",
+          "archiveSha256": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7",
+          "archiveFilesCompared": 391,
+          "archiveBytesCompared": 7757116,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "rustls",
+          "version": "0.23.46",
+          "manifestSha256": "ef983ace35d7ad699e22682ee0ee45211f805b074fc9e84190b62f200259070f",
+          "archiveSha256": "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf",
+          "archiveFilesCompared": 119,
+          "archiveBytesCompared": 1805667,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "rustls-pki-types",
+          "version": "1.16.0",
+          "manifestSha256": "2a154a236267dcd894b6dddbf989d9a9e5d308404cb569607ec2f586407679e5",
+          "archiveSha256": "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb",
+          "archiveFilesCompared": 32,
+          "archiveBytesCompared": 169750,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "rustls-webpki",
+          "version": "0.103.17",
+          "manifestSha256": "f2f9a12529fbedfd2365774716f41618da5fefbacdee6de953265ea86f525be5",
+          "archiveSha256": "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5",
+          "archiveFilesCompared": 37,
+          "archiveBytesCompared": 433979,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "scopeguard",
+          "version": "1.2.0",
+          "manifestSha256": "68899251551903e2e1ba03c927f12e4c19fc8a15e8bd3756610f53f5ec075b48",
+          "archiveSha256": "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49",
+          "archiveFilesCompared": 11,
+          "archiveBytesCompared": 35538,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "serde_core",
+          "version": "1.0.230",
+          "manifestSha256": "20b20dba96c5a7df893c0e0c7c636dafe8188dd762c08b4312044d83b98eee3a",
+          "archiveSha256": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
+          "archiveFilesCompared": 27,
+          "archiveBytesCompared": 389503,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "serde_json",
+          "version": "1.0.154",
+          "manifestSha256": "548aafeb7c702b69b9de950033f10b59f70baf38592d275d8ca8cff19f7750c3",
+          "archiveSha256": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6",
+          "archiveFilesCompared": 90,
+          "archiveBytesCompared": 756879,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "shlex",
+          "version": "2.0.1",
+          "manifestSha256": "b6ead6cf404555ced33f7574c6c11413e29e7bcd5eb0ceeb59452830a46675ed",
+          "archiveSha256": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
+          "archiveFilesCompared": 13,
+          "archiveBytesCompared": 57763,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "slab",
+          "version": "0.4.12",
+          "manifestSha256": "11f31284be0c30b612f4e2c2e46aa14494a81639b12661f01f07394e270c0070",
+          "archiveSha256": "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5",
+          "archiveFilesCompared": 13,
+          "archiveBytesCompared": 80400,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "smallvec",
+          "version": "1.16.6",
+          "manifestSha256": "3cf40c83931839b5d0566300b8084043064436f84c5fcfd142e13a4138bc2e7a",
+          "archiveSha256": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59",
+          "archiveFilesCompared": 12,
+          "archiveBytesCompared": 145985,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "socket2",
+          "version": "0.6.7",
+          "manifestSha256": "49237b050de0fcc6a3e43f329e911750b0ffb0f9fd853466424341b21c08bd6e",
+          "archiveSha256": "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b",
+          "archiveFilesCompared": 13,
+          "archiveBytesCompared": 308781,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "static_assertions",
+          "version": "1.1.0",
+          "manifestSha256": "6531dbe3d557e427f9e3510e50cdf3de751a319eece11c9a937b35cfab8744c4",
+          "archiveSha256": "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f",
+          "archiveFilesCompared": 17,
+          "archiveBytesCompared": 64595,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "subtle",
+          "version": "2.6.1",
+          "manifestSha256": "a3b9aefa358b0cd742de62e880ea080414ead838847a95892acaa58575dfc4cf",
+          "archiveSha256": "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292",
+          "archiveFilesCompared": 10,
+          "archiveBytesCompared": 57062,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "syn",
+          "version": "3.0.10",
+          "manifestSha256": "483292e3ca48fc6fc04c1ff03ef5fcafdb39417cee3df0727122b52129b1dc6b",
+          "archiveSha256": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
+          "archiveFilesCompared": 104,
+          "archiveBytesCompared": 2365964,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "tokio",
+          "version": "1.54.1",
+          "manifestSha256": "9a8189f0dc5320ae7c66786d6414b5650fcf1b1deab634135d2306bdc28d34ec",
+          "archiveSha256": "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3",
+          "archiveFilesCompared": 581,
+          "archiveBytesCompared": 5026724,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "tokio-macros",
+          "version": "2.7.2",
+          "manifestSha256": "45090e160854dda1c61bc9d39f62a869be6ede2a9b3554e63917788349193d7c",
+          "archiveSha256": "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e",
+          "archiveFilesCompared": 10,
+          "archiveBytesCompared": 65585,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "tokio-rustls",
+          "version": "0.26.6",
+          "manifestSha256": "ad124b109caa4315c0a45dabb5211f272bf913462914ddeedb4c9aa9f6e19e41",
+          "archiveSha256": "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db",
+          "archiveFilesCompared": 16,
+          "archiveBytesCompared": 118716,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "tokio-util",
+          "version": "0.7.20",
+          "manifestSha256": "5764e31b13ee78f6682505971b022caba784b79e6c458d9b95e0f089a6fb6bda",
+          "archiveSha256": "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b",
+          "archiveFilesCompared": 97,
+          "archiveBytesCompared": 733381,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "unicode-ident",
+          "version": "1.0.27",
+          "manifestSha256": "c0e96a9c7ee62f5f9ab12de69e0ad44826ad753911d47638f605c936f7ea2c1c",
+          "archiveSha256": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563",
+          "archiveFilesCompared": 26,
+          "archiveBytesCompared": 341600,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "untrusted",
+          "version": "0.9.0",
+          "manifestSha256": "25efda62e6e0a7e3cf463ff88bd9d9321befb22de7660cd63b2a0a195d70aed6",
+          "archiveSha256": "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1",
+          "archiveFilesCompared": 19,
+          "archiveBytesCompared": 43631,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "web-time",
+          "version": "1.1.0",
+          "manifestSha256": "9198de3124f782282d83fb54569440c3ccd660fe02a291376a1f935d6563ea9d",
+          "archiveSha256": "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb",
+          "archiveFilesCompared": 15,
+          "archiveBytesCompared": 65590,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "yamux",
+          "version": "0.13.10",
+          "manifestSha256": "866482868478228a220e9dede0c823ac16fb5b3bf58f342157535ae258cf65fc",
+          "archiveSha256": "1991f6690292030e31b0144d73f5e8368936c58e45e7068254f7138b23b00672",
+          "archiveFilesCompared": 17,
+          "archiveBytesCompared": 136053,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "zerocopy",
+          "version": "0.8.66",
+          "manifestSha256": "e5a0532b03b12ed4d92c4233835a8c593d8d08482b8b43faac486a845e094497",
+          "archiveSha256": "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a",
+          "archiveFilesCompared": 409,
+          "archiveBytesCompared": 2014805,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "zeroize",
+          "version": "1.9.2",
+          "manifestSha256": "7f7ef31a1110e829ef7ec101bafe66bee5b1e2521213c7c4b6da89156d14b4de",
+          "archiveSha256": "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa",
+          "archiveFilesCompared": 18,
+          "archiveBytesCompared": 101062,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        },
+        {
+          "name": "zmij",
+          "version": "1.0.23",
+          "manifestSha256": "b31420c7a806fae5b9ea2438dd4cbb99dcb3a22da67697fdf2776cc44a69527e",
+          "archiveSha256": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+          "archiveFilesCompared": 17,
+          "archiveBytesCompared": 106132,
+          "generatedMetadataFiles": [
+            ".cargo-ok"
+          ],
+          "checksumJsonRequired": false
+        }
+      ],
+      "filesCompared": 3843,
+      "bytesCompared": 34990288,
+      "meaning": "原始官方锁定crate SHA、归档逐文件与实际构建源码全覆盖校验；不依赖vendor元数据存在，不是B5审计或动态指标"
+    },
+    "artifactSha256Before": "14a42178547e0060871d5a0a1cd069cbf807665dc24b4312101628c0494a66f5",
+    "elapsedSeconds": 31.000671041,
+    "actualBuiltVersions": {
+      "rustls": {
+        "version": "0.23.46",
+        "packageId": "registry+https://github.com/rust-lang/crates.io-index#rustls@0.23.46"
+      },
+      "yamux": {
+        "version": "0.13.10",
+        "packageId": "registry+https://github.com/rust-lang/crates.io-index#yamux@0.13.10"
+      },
+      "tokio": {
+        "version": "1.54.1",
+        "packageId": "registry+https://github.com/rust-lang/crates.io-index#tokio@1.54.1"
+      },
+      "tokio-rustls": {
+        "version": "0.26.6",
+        "packageId": "registry+https://github.com/rust-lang/crates.io-index#tokio-rustls@0.26.6"
+      },
+      "tokio-util": {
+        "version": "0.7.20",
+        "packageId": "registry+https://github.com/rust-lang/crates.io-index#tokio-util@0.7.20"
+      },
+      "ring": {
+        "version": "0.17.14",
+        "packageId": "registry+https://github.com/rust-lang/crates.io-index#ring@0.17.14"
+      }
+    },
+    "tls": {
+      "alpn": "p0-m1-yamux",
+      "cipher_suite": "Some(TLS13_AES_256_GCM_SHA384)",
+      "client_hello_wire": {
+        "client_certificate_type_extension_19": [
+          1,
+          2
+        ],
+        "list_length": 1,
+        "offered_name": "RawPublicKey",
+        "offered_type": 2,
+        "server_certificate_type_extension_20": [
+          1,
+          2
+        ]
+      },
+      "client_peer_spki_hex": "302a300506032b6570032100a34296c8e5a8c7f19555517577d9144b16b38b27e1b5ce628de2c50a0431883f",
+      "client_verifier": {
+        "ed25519_signature_verified": 1,
+        "pin_rejected": 0,
+        "pin_verified": 1
+      },
+      "event": "positive_tls",
+      "negative_connections": [
+        {
+          "case": "wrong_server_pin",
+          "client": {
+            "attempted_application_bytes": 0,
+            "error": "unexpected error: RPK_PIN_MISMATCH",
+            "local_handshake": "rejected"
+          },
+          "client_verifier": {
+            "ed25519_signature_verified": 0,
+            "pin_rejected": 1,
+            "pin_verified": 0
+          },
+          "event": "negative_tls",
+          "resumption_enabled": false,
+          "server": {
+            "application_bytes_received": 0,
+            "error": "received fatal alert: HandshakeFailure",
+            "local_handshake": "rejected"
+          },
+          "server_verifier": {
+            "ed25519_signature_verified": 0,
+            "pin_rejected": 0,
+            "pin_verified": 0
+          },
+          "tls_early_data_enabled": false
+        },
+        {
+          "case": "wrong_client_pin",
+          "client": {
+            "attempted_application_bytes": 31,
+            "local_handshake": "complete",
+            "marker_write": "Ok(())"
+          },
+          "client_verifier": {
+            "ed25519_signature_verified": 1,
+            "pin_rejected": 0,
+            "pin_verified": 1
+          },
+          "event": "negative_tls",
+          "resumption_enabled": false,
+          "server": {
+            "application_bytes_received": 0,
+            "error": "unexpected error: RPK_PIN_MISMATCH",
+            "local_handshake": "rejected"
+          },
+          "server_verifier": {
+            "ed25519_signature_verified": 0,
+            "pin_rejected": 1,
+            "pin_verified": 0
+          },
+          "tls_early_data_enabled": false
+        }
+      ],
+      "peer_spki_bytes": 44,
+      "protocol": "Some(TLSv1_3)",
+      "resolvers_only_raw_public_keys": true,
+      "server_peer_spki_hex": "302a300506032b65700321005bcd427f9fa489552b65c8de4e90d34af9c663f0c555e5c8fa2215a844ee90c4",
+      "server_verifier": {
+        "ed25519_signature_verified": 1,
+        "pin_rejected": 0,
+        "pin_verified": 1
+      },
+      "verifiers_require_raw_public_keys": true,
+      "x509_used": false
+    },
+    "files": [
+      {
+        "id": 0,
+        "sender": {
+          "bytes": 15015084032,
+          "wallMiBpsRecomputed": 461.90935612528244,
+          "activeSecondsRecomputed": 31.000630435,
+          "completedCycles": 13,
+          "cycleMeasurements": [
+            {
+              "bytes": 1073741824,
+              "seconds": 2.246074464,
+              "MiBpsRecomputed": 455.90652331996773
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 1.804865461,
+              "MiBpsRecomputed": 567.3553082636114
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.301604547,
+              "MiBpsRecomputed": 444.90701121299094
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.139902789,
+              "MiBpsRecomputed": 478.5264102947996
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.199406806,
+              "MiBpsRecomputed": 465.58008150494015
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.180973877,
+              "MiBpsRecomputed": 469.51502298988794
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.338840877,
+              "MiBpsRecomputed": 437.82371433214865
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.265502629,
+              "MiBpsRecomputed": 451.9968270581954
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.356007325,
+              "MiBpsRecomputed": 434.6336232210144
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.155373319,
+              "MiBpsRecomputed": 475.09171194301115
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.2814206329999998,
+              "MiBpsRecomputed": 448.84313974730327
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.162667655,
+              "MiBpsRecomputed": 473.4893027287635
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.30236714,
+              "MiBpsRecomputed": 444.7596485415441
+            }
+          ]
+        },
+        "receiver": {
+          "bytes": 15014887424,
+          "wallMiBpsRecomputed": 461.90330786910914,
+          "activeSecondsRecomputed": 31.000530436,
+          "completedCycles": 13,
+          "cycleMeasurements": [
+            {
+              "bytes": 1073741824,
+              "seconds": 2.246050198,
+              "MiBpsRecomputed": 455.9114488678049
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 1.8048226029999999,
+              "MiBpsRecomputed": 567.3687808972991
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.301624739,
+              "MiBpsRecomputed": 444.9031080735181
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.139870887,
+              "MiBpsRecomputed": 478.5335443465006
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.199309112,
+              "MiBpsRecomputed": 465.60076271806946
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.180959772,
+              "MiBpsRecomputed": 469.5180595013744
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.338920441,
+              "MiBpsRecomputed": 437.80882070627047
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.2654950830000002,
+              "MiBpsRecomputed": 451.99833258697913
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.356044035,
+              "MiBpsRecomputed": 434.6268511063716
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.155315984,
+              "MiBpsRecomputed": 475.10435017494865
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.281433259,
+              "MiBpsRecomputed": 448.840655741488
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.162627704,
+              "MiBpsRecomputed": 473.49804966708217
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.3022739420000002,
+              "MiBpsRecomputed": 444.7776527889833
+            }
+          ]
+        }
+      },
+      {
+        "id": 1,
+        "sender": {
+          "bytes": 15183069184,
+          "wallMiBpsRecomputed": 467.0770870040148,
+          "activeSecondsRecomputed": 31.000613102,
+          "completedCycles": 14,
+          "cycleMeasurements": [
+            {
+              "bytes": 1073741824,
+              "seconds": 2.266614034,
+              "MiBpsRecomputed": 451.7751962352846
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 1.78348382,
+              "MiBpsRecomputed": 574.1571571980955
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.327983127,
+              "MiBpsRecomputed": 439.86573103714767
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.220448108,
+              "MiBpsRecomputed": 461.168174257554
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.244854114,
+              "MiBpsRecomputed": 456.1543637129197
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.144837685,
+              "MiBpsRecomputed": 477.4254048040003
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.259502849,
+              "MiBpsRecomputed": 453.197038655294
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.210084502,
+              "MiBpsRecomputed": 463.33070028468984
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.329220655,
+              "MiBpsRecomputed": 439.63202790677644
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.087269773,
+              "MiBpsRecomputed": 490.59302886766807
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.234925221,
+              "MiBpsRecomputed": 458.1808779901007
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.090597127,
+              "MiBpsRecomputed": 489.81221048047485
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.277462677,
+              "MiBpsRecomputed": 449.6231750980304
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.228885326,
+              "MiBpsRecomputed": 459.4224691844914
+            }
+          ]
+        },
+        "receiver": {
+          "bytes": 15182872576,
+          "wallMiBpsRecomputed": 467.07103874784156,
+          "activeSecondsRecomputed": 31.000479423,
+          "completedCycles": 14,
+          "cycleMeasurements": [
+            {
+              "bytes": 1073741824,
+              "seconds": 2.266512586,
+              "MiBpsRecomputed": 451.7954174731417
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 1.783547192,
+              "MiBpsRecomputed": 574.1367565675268
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.327937098,
+              "MiBpsRecomputed": 439.8744282565662
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.220488367,
+              "MiBpsRecomputed": 461.1598129574889
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.244853934,
+              "MiBpsRecomputed": 456.1544002889232
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.144855804,
+              "MiBpsRecomputed": 477.42137167930565
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.259416605,
+              "MiBpsRecomputed": 453.21433760109943
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.210151356,
+              "MiBpsRecomputed": 463.3166851763794
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.329206182,
+              "MiBpsRecomputed": 439.63475965048764
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.087229256,
+              "MiBpsRecomputed": 490.60255219036657
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.234934461,
+              "MiBpsRecomputed": 458.1789837102521
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.090629523,
+              "MiBpsRecomputed": 489.80462044302624
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.277451509,
+              "MiBpsRecomputed": 449.6253799272439
+            },
+            {
+              "bytes": 1073741824,
+              "seconds": 2.228835204,
+              "MiBpsRecomputed": 459.43280066748264
+            }
+          ]
+        }
+      }
+    ],
+    "smallStreams": [
+      {
+        "id": 2,
+        "sentFrames": 1551,
+        "echoedFrames": 1550,
+        "receivedFrames": 1550,
+        "allSamplesUsed": 1550,
+        "p95RttMsRecomputed": 11.012894,
+        "sendSpanSeconds": 30.980001169,
+        "largestObservedSampleSendGapMs": 20.478083
+      },
+      {
+        "id": 3,
+        "sentFrames": 1551,
+        "echoedFrames": 1550,
+        "receivedFrames": 1550,
+        "allSamplesUsed": 1550,
+        "p95RttMsRecomputed": 11.08022,
+        "sendSpanSeconds": 30.980002768,
+        "largestObservedSampleSendGapMs": 20.469462
+      }
+    ],
+    "activity": {
+      "fileOverlapSecondsRecomputed": 31.000479423,
+      "allFourStreamsOverlapSecondsRecomputed": 30.980001169,
+      "perSecondProgress": [
+        {
+          "elapsedSeconds": 1.000743682,
+          "intervalSeconds": 1.000743682,
+          "bytes": [
+            469090304,
+            467894272
+          ],
+          "perFileMiBpsRecomputed": [
+            447.0269291192987,
+            445.8871517512114
+          ]
+        },
+        {
+          "elapsedSeconds": 2.000948571,
+          "intervalSeconds": 1.000204889,
+          "bytes": [
+            451100672,
+            444579840
+          ],
+          "perFileMiBpsRecomputed": [
+            430.11499916793554,
+            423.8975230603977
+          ]
+        },
+        {
+          "elapsedSeconds": 3.000639515,
+          "intervalSeconds": 0.9996909440000001,
+          "bytes": [
+            680869888,
+            675446784
+          ],
+          "perFileMiBpsRecomputed": [
+            649.5288657931465,
+            644.355391899999
+          ]
+        },
+        {
+          "elapsedSeconds": 4.000653986,
+          "intervalSeconds": 1.0000144709999996,
+          "bytes": [
+            525664256,
+            533807104
+          ],
+          "perFileMiBpsRecomputed": [
+            501.30524561179095,
+            509.07075823705776
+          ]
+        },
+        {
+          "elapsedSeconds": 5.000656575,
+          "intervalSeconds": 1.0000025890000002,
+          "bytes": [
+            454721536,
+            456343552
+          ],
+          "perFileMiBpsRecomputed": [
+            433.6551272668754,
+            435.20199826202645
+          ]
+        },
+        {
+          "elapsedSeconds": 6.000727114,
+          "intervalSeconds": 1.0000705390000002,
+          "bytes": [
+            473776128,
+            465240064
+          ],
+          "perFileMiBpsRecomputed": [
+            451.796255743916,
+            443.65620493496
+          ]
+        },
+        {
+          "elapsedSeconds": 7.000664901,
+          "intervalSeconds": 0.9999377870000004,
+          "bytes": [
+            500695040,
+            471023616
+          ],
+          "perFileMiBpsRecomputed": [
+            477.5297085557582,
+            449.2310730127452
+          ]
+        },
+        {
+          "elapsedSeconds": 8.000709515,
+          "intervalSeconds": 1.000044614,
+          "bytes": [
+            477954048,
+            485736448
+          ],
+          "perFileMiBpsRecomputed": [
+            455.7921652883378,
+            463.21370918357843
+          ]
+        },
+        {
+          "elapsedSeconds": 9.000650186,
+          "intervalSeconds": 0.9999406709999992,
+          "bytes": [
+            549224448,
+            528662528
+          ],
+          "perFileMiBpsRecomputed": [
+            523.8123272615645,
+            504.2017887879274
+          ]
+        },
+        {
+          "elapsedSeconds": 10.000647191,
+          "intervalSeconds": 0.9999970050000009,
+          "bytes": [
+            475561984,
+            460439552
+          ],
+          "perFileMiBpsRecomputed": [
+            453.53260833016157,
+            439.11069013651655
+          ]
+        },
+        {
+          "elapsedSeconds": 11.000720383,
+          "intervalSeconds": 1.0000731920000003,
+          "bytes": [
+            478281728,
+            477102080
+          ],
+          "perFileMiBpsRecomputed": [
+            456.09161774231404,
+            454.9667000772878
+          ]
+        },
+        {
+          "elapsedSeconds": 12.000646309,
+          "intervalSeconds": 0.9999259259999995,
+          "bytes": [
+            499957760,
+            509476864
+          ],
+          "perFileMiBpsRecomputed": [
+            476.83219586807695,
+            485.91099337092317
+          ]
+        },
+        {
+          "elapsedSeconds": 13.000700674,
+          "intervalSeconds": 1.0000543650000004,
+          "bytes": [
+            466550784,
+            472612864
+          ],
+          "perFileMiBpsRecomputed": [
+            444.9133122877773,
+            450.6942480072069
+          ]
+        },
+        {
+          "elapsedSeconds": 14.000656648,
+          "intervalSeconds": 0.9999559739999988,
+          "bytes": [
+            475840512,
+            488800256
+          ],
+          "perFileMiBpsRecomputed": [
+            453.81685474084736,
+            466.1767738986482
+          ]
+        },
+        {
+          "elapsedSeconds": 15.000645797,
+          "intervalSeconds": 0.999989149000001,
+          "bytes": [
+            444727296,
+            465141760
+          ],
+          "perFileMiBpsRecomputed": [
+            424.12960223031337,
+            443.59856348801196
+          ]
+        },
+        {
+          "elapsedSeconds": 16.000736305,
+          "intervalSeconds": 1.0000905079999995,
+          "bytes": [
+            447528960,
+            469385216
+          ],
+          "perFileMiBpsRecomputed": [
+            426.7582499643124,
+            447.6001136089177
+          ]
+        },
+        {
+          "elapsedSeconds": 17.000737634,
+          "intervalSeconds": 1.0000013289999998,
+          "bytes": [
+            502857728,
+            509755392
+          ],
+          "perFileMiBpsRecomputed": [
+            479.5618626622846,
+            486.1399789199681
+          ]
+        },
+        {
+          "elapsedSeconds": 18.00069567,
+          "intervalSeconds": 0.9999580359999989,
+          "bytes": [
+            457342976,
+            448544768
+          ],
+          "perFileMiBpsRecomputed": [
+            436.17455362896897,
+            427.78357651000516
+          ]
+        },
+        {
+          "elapsedSeconds": 19.000705627,
+          "intervalSeconds": 1.0000099569999996,
+          "bytes": [
+            437846016,
+            465469440
+          ],
+          "perFileMiBpsRecomputed": [
+            417.5583423715852,
+            443.9018300694782
+          ]
+        },
+        {
+          "elapsedSeconds": 20.000651556,
+          "intervalSeconds": 0.9999459290000026,
+          "bytes": [
+            468910080,
+            466468864
+          ],
+          "perFileMiBpsRecomputed": [
+            447.2116811828121,
+            444.8834302919582
+          ]
+        },
+        {
+          "elapsedSeconds": 21.000654521,
+          "intervalSeconds": 1.0000029650000002,
+          "bytes": [
+            549601280,
+            562577408
+          ],
+          "perFileMiBpsRecomputed": [
+            524.1390709276546,
+            536.5140342358884
+          ]
+        },
+        {
+          "elapsedSeconds": 22.000727169,
+          "intervalSeconds": 1.0000726479999997,
+          "bytes": [
+            454934528,
+            472285184
+          ],
+          "perFileMiBpsRecomputed": [
+            433.82785827375227,
+            450.3735312637009
+          ]
+        },
+        {
+          "elapsedSeconds": 23.000665558,
+          "intervalSeconds": 0.9999383890000004,
+          "bytes": [
+            485949440,
+            506347520
+          ],
+          "perFileMiBpsRecomputed": [
+            463.4660546070902,
+            482.92037820742155
+          ]
+        },
+        {
+          "elapsedSeconds": 24.000659115,
+          "intervalSeconds": 0.9999935569999998,
+          "bytes": [
+            452722688,
+            457588736
+          ],
+          "perFileMiBpsRecomputed": [
+            431.75278178317313,
+            436.39343668291264
+          ]
+        },
+        {
+          "elapsedSeconds": 25.00066733,
+          "intervalSeconds": 1.0000082149999976,
+          "bytes": [
+            524926976,
+            531742720
+          ],
+          "perFileMiBpsRecomputed": [
+            500.6052625277695,
+            507.1052091307082
+          ]
+        },
+        {
+          "elapsedSeconds": 26.000642417,
+          "intervalSeconds": 0.9999750870000028,
+          "bytes": [
+            488210432,
+            495239168
+          ],
+          "perFileMiBpsRecomputed": [
+            465.6053496260739,
+            472.3086416251875
+          ]
+        },
+        {
+          "elapsedSeconds": 27.000662347,
+          "intervalSeconds": 1.000019929999997,
+          "bytes": [
+            445333504,
+            463798272
+          ],
+          "perFileMiBpsRecomputed": [
+            424.69466083541084,
+            442.30368488756153
+          ]
+        },
+        {
+          "elapsedSeconds": 28.000658006,
+          "intervalSeconds": 0.9999956589999996,
+          "bytes": [
+            486916096,
+            496205824
+          ],
+          "perFileMiBpsRecomputed": [
+            464.3613907927976,
+            473.2208042515114
+          ]
+        },
+        {
+          "elapsedSeconds": 29.000717866,
+          "intervalSeconds": 1.0000598600000004,
+          "bytes": [
+            469630976,
+            473120768
+          ],
+          "perFileMiBpsRecomputed": [
+            447.84819180723827,
+            451.17611759760047
+          ]
+        },
+        {
+          "elapsedSeconds": 30.000727327,
+          "intervalSeconds": 1.0000094610000012,
+          "bytes": [
+            438796288,
+            461193216
+          ],
+          "perFileMiBpsRecomputed": [
+            418.46479090461276,
+            439.82396382547773
+          ]
+        },
+        {
+          "elapsedSeconds": 31.000650089,
+          "intervalSeconds": 0.9999227620000006,
+          "bytes": [
+            479313920,
+            500826112
+          ],
+          "perFileMiBpsRecomputed": [
+            457.144683941098,
+            477.6618936493414
+          ]
+        }
+      ]
+    },
+    "shutdown": {
+      "active_tasks_at_cancel": 10,
+      "cancel_to_all_join_ms": 0.113455,
+      "connection_shutdown": [
+        "ok",
+        "ok"
+      ],
+      "errors": [],
+      "event": "shutdown",
+      "expected_tasks": 10,
+      "forced_aborts": 0,
+      "joined_tasks": 10,
+      "orphan_tasks": 0,
+      "registered_tasks": 10,
+      "task_tracker_wait_ms": 0.08484,
+      "tasks": [
+        {
+          "name": "yamux-client-driver",
+          "result": {
+            "half_frame_policy": "connection_shutdown_discard_never_resume",
+            "observed_error": "i/o error: Broken pipe (os error 32)",
+            "termination": "cancelled_io"
+          }
+        },
+        {
+          "name": "yamux-server-driver",
+          "result": {
+            "half_frame_policy": "connection_shutdown_discard_never_resume",
+            "termination": "cancelled"
+          }
+        },
+        {
+          "name": "file-0-sender",
+          "result": {
+            "half_frame_policy": "connection_shutdown_discard_never_resume",
+            "termination": "cancelled"
+          }
+        },
+        {
+          "name": "file-1-sender",
+          "result": {
+            "half_frame_policy": "connection_shutdown_discard_never_resume",
+            "termination": "cancelled"
+          }
+        },
+        {
+          "name": "small-2-client",
+          "result": {
+            "half_frame_policy": "connection_shutdown_discard_never_resume",
+            "termination": "cancelled"
+          }
+        },
+        {
+          "name": "small-3-client",
+          "result": {
+            "half_frame_policy": "connection_shutdown_discard_never_resume",
+            "termination": "cancelled"
+          }
+        },
+        {
+          "name": "small-3-echo",
+          "result": {
+            "half_frame_policy": "connection_shutdown_discard_never_resume",
+            "termination": "cancelled"
+          }
+        },
+        {
+          "name": "small-2-echo",
+          "result": {
+            "half_frame_policy": "connection_shutdown_discard_never_resume",
+            "termination": "cancelled"
+          }
+        },
+        {
+          "name": "file-0-receiver",
+          "result": {
+            "half_frame_policy": "connection_shutdown_discard_never_resume",
+            "termination": "cancelled"
+          }
+        },
+        {
+          "name": "file-1-receiver",
+          "result": {
+            "half_frame_policy": "connection_shutdown_discard_never_resume",
+            "termination": "cancelled"
+          }
+        }
+      ],
+      "tracker_remaining": 0,
+      "within_500ms": true
+    },
+    "authorCriteriaNotSoleJudge": {
+      "all": true,
+      "all_tasks_joined_le_500ms_zero_orphans": true,
+      "both_20ms_small_streams_p95_lt_50ms": true,
+      "continuous_activity_at_least_30s": true,
+      "simultaneous_file_activity_seconds": 31.000479423,
+      "tls_and_negative_pins": true,
+      "two_1gib_sustained_files_each_at_least_100mib_s": true
+    },
+    "artifactSha256After": "14a42178547e0060871d5a0a1cd069cbf807665dc24b4312101628c0494a66f5",
+    "sourceSha256After": {
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/Cargo.toml": "5943f554a81758116387b4e4aa275a9b284432b489343f109503e54da45dc746",
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/Cargo.lock": "3f3ef07f41b44e50e36189e967fcae12ae7959d0526ed273755726660a11211e",
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/src/main.rs": "bd677b1dd331c8d4d058771a7d54541bd8e6a68ef4fc1c6575e6ba1b6d3ea0af",
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/src/tls.rs": "15cf6e8f7543b345ed8e3b4dad1817d1e6debadee1dfea2ed053117ae7d4c59c",
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/DEPENDENCIES.json": "139ec3550cb23ad3b1d2acaa74f1062ae2bb7c9c97895d98b0300271bf1d8ef7",
+      "docs/phase0/workspace/prototypes/m1-rpk-yamux/README.md": "f4ab64f43c38661cad328ddbde8c5a66f17b6cdf315c9069f67e25ca87be0e28",
+      "docs/phase0/workspace/tools/receipt.py": "7ac432e148a0572815efcdef5d81f787ff6f73155dab10d3bce6e9863b559926",
+      "docs/phase0/workspace/tools/environment.py": "583bfd4f7a1a417ecd6b75f2762456d0d8b213d1195de1fdb0a927394dd7d7ca",
+      "docs/phase0/workspace/tools/runtime.py": "e24b82e2d77e99a03017b6508686caac8a0131904fe74e9a3573bb20b069494e",
+      "docs/phase0/workspace/tools/exec_child.py": "9b855c3d752e110e21695dc7ce7fecbabc4810e75916bceb2ff456db26a65af6",
+      "docs/phase0/workspace/tools/tool-paths.json": "c673314e12ce74834adb7bd79fcc462ff4c7d438bc4a1c7d6c60d6affc36b887",
+      "docs/phase0/workspace/tools/tool-pins.json": "12936ceb7fabfb8f8fe8e0366f441f9c3a7f1fa38ccaffe978a88bca2d12beef"
+    }
+  },
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/checks/P0-M1.py",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041027764999Z-P0-M1-git-status-before-7a41cec2ab64",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041027901404Z-P0-M1-git-head-before-b7aacb5d3294",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041028044390Z-P0-M1-git-index-before-1354df591de8",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041028189987Z-P0-M1-build-144fb49d62e1",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128005950Z-P0-M1-rustc-version-ffedebb33b22",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128173970Z-P0-M1-cargo-version-e350b457ca31",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041128330674Z-P0-M1-offline-closure-ff02bf1fc214",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041129739298Z-P0-M1-full-strong-e90b6c00667a",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/observed-full.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041200982458Z-P0-M1-git-status-after-8b50ac78cf59",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/20261213T041201216458Z-P0-M1-git-index-after-386811102ecd",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/validation.json"
+  ],
+  "notCovered": [
+    "本项只验本机回环；不外推校园实网、丢包 HoL、其他 CPU/OS 或 Phase 0 其他门；M1本身没有三端实机硬门",
+    "不实现/验收产品协议、存储、UI；cargo-deny/Clippy/rustfmt及B5许可审计另属专项",
+    "ClientHello扩展来自原型真实读取；没有独立解密抓取EncryptedExtensions，不把静态源码审查冒充抓包或性能指标",
+    "外部SIGKILL/掉电/不可中断内核IO不能保证最终收据；公共监督只回收本轮自有子孙，不杀其他会话"
+  ]
+}

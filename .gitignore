@@ -21,16 +21,21 @@ apps/desktop-tauri/src-tauri/gen/schemas/
 *.exe
 *.nsis
 
+# Python bytecode (Phase 0 workspace tools)
+__pycache__/
+
 # Local drafts, environment, and secrets
 *.local.md
 .env
 .env.*
 !.env.example
 
-# Phase 0 raw local captures (keep only sanitized summaries in repo)
-docs/phase0/results/*.pcap
-docs/phase0/results/*.pcapng
-docs/phase0/results/*.log
+# Phase 0 raw local captures & intermediate receipts (ignored by default; official milestone summaries tracked explicitly)
+docs/phase0/results/*
+!docs/phase0/results/.gitkeep
+!docs/phase0/results/2026-12-13-github-remote-binding.log
+!docs/phase0/results/2026-12-13-github-remote-retry.log
+!docs/phase0/results/2026-12-14-github-remote-retry.log
 
 # OS & Editors
 .DS_Store

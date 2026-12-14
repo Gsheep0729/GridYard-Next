@@ -1,0 +1,16 @@
+GridYard-Next GitHub SSH retry — command receipt
+Date: 2026-12-14 (measured UTC timestamps per command below)
+Scope: user-authorized retry of SSH authentication and read-only repository access; no commit, staging, push, branch switch, proxy/SSH configuration change or key replacement.
+Remote origin: git@github.com:Gsheep0729/GridYard-Next.git
+Resolved: 20.6.7.17 github.com
+
+Command: ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=12 -o ServerAliveInterval=5 -o ServerAliveCountMax=1 git@github.com
+Started (UTC): 2026-12-13T18:56:33Z
+Hi Gsheep0729! You've successfully authenticated, but GitHub does not provide shell access.
+Exit: 1
+Ended (UTC): 2026-12-13T18:56:36Z
+
+Command: GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=12 -o ServerAliveInterval=5 -o ServerAliveCountMax=1' git -C /home/gy_ubuntu/QT_Code_gy/GridYard-Next ls-remote origin
+Started (UTC): 2026-12-13T18:56:36Z
+Exit: 0
+Ended (UTC): 2026-12-13T18:56:40Z

@@ -1,0 +1,19 @@
+{
+  "item": "P0-M1",
+  "state": "Pass",
+  "exitCode": 0,
+  "argv": [
+    "/usr/bin/python3",
+    "-I",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/checks/P0-M1.py",
+    "--root",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+    "--output-dir",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results"
+  ],
+  "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+  "startedAt": "2026-12-13T04:10:27.746881+00:00",
+  "endedAt": "2026-12-13T04:12:01.378699+00:00",
+  "durationSeconds": 93.63180834599916,
+  "signalReceived": null
+}

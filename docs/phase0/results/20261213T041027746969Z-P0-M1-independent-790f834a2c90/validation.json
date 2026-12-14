@@ -1,0 +1,66 @@
+[
+  {
+    "name": "real-rustc-version-command",
+    "state": "Pass"
+  },
+  {
+    "name": "real-cargo-version-command",
+    "state": "Pass"
+  },
+  {
+    "name": "actual-offline-closure-command",
+    "state": "Pass"
+  },
+  {
+    "name": "fresh-release-artifact",
+    "state": "Pass"
+  },
+  {
+    "name": "registry-closure-manifest-source-archives",
+    "state": "Pass"
+  },
+  {
+    "name": "strong-command-lifecycle-and-exit",
+    "state": "Pass"
+  },
+  {
+    "name": "full-contract-and-events",
+    "state": "Pass"
+  },
+  {
+    "name": "actual-versions-and-built-closure",
+    "state": "Pass"
+  },
+  {
+    "name": "mutual-rpk-and-both-wrong-pins",
+    "state": "Pass"
+  },
+  {
+    "name": "file-0-real-1gib-cycles-and-throughput",
+    "state": "Pass"
+  },
+  {
+    "name": "small-0-20ms-all-rtt-samples",
+    "state": "Pass"
+  },
+  {
+    "name": "file-1-real-1gib-cycles-and-throughput",
+    "state": "Pass"
+  },
+  {
+    "name": "small-1-20ms-all-rtt-samples",
+    "state": "Pass"
+  },
+  {
+    "name": "continuous-overlapping-progress",
+    "state": "Pass"
+  },
+  {
+    "name": "explicit-tasktracker-and-all-joins",
+    "state": "Pass"
+  },
+  {
+    "name": "author-criteria-agree",
+    "state": "Pass"
+  }
+]

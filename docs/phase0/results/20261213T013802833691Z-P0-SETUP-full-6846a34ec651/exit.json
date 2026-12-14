@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "/usr/bin/python3",
+    "-I",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/checks/P0-SETUP.py",
+    "--root",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+    "--output-dir",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results"
+  ],
+  "startedAt": "2026-12-13T01:38:02.836008+00:00",
+  "endedAt": "2026-12-13T01:40:09.420448+00:00",
+  "durationSeconds": 126.584449,
+  "exitCode": 0,
+  "kind": "actual-independent-acceptance-exit-not-public-gate"
+}

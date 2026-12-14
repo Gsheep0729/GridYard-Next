@@ -1,0 +1,13 @@
+{
+  "name": "gridyard-phase0-frontend-placeholder",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "description": "Phase 0 独立前端占位，不是产品或浏览器验收实现",
+  "scripts": {
+    "typecheck": "tsc --project tsconfig.json --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

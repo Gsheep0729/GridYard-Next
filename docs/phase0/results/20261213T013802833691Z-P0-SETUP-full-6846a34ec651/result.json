@@ -1,0 +1,178 @@
+{
+  "item": "P0-SETUP",
+  "state": "Pass",
+  "platform": "linux/x86_64",
+  "metrics": {
+    "mode": "full-independent",
+    "safetyCases": [
+      {
+        "name": "public-loader-bytecode-matches-current-source",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:38:02.946029+00:00",
+        "endedAt": "2026-12-13T01:38:03.030514+00:00"
+      },
+      {
+        "name": "receipt-cli-real-binary-logs-exit7",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:38:03.031167+00:00",
+        "endedAt": "2026-12-13T01:38:03.239823+00:00"
+      },
+      {
+        "name": "with-env-cli-real-binary-logs-exit7",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:38:03.240628+00:00",
+        "endedAt": "2026-12-13T01:38:03.448879+00:00"
+      },
+      {
+        "name": "actual-public-command-nested-no-deadlock",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:38:03.449476+00:00",
+        "endedAt": "2026-12-13T01:38:03.843379+00:00"
+      },
+      {
+        "name": "outer-timeout",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:38:03.844145+00:00",
+        "endedAt": "2026-12-13T01:38:31.343409+00:00"
+      },
+      {
+        "name": "inner-timeout",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:38:31.344015+00:00",
+        "endedAt": "2026-12-13T01:38:58.967343+00:00"
+      },
+      {
+        "name": "sigterm",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:38:58.968097+00:00",
+        "endedAt": "2026-12-13T01:39:20.685739+00:00"
+      },
+      {
+        "name": "sigint",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:39:20.687266+00:00",
+        "endedAt": "2026-12-13T01:39:42.395387+00:00"
+      },
+      {
+        "name": "keyboard",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:39:42.396152+00:00",
+        "endedAt": "2026-12-13T01:40:04.112417+00:00"
+      },
+      {
+        "name": "gate-loader-vs-with-env-loader-lock",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:40:04.113622+00:00",
+        "endedAt": "2026-12-13T01:40:04.284963+00:00"
+      },
+      {
+        "name": "with-env-loader-vs-gate-loader-lock",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:40:04.286002+00:00",
+        "endedAt": "2026-12-13T01:40:04.457972+00:00"
+      },
+      {
+        "name": "actual-with-env-respects-gate-loader-lock",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:40:04.458901+00:00",
+        "endedAt": "2026-12-13T01:40:04.652141+00:00"
+      },
+      {
+        "name": "legal-inherited-fd-and-same-process-nesting",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:40:04.653373+00:00",
+        "endedAt": "2026-12-13T01:40:04.841694+00:00"
+      },
+      {
+        "name": "forged-reopened-fd-refused",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:40:04.842328+00:00",
+        "endedAt": "2026-12-13T01:40:05.050928+00:00"
+      },
+      {
+        "name": "non-main-and-active-scope-reentry-refused",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:40:05.052121+00:00",
+        "endedAt": "2026-12-13T01:40:05.137870+00:00"
+      },
+      {
+        "name": "host-injection-stripped-before-real-node",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:40:05.139137+00:00",
+        "endedAt": "2026-12-13T01:40:05.371612+00:00"
+      },
+      {
+        "name": "explicit-injection-refused-before-command",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:40:05.372304+00:00",
+        "endedAt": "2026-12-13T01:40:05.542249+00:00"
+      },
+      {
+        "name": "cargo-cwd-and-argv-config-refused",
+        "state": "Pass",
+        "startedAt": "2026-12-13T01:40:05.543107+00:00",
+        "endedAt": "2026-12-13T01:40:05.730606+00:00"
+      }
+    ],
+    "smokeBuild": {
+      "exitCode": 0,
+      "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T013802833691Z-P0-SETUP-full-6846a34ec651/37-case-cargo-build-d917e7/public/20261213T014007792808Z-independent-command-67515687bc10"
+    },
+    "smokeRun": {
+      "exitCode": 0,
+      "artifactSha256": "cad86c0920bfde98fbb8a5a1bf899baacd17bd113d399b345727a219034374a5"
+    },
+    "typecheck": {
+      "exitCode": 0,
+      "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T013802833691Z-P0-SETUP-full-6846a34ec651/39-case-typescript-typecheck-a5e439/public/20261213T014008897018Z-independent-command-0bea0bc7cd65"
+    },
+    "safetyState": "Pass",
+    "typescriptExecutionClosure": {
+      "typescript/bin/tsc": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+      "typescript/package.json": "3722b30210616a13a3213ded11575ba6b2dbab10c32a5ef67afca8513e27017e",
+      "typescript/lib/tsc.js": "cbdfbf11c26ed00dfc073155e316a42d6d6d8a387be61006b82fa9aa93ac572e",
+      "typescript/lib/getExePath.js": "96c10fd3a18e165d7323de8e314ac8d755ad96811f9fbc304a5b3ba4e05285cc",
+      "@typescript/typescript-linux-x64/package.json": "d229521d1ab1d09e60eeb887c8be8e9454a1ea184fe801dcbfa276da3c569cf7",
+      "@typescript/typescript-linux-x64/lib/tsc": "4f2de678286401759b3fb4475bafe35b8f32b4b3a07d92642bbf37eadc9b34a4"
+    },
+    "toolVersions": {
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n",
+      "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\nrelease: 1.100.1\ncommit-hash: 3acc79c0c841844675bc53a605922dbfc441e750\ncommit-date: 2026-11-05\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Ubuntu 24.4.0 (noble) [64-bit]\n",
+      "node": "v22.18.0\n",
+      "npm": "10.9.3\n",
+      "typescript": "Version 7.0.2\n"
+    },
+    "optionalToolsNotRun": {
+      "cargoDeny": null,
+      "rustfmt": null,
+      "clippy": null
+    },
+    "diskBudgetOnlyNotLoad": {
+      "payloadBytes": 3221225472,
+      "fullFiles": 4,
+      "partialFiles": 2,
+      "partialBytes": 1610612736,
+      "buildReserveBytes": 10737418240,
+      "safetyReserveBytes": 5368709120,
+      "requiredFreeBytes": 32212254720,
+      "observedFreeBytes": 44697174016,
+      "budgetFitsAtObservation": true,
+      "notCovered": [
+        "预算不是预分配，不证明运行峰值；专项执行前须按真实文件生命周期重算"
+      ]
+    },
+    "independentCommandsExecuted": 49,
+    "allSafetyFailures": []
+  },
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/checks/P0-SETUP.py",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T013802833691Z-P0-SETUP-full-6846a34ec651"
+  ],
+  "notCovered": [
+    "安全小负载不是 M1/M2/M3/B1/B4/B5 或 Phase 0 全部签收，不启动专项/业务网络/大文件",
+    "safety-only 的 gate 探针只证明实际 loader/runtime 共享锁层，不证明 gate 端到端成功",
+    "未测浏览器、IME、托盘、拖拽、打包、干净机及缺失平台；缺依赖不是 Pivot",
+    "不读 docs/specs 正文，只检查 Git 变化元数据；Oracle 不改；不读取旧仓源码",
+    "受控注入不等于恶意代码沙箱；外部 SIGKILL、掉电、不可中断内核 I/O 不承诺完整收据"
+  ]
+}

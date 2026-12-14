@@ -1,0 +1,1608 @@
+{
+  "spdxLicenseIdentifier": "MIT OR Apache-2.0",
+  "prototype": "p0-m1-rpk-yamux 0.1.0",
+  "scope": "entire locked closure; actual Linux reachable closure distinguished; not cargo-deny acceptance",
+  "target": "x86_64-unknown-linux-gnu",
+  "sourcePolicy": "official crates.io; isolated CARGO_HOME; no replacement, no user cache writes",
+  "metadataEvidence": [
+    "docs/phase0/results/20261213T022139816858Z-m1-offline-actual-closure-57e39091ee84/stdout.log",
+    "docs/phase0/results/20261213T022708337610Z-m1-offline-all-locked-metadata-b2b8dd10e287/stdout.log"
+  ],
+  "lockSha256": "3f3ef07f41b44e50e36189e967fcae12ae7959d0526ed273755726660a11211e",
+  "directCount": 8,
+  "linuxReachableThirdPartyCount": 59,
+  "lockedThirdPartyCount": 88,
+  "licenseAudit": "NotRun: P0-B5 separate; ring bundled upstream notices require LICENSE review; declarations alone are not full audit",
+  "dependencies": [
+    {
+      "name": "bitflags",
+      "version": "2.13.2",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/bitflags/bitflags-2.13.2.crate",
+      "archiveSha256": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "562e660adbb084de042fc9ecc5ac7ba32b5f565d53188823bab9159a027b2b44",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "bumpalo",
+      "version": "3.20.4",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/bumpalo/bumpalo-3.20.4.crate",
+      "archiveSha256": "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "a722e4ab510aab1d2afa33ac6a1a90e1651b7e3180ce269a9a7fdb9e426f7205",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "bytes",
+      "version": "1.12.2",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/bytes/bytes-1.12.2.crate",
+      "archiveSha256": "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c",
+      "licenseSpdxDeclared": "MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "a736aa968e78955bf41e5e384d0e5a773e600f6f3de395ae9102c859658bccd7",
+      "featuresLinux": [
+        "default",
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "cc",
+      "version": "1.14.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/cc/cc-1.14.0.crate",
+      "archiveSha256": "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "e01ab6f254fd415c58b5d7d66b87e5c7e5fb716de1478c3879fbbfe175336fe1",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "find-msvc-tools",
+        "shlex"
+      ]
+    },
+    {
+      "name": "cfg-if",
+      "version": "1.0.5",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.5.crate",
+      "archiveSha256": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "d646663ec1bd4e8e795bd6a386cff9c374880d6237bbfa36bbac08b7f26ce65c",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "find-msvc-tools",
+      "version": "0.1.18",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/find-msvc-tools/find-msvc-tools-0.1.18.crate",
+      "archiveSha256": "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "e9a9635c5120e833a0e3870ee6383bb8e57451a14bf2999779aa4c051a83f2d1",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "futures",
+      "version": "0.3.34",
+      "relationship": "direct",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/futures/futures-0.3.34.crate",
+      "archiveSha256": "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "ed245fd7a5b103cd4729754fee28518e2e6618287bef273c4f41efee645f991b",
+      "featuresLinux": [
+        "alloc",
+        "async-await",
+        "executor",
+        "futures-executor",
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "futures-channel",
+        "futures-core",
+        "futures-executor",
+        "futures-io",
+        "futures-sink",
+        "futures-task",
+        "futures-util"
+      ]
+    },
+    {
+      "name": "futures-channel",
+      "version": "0.3.34",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/futures-channel/futures-channel-0.3.34.crate",
+      "archiveSha256": "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "df27c9b8846e1c63057ae3b753328aa37c8c6a8b79c02beb12b6e6e375e780ee",
+      "featuresLinux": [
+        "alloc",
+        "futures-sink",
+        "sink",
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "futures-core",
+        "futures-sink"
+      ]
+    },
+    {
+      "name": "futures-core",
+      "version": "0.3.34",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/futures-core/futures-core-0.3.34.crate",
+      "archiveSha256": "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "fa88cec6d0c527df4ff51ad034de09d3c552f6174ab8e4aa83cfaeacc36c4c7d",
+      "featuresLinux": [
+        "alloc",
+        "default",
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "futures-executor",
+      "version": "0.3.34",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/futures-executor/futures-executor-0.3.34.crate",
+      "archiveSha256": "031b47cf1a3c6cc8bc2fc76cd437f521619387907d469316e7c0bc278f1f5432",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "7c6f37af69a02c53db2bd3bedfc2e079d6644dbb454c1706be280670a37e1781",
+      "featuresLinux": [
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "futures-core",
+        "futures-task",
+        "futures-util"
+      ]
+    },
+    {
+      "name": "futures-io",
+      "version": "0.3.34",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/futures-io/futures-io-0.3.34.crate",
+      "archiveSha256": "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "c42a07cdf88ac680f96f75df035d3193a449eec157d75b1c9e9024a05848654b",
+      "featuresLinux": [
+        "default",
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "futures-macro",
+      "version": "0.3.34",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/futures-macro/futures-macro-0.3.34.crate",
+      "archiveSha256": "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "fdb87996803b9b64594a0849d2b396f2581d79451adb8f1b91ed56da8c9421c3",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "proc-macro2",
+        "quote",
+        "syn 3.0.10"
+      ]
+    },
+    {
+      "name": "futures-sink",
+      "version": "0.3.34",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/futures-sink/futures-sink-0.3.34.crate",
+      "archiveSha256": "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "8f691b72a0ca88fbb82e626de2df8ae2d71a1c384da2dff9b47424d955ab258e",
+      "featuresLinux": [
+        "alloc",
+        "default",
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "futures-task",
+      "version": "0.3.34",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/futures-task/futures-task-0.3.34.crate",
+      "archiveSha256": "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "7d9159735fa6a29df379bfff623f6cece41584334ca022ebd34ef56152637fa8",
+      "featuresLinux": [
+        "alloc",
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "futures-util",
+      "version": "0.3.34",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/futures-util/futures-util-0.3.34.crate",
+      "archiveSha256": "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "7e672d306e8de25359ed9c452e7cdc115121dc7e985008af31c85a36b70ac835",
+      "featuresLinux": [
+        "alloc",
+        "async-await",
+        "async-await-macro",
+        "channel",
+        "default",
+        "futures-channel",
+        "futures-io",
+        "futures-macro",
+        "futures-sink",
+        "io",
+        "memchr",
+        "sink",
+        "slab",
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "futures-channel",
+        "futures-core",
+        "futures-io",
+        "futures-macro",
+        "futures-sink",
+        "futures-task",
+        "memchr",
+        "pin-project-lite",
+        "slab"
+      ]
+    },
+    {
+      "name": "getrandom",
+      "version": "0.2.17",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/getrandom/getrandom-0.2.17.crate",
+      "archiveSha256": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "032d84ffe843860402ec2339ae4179be20fd6f432109e595a3fa83be54893ec7",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "cfg-if",
+        "libc",
+        "wasi"
+      ]
+    },
+    {
+      "name": "getrandom",
+      "version": "0.3.4",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/getrandom/getrandom-0.3.4.crate",
+      "archiveSha256": "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "5fd1d61c342777480822b8f8259a7bd8cbf6c2486a3d389b2d5b235f667a7952",
+      "featuresLinux": [
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "cfg-if",
+        "libc",
+        "r-efi",
+        "wasip2"
+      ]
+    },
+    {
+      "name": "itoa",
+      "version": "1.0.19",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/itoa/itoa-1.0.19.crate",
+      "archiveSha256": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "390761f23126428f121c5c23dff87d42d9e78a2c0ac5031a59605b7eda8cc356",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "js-sys",
+      "version": "0.3.107",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/js-sys/js-sys-0.3.107.crate",
+      "archiveSha256": "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "8418fd8ee43d2871b09c9d9098813f52c5d4871c2bc6fdbe29f0c06dc129105b",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "cfg-if",
+        "futures-util",
+        "wasm-bindgen"
+      ]
+    },
+    {
+      "name": "libc",
+      "version": "0.2.191",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/libc/libc-0.2.191.crate",
+      "archiveSha256": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "c8e45fe04427917e1bbadf4b628353571c9a0f2574971231814bb71dc6a86f1f",
+      "featuresLinux": [
+        "default",
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "lock_api",
+      "version": "0.4.14",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/lock_api/lock_api-0.4.14.crate",
+      "archiveSha256": "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "dd67edbeff9cee46c3ea6411098aeec7363cb4fe865006c8eca321d321332484",
+      "featuresLinux": [
+        "atomic_usize",
+        "default"
+      ],
+      "dependencyNamesLocked": [
+        "scopeguard"
+      ]
+    },
+    {
+      "name": "log",
+      "version": "0.4.35",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/log/log-0.4.35.crate",
+      "archiveSha256": "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "00ae82a037e32cc43c0f0826fb9e72e52b6b19ce109217c2f6f769537bac4145",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "memchr",
+      "version": "2.8.4",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/memchr/memchr-2.8.4.crate",
+      "archiveSha256": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36",
+      "licenseSpdxDeclared": "Unlicense OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "d29ccc079bac738b9e0e7fcb6b08f6148babf3f0fc85ededb623bc44d726aded",
+      "featuresLinux": [
+        "alloc",
+        "default",
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "mio",
+      "version": "1.2.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/mio/mio-1.2.6.crate",
+      "archiveSha256": "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b",
+      "licenseSpdxDeclared": "MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "2b593ec511af38c5caa48425b93a3b5572a81291f2ccc5c47553892680aff797",
+      "featuresLinux": [
+        "net",
+        "os-ext",
+        "os-poll"
+      ],
+      "dependencyNamesLocked": [
+        "libc",
+        "wasi",
+        "windows-sys 0.61.2"
+      ]
+    },
+    {
+      "name": "nohash-hasher",
+      "version": "0.2.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/nohash-hasher/nohash-hasher-0.2.0.crate",
+      "archiveSha256": "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451",
+      "licenseSpdxDeclared": "Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "cc6743a78a5e9dca05dc2db923c8d1b3f1dfb81510d9731e4357d88f024db790",
+      "featuresLinux": [
+        "default",
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "once_cell",
+      "version": "1.21.4",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/once_cell/once_cell-1.21.4.crate",
+      "archiveSha256": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "87e5b7ee438abdef12e46386e86370f54ad70cabdcf949556b9ef012a9da9587",
+      "featuresLinux": [
+        "alloc",
+        "race",
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "parking_lot",
+      "version": "0.12.5",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/parking_lot/parking_lot-0.12.5.crate",
+      "archiveSha256": "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "3a52d781dd42d10f8c2dd3336bb61c4beaa850b5d62ebe7580070b8d0a4e3b98",
+      "featuresLinux": [
+        "default"
+      ],
+      "dependencyNamesLocked": [
+        "lock_api",
+        "parking_lot_core"
+      ]
+    },
+    {
+      "name": "parking_lot_core",
+      "version": "0.9.12",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/parking_lot_core/parking_lot_core-0.9.12.crate",
+      "archiveSha256": "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "617b6fd7c1133961c993fd5baa560180d688f6d42f59b73da11fb90089a93ca7",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "cfg-if",
+        "libc",
+        "redox_syscall",
+        "smallvec",
+        "windows-link"
+      ]
+    },
+    {
+      "name": "pin-project",
+      "version": "1.2.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/pin-project/pin-project-1.2.0.crate",
+      "archiveSha256": "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9",
+      "licenseSpdxDeclared": "Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "ef36f63aa3eee34d0635ef1204c0259081d93c956e7e686798821424e8988e8b",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "pin-project-internal"
+      ]
+    },
+    {
+      "name": "pin-project-internal",
+      "version": "1.2.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/pin-project-internal/pin-project-internal-1.2.0.crate",
+      "archiveSha256": "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756",
+      "licenseSpdxDeclared": "Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "1c9ddbacfb58888e2af2eb2d83c457b9e0d2ec5a9e5c4d5fd39821b1e5e540b4",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "proc-macro2",
+        "quote",
+        "syn 3.0.10"
+      ]
+    },
+    {
+      "name": "pin-project-lite",
+      "version": "0.2.19",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/pin-project-lite/pin-project-lite-0.2.19.crate",
+      "archiveSha256": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
+      "licenseSpdxDeclared": "Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "4ff65ab59960d6ea3eb6d051649ef7a2461d9a528dd6445f1ab555adaa61ae1c",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "ppv-lite86",
+      "version": "0.2.21",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/ppv-lite86/ppv-lite86-0.2.21.crate",
+      "archiveSha256": "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "aa9337145bd03a6e76fd42c2ee5f07c5c23ff6b2eb73cfc35c3070d76c5bacb8",
+      "featuresLinux": [
+        "simd",
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "zerocopy"
+      ]
+    },
+    {
+      "name": "proc-macro2",
+      "version": "1.0.107",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.107.crate",
+      "archiveSha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "6bdbe54a7f052e552dcfca90351764476e2767237ec3f954df8bd9f602861056",
+      "featuresLinux": [
+        "default",
+        "proc-macro"
+      ],
+      "dependencyNamesLocked": [
+        "unicode-ident"
+      ]
+    },
+    {
+      "name": "quote",
+      "version": "1.0.47",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/quote/quote-1.0.47.crate",
+      "archiveSha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "13d8c50837f14aff48cd622349f98fb2c46350b7a0c08fd574cf7de4def27d06",
+      "featuresLinux": [
+        "default",
+        "proc-macro"
+      ],
+      "dependencyNamesLocked": [
+        "proc-macro2"
+      ]
+    },
+    {
+      "name": "r-efi",
+      "version": "5.3.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/r-efi/r-efi-5.3.0.crate",
+      "archiveSha256": "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+      "licenseFileDeclared": null,
+      "manifestSha256": "dba000c0173b09b1e3b69afa42a715b5ab64355e6502ce6d9d1767c7845cf402",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "rand",
+      "version": "0.9.5",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/rand/rand-0.9.5.crate",
+      "archiveSha256": "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "d2d5147bd54a734362612e553b13e29344e7264c6f8dcf85ed1556bf274b5cd2",
+      "featuresLinux": [
+        "alloc",
+        "default",
+        "os_rng",
+        "small_rng",
+        "std",
+        "std_rng",
+        "thread_rng"
+      ],
+      "dependencyNamesLocked": [
+        "rand_chacha",
+        "rand_core"
+      ]
+    },
+    {
+      "name": "rand_chacha",
+      "version": "0.9.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/rand_chacha/rand_chacha-0.9.0.crate",
+      "archiveSha256": "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "f413a8d1156cb6c7271427e5f406ed65e3056e2422224ad5d13f7d40a0c35803",
+      "featuresLinux": [
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "ppv-lite86",
+        "rand_core"
+      ]
+    },
+    {
+      "name": "rand_core",
+      "version": "0.9.5",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/rand_core/rand_core-0.9.5.crate",
+      "archiveSha256": "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "e5fe39a2caf72988fae221f41b825ad42ad19dc2a55486d9c7d740a67a2bf599",
+      "featuresLinux": [
+        "os_rng",
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "getrandom 0.3.4"
+      ]
+    },
+    {
+      "name": "redox_syscall",
+      "version": "0.5.18",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/redox_syscall/redox_syscall-0.5.18.crate",
+      "archiveSha256": "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d",
+      "licenseSpdxDeclared": "MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "759aa8628397afc10f79fd4e0653f00be1b2123da15b7a8f7c1ac70c23fcb061",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "bitflags"
+      ]
+    },
+    {
+      "name": "ring",
+      "version": "0.17.14",
+      "relationship": "direct",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/ring/ring-0.17.14.crate",
+      "archiveSha256": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7",
+      "licenseSpdxDeclared": "Apache-2.0 AND ISC",
+      "licenseFileDeclared": null,
+      "manifestSha256": "b81a19b27cc744410b056eb1d1195ecd41e25a163acadfca3c6457e96b797d3f",
+      "featuresLinux": [
+        "alloc",
+        "default",
+        "dev_urandom_fallback"
+      ],
+      "dependencyNamesLocked": [
+        "cc",
+        "cfg-if",
+        "getrandom 0.2.17",
+        "libc",
+        "untrusted",
+        "windows-sys 0.52.0"
+      ]
+    },
+    {
+      "name": "rustls",
+      "version": "0.23.46",
+      "relationship": "direct",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/rustls/rustls-0.23.46.crate",
+      "archiveSha256": "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf",
+      "licenseSpdxDeclared": "Apache-2.0 OR ISC OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "ef983ace35d7ad699e22682ee0ee45211f805b074fc9e84190b62f200259070f",
+      "featuresLinux": [
+        "ring",
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "once_cell",
+        "ring",
+        "rustls-pki-types",
+        "rustls-webpki",
+        "subtle",
+        "zeroize"
+      ]
+    },
+    {
+      "name": "rustls-pki-types",
+      "version": "1.16.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/rustls-pki-types/rustls-pki-types-1.16.0.crate",
+      "archiveSha256": "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "2a154a236267dcd894b6dddbf989d9a9e5d308404cb569607ec2f586407679e5",
+      "featuresLinux": [
+        "alloc",
+        "default",
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "zeroize"
+      ]
+    },
+    {
+      "name": "rustls-webpki",
+      "version": "0.103.17",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/rustls-webpki/rustls-webpki-0.103.17.crate",
+      "archiveSha256": "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5",
+      "licenseSpdxDeclared": "ISC",
+      "licenseFileDeclared": null,
+      "manifestSha256": "f2f9a12529fbedfd2365774716f41618da5fefbacdee6de953265ea86f525be5",
+      "featuresLinux": [
+        "alloc",
+        "ring",
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "ring",
+        "rustls-pki-types",
+        "untrusted"
+      ]
+    },
+    {
+      "name": "rustversion",
+      "version": "1.0.23",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/rustversion/rustversion-1.0.23.crate",
+      "archiveSha256": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "fc211ccd64d3ad59a0715c1a6f8cbfbbd83045f644194394595d16646eee9947",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "scopeguard",
+      "version": "1.2.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/scopeguard/scopeguard-1.2.0.crate",
+      "archiveSha256": "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "68899251551903e2e1ba03c927f12e4c19fc8a15e8bd3756610f53f5ec075b48",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "serde",
+      "version": "1.0.230",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/serde/serde-1.0.230.crate",
+      "archiveSha256": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "e9bd81091f24a6854c6bc8660e4dd93c3162606334e70020898b2bca981744fe",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "serde_core"
+      ]
+    },
+    {
+      "name": "serde_core",
+      "version": "1.0.230",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/serde_core/serde_core-1.0.230.crate",
+      "archiveSha256": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "20b20dba96c5a7df893c0e0c7c636dafe8188dd762c08b4312044d83b98eee3a",
+      "featuresLinux": [
+        "result",
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "serde_derive"
+      ]
+    },
+    {
+      "name": "serde_derive",
+      "version": "1.0.230",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/serde_derive/serde_derive-1.0.230.crate",
+      "archiveSha256": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "32c9c216ca8c09939914a32e058fef2e127e43999be768e0e71132da024ca621",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "proc-macro2",
+        "quote",
+        "syn 3.0.10"
+      ]
+    },
+    {
+      "name": "serde_json",
+      "version": "1.0.154",
+      "relationship": "direct",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/serde_json/serde_json-1.0.154.crate",
+      "archiveSha256": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "548aafeb7c702b69b9de950033f10b59f70baf38592d275d8ca8cff19f7750c3",
+      "featuresLinux": [
+        "default",
+        "std"
+      ],
+      "dependencyNamesLocked": [
+        "itoa",
+        "memchr",
+        "serde",
+        "serde_core",
+        "zmij"
+      ]
+    },
+    {
+      "name": "shlex",
+      "version": "2.0.1",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/shlex/shlex-2.0.1.crate",
+      "archiveSha256": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "b6ead6cf404555ced33f7574c6c11413e29e7bcd5eb0ceeb59452830a46675ed",
+      "featuresLinux": [
+        "default",
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "slab",
+      "version": "0.4.12",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/slab/slab-0.4.12.crate",
+      "archiveSha256": "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5",
+      "licenseSpdxDeclared": "MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "11f31284be0c30b612f4e2c2e46aa14494a81639b12661f01f07394e270c0070",
+      "featuresLinux": [
+        "std"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "smallvec",
+      "version": "1.16.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/smallvec/smallvec-1.16.6.crate",
+      "archiveSha256": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "3cf40c83931839b5d0566300b8084043064436f84c5fcfd142e13a4138bc2e7a",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "socket2",
+      "version": "0.6.7",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/socket2/socket2-0.6.7.crate",
+      "archiveSha256": "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "49237b050de0fcc6a3e43f329e911750b0ffb0f9fd853466424341b21c08bd6e",
+      "featuresLinux": [
+        "all"
+      ],
+      "dependencyNamesLocked": [
+        "libc",
+        "windows-sys 0.61.2"
+      ]
+    },
+    {
+      "name": "static_assertions",
+      "version": "1.1.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/static_assertions/static_assertions-1.1.0.crate",
+      "archiveSha256": "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "6531dbe3d557e427f9e3510e50cdf3de751a319eece11c9a937b35cfab8744c4",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "subtle",
+      "version": "2.6.1",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/subtle/subtle-2.6.1.crate",
+      "archiveSha256": "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292",
+      "licenseSpdxDeclared": "BSD-3-Clause",
+      "licenseFileDeclared": null,
+      "manifestSha256": "a3b9aefa358b0cd742de62e880ea080414ead838847a95892acaa58575dfc4cf",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "syn",
+      "version": "2.0.119",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/syn/syn-2.0.119.crate",
+      "archiveSha256": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "da8b83ac2c66a7b404dc55d88ae42592f70714823251f51b620ae349b246a18f",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "proc-macro2",
+        "quote",
+        "unicode-ident"
+      ]
+    },
+    {
+      "name": "syn",
+      "version": "3.0.10",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/syn/syn-3.0.10.crate",
+      "archiveSha256": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "483292e3ca48fc6fc04c1ff03ef5fcafdb39417cee3df0727122b52129b1dc6b",
+      "featuresLinux": [
+        "clone-impls",
+        "default",
+        "derive",
+        "extra-traits",
+        "full",
+        "parsing",
+        "printing",
+        "proc-macro",
+        "visit",
+        "visit-mut"
+      ],
+      "dependencyNamesLocked": [
+        "proc-macro2",
+        "quote",
+        "unicode-ident"
+      ]
+    },
+    {
+      "name": "tokio",
+      "version": "1.54.1",
+      "relationship": "direct",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/tokio/tokio-1.54.1.crate",
+      "archiveSha256": "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3",
+      "licenseSpdxDeclared": "MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "9a8189f0dc5320ae7c66786d6414b5650fcf1b1deab634135d2306bdc28d34ec",
+      "featuresLinux": [
+        "bytes",
+        "default",
+        "io-util",
+        "libc",
+        "macros",
+        "mio",
+        "net",
+        "rt",
+        "rt-multi-thread",
+        "socket2",
+        "sync",
+        "time",
+        "tokio-macros",
+        "windows-sys"
+      ],
+      "dependencyNamesLocked": [
+        "bytes",
+        "libc",
+        "mio",
+        "pin-project-lite",
+        "socket2",
+        "tokio-macros",
+        "windows-sys 0.61.2"
+      ]
+    },
+    {
+      "name": "tokio-macros",
+      "version": "2.7.2",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/tokio-macros/tokio-macros-2.7.2.crate",
+      "archiveSha256": "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e",
+      "licenseSpdxDeclared": "MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "45090e160854dda1c61bc9d39f62a869be6ede2a9b3554e63917788349193d7c",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "proc-macro2",
+        "quote",
+        "syn 3.0.10"
+      ]
+    },
+    {
+      "name": "tokio-rustls",
+      "version": "0.26.6",
+      "relationship": "direct",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/tokio-rustls/tokio-rustls-0.26.6.crate",
+      "archiveSha256": "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "ad124b109caa4315c0a45dabb5211f272bf913462914ddeedb4c9aa9f6e19e41",
+      "featuresLinux": [
+        "ring"
+      ],
+      "dependencyNamesLocked": [
+        "rustls",
+        "tokio"
+      ]
+    },
+    {
+      "name": "tokio-util",
+      "version": "0.7.20",
+      "relationship": "direct",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/tokio-util/tokio-util-0.7.20.crate",
+      "archiveSha256": "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b",
+      "licenseSpdxDeclared": "MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "5764e31b13ee78f6682505971b022caba784b79e6c458d9b95e0f089a6fb6bda",
+      "featuresLinux": [
+        "compat",
+        "default",
+        "futures-io",
+        "futures-util",
+        "rt"
+      ],
+      "dependencyNamesLocked": [
+        "bytes",
+        "futures-core",
+        "futures-io",
+        "futures-sink",
+        "futures-util",
+        "pin-project-lite",
+        "tokio"
+      ]
+    },
+    {
+      "name": "unicode-ident",
+      "version": "1.0.27",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.27.crate",
+      "archiveSha256": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563",
+      "licenseSpdxDeclared": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "c0e96a9c7ee62f5f9ab12de69e0ad44826ad753911d47638f605c936f7ea2c1c",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "untrusted",
+      "version": "0.9.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/untrusted/untrusted-0.9.0.crate",
+      "archiveSha256": "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1",
+      "licenseSpdxDeclared": "ISC",
+      "licenseFileDeclared": null,
+      "manifestSha256": "25efda62e6e0a7e3cf463ff88bd9d9321befb22de7660cd63b2a0a195d70aed6",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "wasi",
+      "version": "0.11.1+wasi-snapshot-preview1",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/wasi/wasi-0.11.1+wasi-snapshot-preview1.crate",
+      "archiveSha256": "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b",
+      "licenseSpdxDeclared": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "25915be68a3057b798a4a6d4e5ceef36047e03bf0353d3f2a99236cd23e410db",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "wasip2",
+      "version": "1.0.4+wasi-0.2.12",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/wasip2/wasip2-1.0.4+wasi-0.2.12.crate",
+      "archiveSha256": "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487",
+      "licenseSpdxDeclared": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "a4cf47d49115ca7543113c3c4c136e0cdd3dfff344eefa0f64ee8c5200e99fa9",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "wit-bindgen"
+      ]
+    },
+    {
+      "name": "wasm-bindgen",
+      "version": "0.2.130",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/wasm-bindgen/wasm-bindgen-0.2.130.crate",
+      "archiveSha256": "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "7e7d8ff4467eec1f59a1a0458f5a75379cb99037f8ee1609c9bb2d68f206befb",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "cfg-if",
+        "rustversion",
+        "wasm-bindgen-macro",
+        "wasm-bindgen-shared"
+      ]
+    },
+    {
+      "name": "wasm-bindgen-macro",
+      "version": "0.2.130",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/wasm-bindgen-macro/wasm-bindgen-macro-0.2.130.crate",
+      "archiveSha256": "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "ec9a713a523cc15dc8624a786bf972d5d18a8740309fb1b008905362a8d5e18d",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "quote",
+        "wasm-bindgen-macro-support"
+      ]
+    },
+    {
+      "name": "wasm-bindgen-macro-support",
+      "version": "0.2.130",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/wasm-bindgen-macro-support/wasm-bindgen-macro-support-0.2.130.crate",
+      "archiveSha256": "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "5651833507accf1c759fa0723265a47f89f963f06843bba7a743be09448570e2",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "bumpalo",
+        "proc-macro2",
+        "quote",
+        "syn 3.0.10",
+        "wasm-bindgen-shared"
+      ]
+    },
+    {
+      "name": "wasm-bindgen-shared",
+      "version": "0.2.130",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/wasm-bindgen-shared/wasm-bindgen-shared-0.2.130.crate",
+      "archiveSha256": "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "bb5f8ff99ad057721e310a968ccb91a9c7c3df07f421fa638f12921b74d3b613",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "unicode-ident"
+      ]
+    },
+    {
+      "name": "web-time",
+      "version": "1.1.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/web-time/web-time-1.1.0.crate",
+      "archiveSha256": "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "9198de3124f782282d83fb54569440c3ccd660fe02a291376a1f935d6563ea9d",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "js-sys",
+        "wasm-bindgen"
+      ]
+    },
+    {
+      "name": "windows-link",
+      "version": "0.2.1",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows-link/windows-link-0.2.1.crate",
+      "archiveSha256": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "abf0b74b168ec7d7c600f44eb90502c47e44480a199b9adc9ec74ea990605707",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "windows-sys",
+      "version": "0.52.0",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows-sys/windows-sys-0.52.0.crate",
+      "archiveSha256": "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "ff53899cc9a441f18f66fd21c4784716a0aab5020a21cba5764ac8ee1e1f34cd",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "windows-targets"
+      ]
+    },
+    {
+      "name": "windows-sys",
+      "version": "0.61.2",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows-sys/windows-sys-0.61.2.crate",
+      "archiveSha256": "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "1adbc955d5460fa64dc16e6c8198b25672e8d4b97d45ecfb262eb2693ce08422",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "windows-link"
+      ]
+    },
+    {
+      "name": "windows-targets",
+      "version": "0.52.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows-targets/windows-targets-0.52.6.crate",
+      "archiveSha256": "9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "315c2609b517bc97f1ddb62ecdadfc66f44f03f6bceb74adcdc3cec26f2126b6",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "windows_aarch64_gnullvm",
+        "windows_aarch64_msvc",
+        "windows_i686_gnu",
+        "windows_i686_gnullvm",
+        "windows_i686_msvc",
+        "windows_x86_64_gnu",
+        "windows_x86_64_gnullvm",
+        "windows_x86_64_msvc"
+      ]
+    },
+    {
+      "name": "windows_aarch64_gnullvm",
+      "version": "0.52.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows_aarch64_gnullvm/windows_aarch64_gnullvm-0.52.6.crate",
+      "archiveSha256": "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "7535a631f6950dae31847b64f09469b499bc00fc492374fbb37589cfb9f2d02e",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "windows_aarch64_msvc",
+      "version": "0.52.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows_aarch64_msvc/windows_aarch64_msvc-0.52.6.crate",
+      "archiveSha256": "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "36a94f20ae8c86cfc38b0489dc9c4a9d0607d5f8e1e3216c866eae9e5bd2d5a5",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "windows_i686_gnu",
+      "version": "0.52.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows_i686_gnu/windows_i686_gnu-0.52.6.crate",
+      "archiveSha256": "8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "bd9f2440820141c9a41c21b48a9d98c4c14f41936afe10e911ba963aa2c35809",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "windows_i686_gnullvm",
+      "version": "0.52.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows_i686_gnullvm/windows_i686_gnullvm-0.52.6.crate",
+      "archiveSha256": "0eee52d38c090b3caa76c563b86c3a4bd71ef1a819287c19d586d7334ae8ed66",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "ab3340805fce89252fa7d9c7e38fcdc2d8f5aa114dfdaa4d7926c7265ea54f38",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "windows_i686_msvc",
+      "version": "0.52.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows_i686_msvc/windows_i686_msvc-0.52.6.crate",
+      "archiveSha256": "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "30419314e9cb467e2ddfe347f1626a9b59f030041bcdc9cb563cbc5a39fc4a5f",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "windows_x86_64_gnu",
+      "version": "0.52.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows_x86_64_gnu/windows_x86_64_gnu-0.52.6.crate",
+      "archiveSha256": "147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "7bd069878ae02213cb113a56b15a1eac497a697de64ec0006bb0930c49b65386",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "windows_x86_64_gnullvm",
+      "version": "0.52.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows_x86_64_gnullvm/windows_x86_64_gnullvm-0.52.6.crate",
+      "archiveSha256": "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "b4e30fa8303981a233886a54ab98a180041adf2815f4a0d45e34484e5fb20585",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "windows_x86_64_msvc",
+      "version": "0.52.6",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/windows_x86_64_msvc/windows_x86_64_msvc-0.52.6.crate",
+      "archiveSha256": "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec",
+      "licenseSpdxDeclared": "MIT OR Apache-2.0",
+      "licenseFileDeclared": null,
+      "manifestSha256": "cebfc4eefe4d2c0da8ab97e31e3f5a518fc9db453a131d31d84dcdb5c16acb26",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "wit-bindgen",
+      "version": "0.57.1",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/wit-bindgen/wit-bindgen-0.57.1.crate",
+      "archiveSha256": "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e",
+      "licenseSpdxDeclared": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "bb7fe08cf7f552712e29c7373c058d5fe74d650f954c2462e523e40fee273f9f",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "yamux",
+      "version": "0.13.10",
+      "relationship": "direct",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/yamux/yamux-0.13.10.crate",
+      "archiveSha256": "1991f6690292030e31b0144d73f5e8368936c58e45e7068254f7138b23b00672",
+      "licenseSpdxDeclared": "Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "866482868478228a220e9dede0c823ac16fb5b3bf58f342157535ae258cf65fc",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "futures",
+        "log",
+        "nohash-hasher",
+        "parking_lot",
+        "pin-project",
+        "rand",
+        "static_assertions",
+        "web-time"
+      ]
+    },
+    {
+      "name": "zerocopy",
+      "version": "0.8.66",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/zerocopy/zerocopy-0.8.66.crate",
+      "archiveSha256": "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a",
+      "licenseSpdxDeclared": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "e5a0532b03b12ed4d92c4233835a8c593d8d08482b8b43faac486a845e094497",
+      "featuresLinux": [
+        "simd"
+      ],
+      "dependencyNamesLocked": [
+        "zerocopy-derive"
+      ]
+    },
+    {
+      "name": "zerocopy-derive",
+      "version": "0.8.66",
+      "relationship": "transitive",
+      "linuxX8664Reachable": false,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/zerocopy-derive/zerocopy-derive-0.8.66.crate",
+      "archiveSha256": "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94",
+      "licenseSpdxDeclared": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "eeffe8c429de116336adc47e9e454616707f2b656b643b252999d70a526d12db",
+      "featuresLinux": [],
+      "dependencyNamesLocked": [
+        "proc-macro2",
+        "quote",
+        "syn 2.0.119"
+      ]
+    },
+    {
+      "name": "zeroize",
+      "version": "1.9.2",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/zeroize/zeroize-1.9.2.crate",
+      "archiveSha256": "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa",
+      "licenseSpdxDeclared": "Apache-2.0 OR MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "7f7ef31a1110e829ef7ec101bafe66bee5b1e2521213c7c4b6da89156d14b4de",
+      "featuresLinux": [
+        "alloc",
+        "default"
+      ],
+      "dependencyNamesLocked": []
+    },
+    {
+      "name": "zmij",
+      "version": "1.0.23",
+      "relationship": "transitive",
+      "linuxX8664Reachable": true,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archiveUrl": "https://static.crates.io/crates/zmij/zmij-1.0.23.crate",
+      "archiveSha256": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+      "licenseSpdxDeclared": "MIT",
+      "licenseFileDeclared": null,
+      "manifestSha256": "b31420c7a806fae5b9ea2438dd4cbb99dcb3a22da67697fdf2776cc44a69527e",
+      "featuresLinux": [],
+      "dependencyNamesLocked": []
+    }
+  ]
+}

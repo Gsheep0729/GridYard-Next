@@ -1,0 +1,6 @@
+# 无第三方依赖的 Phase 0 起始锁；后续专项修改依赖时须由 Cargo 更新并归档。
+version = 4
+
+[[package]]
+name = "p0-smoke"
+version = "0.0.0"

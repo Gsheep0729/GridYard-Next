@@ -1,0 +1,44 @@
+GridYard-Next GitHub remote binding — command receipt
+Date: 2026-12-13 (session date; not a measured wall-clock timestamp)
+Scope: remote configuration and bounded read-only connectivity checks; no commit or push.
+
+Command: git -C /home/gy_ubuntu/QT_Code_gy/GridYard-Next remote add origin git@github.com:Gsheep0729/GridYard-Next.git
+Exit: 0
+Output: (none)
+
+Command: git -C /home/gy_ubuntu/QT_Code_gy/GridYard-Next remote -v
+Exit: 0
+Output:
+origin git@github.com:Gsheep0729/GridYard-Next.git (fetch)
+origin git@github.com:Gsheep0729/GridYard-Next.git (push)
+
+Command: git -C /home/gy_ubuntu/QT_Code_gy/GridYard-Next rev-parse HEAD
+Exit: 0
+Output:
+32c8b54f02943ce583332928be52a49c8d3949ca
+
+Command: ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 git@github.com
+Exit: 255
+Output:
+Connection closed by 198.18.0.27 port 22
+
+Command: ssh -T -p 443 -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 git@ssh.github.com
+Exit: 255
+Output:
+Connection timed out during banner exchange
+Connection to 198.18.0.28 port 443 timed out
+
+Command: GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10' git -C /home/gy_ubuntu/QT_Code_gy/GridYard-Next ls-remote origin
+Exit: 128
+Output:
+Connection closed by 198.18.0.27 port 22
+fatal: 无法读取远程仓库。
+
+请确认您有正确的访问权限并且仓库存在。
+
+Command: git -C /home/gy_ubuntu/QT_Code_gy/GridYard/GridYard remote get-url origin
+Exit: 0
+Output:
+git@github.com:Gsheep0729/GridYard.git
+
+Interpretation: local binding succeeded. The direct SSH attempts failed before authentication; these results do not establish whether the SSH key or repository permissions are valid. HTTPS homepage reachability alone does not establish SSH connectivity. Strict host-key verification was not disabled. No private key was read, replaced or uploaded. Concurrent Phase 0 workspace edits belong to another session and were not modified by this task.

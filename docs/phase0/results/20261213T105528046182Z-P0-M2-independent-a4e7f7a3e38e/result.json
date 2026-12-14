@@ -1,0 +1,2475 @@
+{
+  "item": "P0-M2",
+  "state": "Blocked",
+  "platform": "linux/x86_64",
+  "metrics": {
+    "mode": "full-independent",
+    "commands": [
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "b3f2ac476dab405d89ba802b07857767",
+          "depth": 0,
+          "group": {
+            "pid": 501591,
+            "ppid": 501590,
+            "pgid": 501591,
+            "sid": 501591,
+            "start": 5721648,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "status",
+          "--short",
+          "--branch"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T10:55:28.067806+00:00",
+        "endedAt": "2026-12-13T10:55:28.189490+00:00",
+        "durationSeconds": 0.121699,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528067757Z-P0-M2-git-status-before-abc1fd990bcb",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528067757Z-P0-M2-git-status-before-abc1fd990bcb/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528067757Z-P0-M2-git-status-before-abc1fd990bcb/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "7b0da80cb0694ae8ab3a6131ffddb67a",
+          "depth": 0,
+          "group": {
+            "pid": 501594,
+            "ppid": 501590,
+            "pgid": 501594,
+            "sid": 501594,
+            "start": 5721663,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "rev-parse",
+          "HEAD"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T10:55:28.196440+00:00",
+        "endedAt": "2026-12-13T10:55:28.331903+00:00",
+        "durationSeconds": 0.135468,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528196322Z-P0-M2-git-head-before-7b407135ddd1",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528196322Z-P0-M2-git-head-before-7b407135ddd1/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528196322Z-P0-M2-git-head-before-7b407135ddd1/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "9ef58dc86d7f4b049ca65b1ddf41b04a",
+          "depth": 0,
+          "group": {
+            "pid": 501597,
+            "ppid": 501590,
+            "pgid": 501597,
+            "sid": 501597,
+            "start": 5721678,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "branch",
+          "--show-current"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T10:55:28.336074+00:00",
+        "endedAt": "2026-12-13T10:55:28.481032+00:00",
+        "durationSeconds": 0.144965,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528335997Z-P0-M2-git-branch-before-9717d84ec7e2",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528335997Z-P0-M2-git-branch-before-9717d84ec7e2/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528335997Z-P0-M2-git-branch-before-9717d84ec7e2/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "a66fb339116a454c8c931b83e852e41c",
+          "depth": 0,
+          "group": {
+            "pid": 501600,
+            "ppid": 501590,
+            "pgid": 501600,
+            "sid": 501600,
+            "start": 5721693,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "diff",
+          "--cached",
+          "--name-only"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T10:55:28.484764+00:00",
+        "endedAt": "2026-12-13T10:55:28.630253+00:00",
+        "durationSeconds": 0.145496,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528484686Z-P0-M2-git-index-before-047c89823f50",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528484686Z-P0-M2-git-index-before-047c89823f50/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528484686Z-P0-M2-git-index-before-047c89823f50/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "7cfa59a8a9644eb5b46f04d7581e0487",
+          "depth": 0,
+          "group": {
+            "pid": 501603,
+            "ppid": 501590,
+            "pgid": 501603,
+            "sid": 501603,
+            "start": 5721707,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/python3",
+          "-I",
+          "-c",
+          "import json,os,pathlib,shutil,sys; r,t,w=map(pathlib.Path,sys.argv[1:]); need=4*1024**3; free=shutil.disk_usage(r).free; print(json.dumps({\"observedFreeBytes\":free,\"requiredFreeBytes\":need,\"retainedPayloadBytes\":144179200,\"roundsPerRace\":100,\"negativeAttempts\":200}),flush=True); assert r.resolve()==r and t.parent==w.parent==r/\"target/phase0\"; assert not t.exists() and not t.is_symlink() and not w.exists() and not w.is_symlink(); sys.exit(10) if free<need else None; t.mkdir(mode=0o700); assert t.stat().st_uid==os.getuid() and t.stat().st_mode&0o777==0o700",
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-build-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e",
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-work-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T10:55:28.633916+00:00",
+        "endedAt": "2026-12-13T10:55:28.780297+00:00",
+        "durationSeconds": 0.146395,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528633845Z-P0-M2-space-new-private-target-8cd0bda6fc28",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528633845Z-P0-M2-space-new-private-target-8cd0bda6fc28/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528633845Z-P0-M2-space-new-private-target-8cd0bda6fc28/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "eb46d75859d24ced84660999c414a91e",
+          "depth": 0,
+          "group": {
+            "pid": 501606,
+            "ppid": 501590,
+            "pgid": 501606,
+            "sid": 501606,
+            "start": 5721722,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+          "build",
+          "--offline",
+          "--locked",
+          "--release",
+          "--manifest-path",
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/Cargo.toml",
+          "--target-dir",
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-build-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e",
+          "--message-format=json-render-diagnostics"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace",
+        "startedAt": "2026-12-13T10:55:28.786940+00:00",
+        "endedAt": "2026-12-13T10:55:30.380712+00:00",
+        "durationSeconds": 1.593781,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528786820Z-P0-M2-build-620e67005b54",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528786820Z-P0-M2-build-620e67005b54/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528786820Z-P0-M2-build-620e67005b54/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "1d1214f62c3c42a29866bb0d700f1dd5",
+          "depth": 0,
+          "group": {
+            "pid": 501674,
+            "ppid": 501590,
+            "pgid": 501674,
+            "sid": 501674,
+            "start": 5721882,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+          "metadata",
+          "--offline",
+          "--locked",
+          "--format-version",
+          "1",
+          "--manifest-path",
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/Cargo.toml"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace",
+        "startedAt": "2026-12-13T10:55:30.387601+00:00",
+        "endedAt": "2026-12-13T10:55:30.526570+00:00",
+        "durationSeconds": 0.138974,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105530387489Z-P0-M2-offline-closure-2510e4fcc169",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105530387489Z-P0-M2-offline-closure-2510e4fcc169/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105530387489Z-P0-M2-offline-closure-2510e4fcc169/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "e3a1810f91a94e5ea58ab2aac1c7a6d5",
+          "depth": 0,
+          "group": {
+            "pid": 501678,
+            "ppid": 501590,
+            "pgid": 501678,
+            "sid": 501678,
+            "start": 5721898,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-build-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/release/p0-m2-fs-atomic",
+          "full",
+          "--work-dir",
+          "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-work-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T10:55:30.532365+00:00",
+        "endedAt": "2026-12-13T10:55:36.397999+00:00",
+        "durationSeconds": 5.865647,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105530532290Z-P0-M2-full-100-100-200-0a1113d42fda",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105530532290Z-P0-M2-full-100-100-200-0a1113d42fda/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105530532290Z-P0-M2-full-100-100-200-0a1113d42fda/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "d5f86c90625144dc9653d89f57cc62fa",
+          "depth": 0,
+          "group": {
+            "pid": 503544,
+            "ppid": 501590,
+            "pgid": 503544,
+            "sid": 503544,
+            "start": 5725182,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "status",
+          "--short",
+          "--branch"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T10:56:03.362269+00:00",
+        "endedAt": "2026-12-13T10:56:03.530298+00:00",
+        "durationSeconds": 0.168034,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603362172Z-P0-M2-git-status-after-88afc6e23838",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603362172Z-P0-M2-git-status-after-88afc6e23838/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603362172Z-P0-M2-git-status-after-88afc6e23838/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "0d5a734f7e87434783d423d38419703d",
+          "depth": 0,
+          "group": {
+            "pid": 503547,
+            "ppid": 501590,
+            "pgid": 503547,
+            "sid": 503547,
+            "start": 5725198,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "rev-parse",
+          "HEAD"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T10:56:03.533891+00:00",
+        "endedAt": "2026-12-13T10:56:03.686188+00:00",
+        "durationSeconds": 0.152307,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603533815Z-P0-M2-git-head-after-0f2afaf11cc6",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603533815Z-P0-M2-git-head-after-0f2afaf11cc6/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603533815Z-P0-M2-git-head-after-0f2afaf11cc6/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "aca8fc2f048a45aaa9c065b5fd32d9f8",
+          "depth": 0,
+          "group": {
+            "pid": 503553,
+            "ppid": 501590,
+            "pgid": 503553,
+            "sid": 503553,
+            "start": 5725214,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "branch",
+          "--show-current"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T10:56:03.690172+00:00",
+        "endedAt": "2026-12-13T10:56:03.844321+00:00",
+        "durationSeconds": 0.154157,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603690085Z-P0-M2-git-branch-after-7dbf86009776",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603690085Z-P0-M2-git-branch-after-7dbf86009776/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603690085Z-P0-M2-git-branch-after-7dbf86009776/stderr.log"
+      },
+      {
+        "exitCode": 0,
+        "timedOut": false,
+        "interrupted": false,
+        "signalReceived": null,
+        "launchError": null,
+        "captureErrors": [],
+        "lifecycle": {
+          "ownerPid": 501590,
+          "leaseId": "d2fc36551b2a486086c68cb096c88c1a",
+          "depth": 0,
+          "group": {
+            "pid": 503556,
+            "ppid": 501590,
+            "pgid": 503556,
+            "sid": 503556,
+            "start": 5725230,
+            "state": "S"
+          },
+          "signalReceived": null,
+          "cancelReason": null,
+          "graceSeconds": 30,
+          "signalEvents": [],
+          "adoptedExits": [],
+          "cleanupErrors": []
+        },
+        "serialBusy": false,
+        "schemaVersion": 2,
+        "argv": [
+          "/usr/bin/git",
+          "diff",
+          "--cached",
+          "--name-only"
+        ],
+        "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+        "startedAt": "2026-12-13T10:56:03.848106+00:00",
+        "endedAt": "2026-12-13T10:56:04.004339+00:00",
+        "durationSeconds": 0.156241,
+        "receiptDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603848027Z-P0-M2-git-index-after-a85e17556d21",
+        "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603848027Z-P0-M2-git-index-after-a85e17556d21/stdout.log",
+        "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603848027Z-P0-M2-git-index-after-a85e17556d21/stderr.log"
+      }
+    ],
+    "staticReview": [
+      {
+        "where": "docs/phase0/workspace/prototypes/m2-fs-atomic/fs-atomic/src/lib.rs:66-131,144-169",
+        "what": "真实 renameat2 flags=1；仅 EINVAL 回退 hard_link+unlink；不支持则 fail-closed，无覆写 rename 或发布锁",
+        "kind": "read-only-source-review; not a dynamic metric"
+      },
+      {
+        "where": "docs/phase0/workspace/prototypes/m2-fs-atomic/src/harness.rs:112-142,149-215,244-307",
+        "what": "外进程在内部线程前 spawn；九方 READY 后同一 release.gate；发布无协作锁，全部线程 join 与子进程 wait",
+        "kind": "read-only-source-review; not a dynamic metric"
+      },
+      {
+        "where": "docs/phase0/workspace/prototypes/m2-fs-atomic/src/harness.rs:83-93,355-388,408-418",
+        "what": "M2a/b/c 共用 publish；full 固定 100+100 轮及 200 次 EINVAL+禁硬链注入",
+        "kind": "read-only-source-review; not a dynamic metric"
+      },
+      {
+        "where": "docs/phase0/workspace/prototypes/m2-fs-atomic/src/main.rs:2-14; docs/phase0/workspace/prototypes/m2-fs-atomic/src/digest.rs:3,55-67; docs/phase0/workspace/prototypes/m2-fs-atomic/src/harness.rs:2",
+        "what": "业务二进制及模块 forbid unsafe；唯一 FFI 在独立 fs-atomic crate；非 Linux 明确未实现",
+        "kind": "read-only-source-review; not a dynamic metric"
+      }
+    ],
+    "independentValidation": [
+      {
+        "name": "real-offline-closure-command",
+        "state": "Pass"
+      },
+      {
+        "name": "exact-local-two-package-closure",
+        "state": "Pass"
+      },
+      {
+        "name": "fresh-release-artifact",
+        "state": "Pass"
+      },
+      {
+        "name": "full-real-exit-and-owned-process-lifecycle",
+        "state": "Pass"
+      },
+      {
+        "name": "full-event-sequence-config-and-scale",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-000-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-001-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-002-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-003-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-004-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-005-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-006-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-007-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-008-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-009-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-010-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-011-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-012-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-013-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-014-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-015-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-016-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-017-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-018-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-019-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-020-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-021-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-022-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-023-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-024-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-025-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-026-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-027-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-028-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-029-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-030-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-031-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-032-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-033-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-034-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-035-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-036-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-037-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-038-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-039-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-040-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-041-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-042-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-043-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-044-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-045-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-046-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-047-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-048-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-049-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-050-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-051-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-052-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-053-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-054-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-055-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-056-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-057-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-058-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-059-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-060-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-061-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-062-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-063-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-064-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-065-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-066-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-067-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-068-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-069-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-070-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-071-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-072-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-073-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-074-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-075-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-076-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-077-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-078-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-079-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-080-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-081-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-082-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-083-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-084-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-085-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-086-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-087-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-088-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-089-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-090-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-091-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-092-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-093-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-094-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-095-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-096-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-097-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-098-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2a-099-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-000-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-001-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-002-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-003-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-004-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-005-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-006-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-007-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-008-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-009-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-010-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-011-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-012-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-013-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-014-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-015-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-016-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-017-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-018-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-019-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-020-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-021-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-022-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-023-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-024-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-025-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-026-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-027-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-028-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-029-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-030-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-031-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-032-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-033-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-034-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-035-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-036-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-037-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-038-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-039-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-040-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-041-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-042-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-043-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-044-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-045-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-046-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-047-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-048-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-049-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-050-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-051-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-052-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-053-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-054-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-055-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-056-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-057-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-058-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-059-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-060-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-061-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-062-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-063-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-064-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-065-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-066-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-067-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-068-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-069-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-070-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-071-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-072-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-073-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-074-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-075-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-076-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-077-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-078-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-079-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-080-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-081-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-082-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-083-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-084-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-085-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-086-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-087-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-088-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-089-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-090-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-091-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-092-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-093-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-094-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-095-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-096-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-097-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-098-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2b-099-nine-party-retained-bytes",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-000-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-000-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-001-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-001-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-002-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-002-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-003-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-003-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-004-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-004-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-005-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-005-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-006-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-006-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-007-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-007-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-008-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-008-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-009-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-009-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-010-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-010-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-011-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-011-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-012-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-012-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-013-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-013-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-014-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-014-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-015-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-015-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-016-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-016-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-017-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-017-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-018-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-018-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-019-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-019-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-020-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-020-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-021-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-021-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-022-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-022-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-023-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-023-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-024-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-024-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-025-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-025-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-026-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-026-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-027-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-027-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-028-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-028-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-029-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-029-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-030-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-030-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-031-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-031-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-032-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-032-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-033-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-033-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-034-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-034-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-035-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-035-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-036-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-036-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-037-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-037-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-038-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-038-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-039-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-039-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-040-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-040-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-041-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-041-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-042-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-042-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-043-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-043-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-044-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-044-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-045-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-045-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-046-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-046-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-047-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-047-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-048-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-048-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-049-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-049-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-050-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-050-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-051-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-051-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-052-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-052-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-053-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-053-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-054-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-054-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-055-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-055-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-056-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-056-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-057-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-057-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-058-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-058-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-059-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-059-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-060-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-060-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-061-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-061-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-062-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-062-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-063-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-063-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-064-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-064-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-065-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-065-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-066-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-066-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-067-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-067-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-068-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-068-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-069-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-069-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-070-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-070-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-071-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-071-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-072-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-072-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-073-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-073-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-074-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-074-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-075-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-075-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-076-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-076-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-077-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-077-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-078-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-078-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-079-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-079-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-080-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-080-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-081-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-081-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-082-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-082-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-083-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-083-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-084-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-084-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-085-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-085-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-086-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-086-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-087-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-087-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-088-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-088-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-089-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-089-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-090-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-090-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-091-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-091-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-092-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-092-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-093-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-093-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-094-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-094-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-095-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-095-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-096-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-096-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-097-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-097-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-098-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-098-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-099-sentinel-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "P0-M2c-099-vacant-fail-closed",
+        "state": "Pass"
+      },
+      {
+        "name": "summary-independent-recomputed-totals-and-all-directories",
+        "state": "Pass"
+      }
+    ],
+    "failures": [],
+    "platformResults": {
+      "linux": {
+        "state": "Pass",
+        "scope": "full 100 M2a + 100 M2b + 200 M2c; independently checked retained bytes and all runtime records"
+      },
+      "windows": {
+        "state": "Blocked",
+        "reason": "no authorized physical device; implementation Linux-only"
+      },
+      "macos": {
+        "state": "Blocked",
+        "reason": "no authorized physical device; implementation Linux-only"
+      }
+    },
+    "sourceSha256Before": {
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/Cargo.toml": "958765664859f51a04a251b6c7856375cf7eb07f5f1e42c65630409a0488c8ee",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/Cargo.lock": "7fe1b10e1cd7d43dc2e324d8cd468bb97bcf2d6d9f9ba9f74d18becc3560a806",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/README.md": "2216c5e1f92f57312f1a46edf9d3c3484d8c276c943a6cdafc803375cf00e2e4",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/DEPENDENCIES.json": "1eef1a281b3195471416105a30a2bfe1ec6fe76d32d61189406cb2ff6b041509",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/fs-atomic/Cargo.toml": "58df9e541b31c5302fe22c33c84f46ec1e9c80fa535b471c17d5a8731bee6515",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/fs-atomic/src/lib.rs": "a64f698192f01c0f441bb181985c439d376afdfd7299223705a9a87c4a705189",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/src/main.rs": "966b2612eabc77a1f097ec3bd2461131039bc1d271f96bf1c13619bd9155fde3",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/src/harness.rs": "278d2455024da1ea8c730afbca85169f9833d86df7d9c102a091de8ac4149c32",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/src/digest.rs": "bbb273c21ce126a6c7a8c457db3f88b663da68db2bd65801dbcaa9cb4e187a06",
+      "docs/phase0/workspace/tools/receipt.py": "7ac432e148a0572815efcdef5d81f787ff6f73155dab10d3bce6e9863b559926",
+      "docs/phase0/workspace/tools/environment.py": "583bfd4f7a1a417ecd6b75f2762456d0d8b213d1195de1fdb0a927394dd7d7ca",
+      "docs/phase0/workspace/tools/runtime.py": "e24b82e2d77e99a03017b6508686caac8a0131904fe74e9a3573bb20b069494e",
+      "docs/phase0/workspace/tools/exec_child.py": "9b855c3d752e110e21695dc7ce7fecbabc4810e75916bceb2ff456db26a65af6",
+      "docs/phase0/workspace/tools/tool-paths.json": "c673314e12ce74834adb7bd79fcc462ff4c7d438bc4a1c7d6c60d6affc36b887",
+      "docs/phase0/workspace/tools/tool-pins.json": "12936ceb7fabfb8f8fe8e0366f441f9c3a7f1fa38ccaffe978a88bca2d12beef"
+    },
+    "checkSha256": "92b8a87907e07c1b7e1d9729714963eb157498e48576820f0412dc786ffd6360",
+    "publicReceiptAcceptanceReused": {
+      "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T013802833691Z-P0-SETUP-full-6846a34ec651/result.json",
+      "sha256": "a680c5757a81455e49f6e29b291c832a5b82af13f502067ea99cf233728530bf"
+    },
+    "childEnvironmentPolicy": "approved public allowlist; Cargo always offline+locked; unchanged inherited proxy settings; no telemetry or external business control plane",
+    "targetDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-build-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e",
+    "workDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-work-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e",
+    "diskBudgetOnlyNotLoad": {
+      "observedFreeBytes": 43560280064,
+      "requiredFreeBytes": 4294967296,
+      "retainedPayloadBytes": 144179200,
+      "roundsPerRace": 100,
+      "negativeAttempts": 200
+    },
+    "actualDependencyClosure": {
+      "packages": [
+        {
+          "name": "p0-m2-fs-atomic",
+          "version": "0.1.0",
+          "id": "path+file:///home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic#p0-m2-fs-atomic@0.1.0",
+          "license": "MIT OR Apache-2.0",
+          "license_file": null,
+          "description": null,
+          "source": null,
+          "dependencies": [
+            {
+              "name": "p0-m2-fs-atomic-primitive",
+              "source": null,
+              "req": "=0.1.0",
+              "kind": null,
+              "rename": null,
+              "optional": false,
+              "uses_default_features": true,
+              "features": [],
+              "target": null,
+              "registry": null,
+              "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/fs-atomic"
+            }
+          ],
+          "targets": [
+            {
+              "kind": [
+                "bin"
+              ],
+              "crate_types": [
+                "bin"
+              ],
+              "name": "p0-m2-fs-atomic",
+              "src_path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/src/main.rs",
+              "edition": "2024",
+              "doc": true,
+              "doctest": false,
+              "test": true
+            }
+          ],
+          "features": {},
+          "manifest_path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/Cargo.toml",
+          "metadata": null,
+          "publish": [],
+          "authors": [],
+          "categories": [],
+          "keywords": [],
+          "readme": "README.md",
+          "repository": null,
+          "homepage": null,
+          "documentation": null,
+          "edition": "2024",
+          "links": null,
+          "default_run": null,
+          "rust_version": null
+        },
+        {
+          "name": "p0-m2-fs-atomic-primitive",
+          "version": "0.1.0",
+          "id": "path+file:///home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/fs-atomic#p0-m2-fs-atomic-primitive@0.1.0",
+          "license": "MIT OR Apache-2.0",
+          "license_file": null,
+          "description": null,
+          "source": null,
+          "dependencies": [],
+          "targets": [
+            {
+              "kind": [
+                "lib"
+              ],
+              "crate_types": [
+                "lib"
+              ],
+              "name": "p0_m2_fs_atomic_primitive",
+              "src_path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/fs-atomic/src/lib.rs",
+              "edition": "2024",
+              "doc": true,
+              "doctest": true,
+              "test": true
+            }
+          ],
+          "features": {},
+          "manifest_path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/fs-atomic/Cargo.toml",
+          "metadata": null,
+          "publish": [],
+          "authors": [],
+          "categories": [],
+          "keywords": [],
+          "readme": null,
+          "repository": null,
+          "homepage": null,
+          "documentation": null,
+          "edition": "2024",
+          "links": null,
+          "default_run": null,
+          "rust_version": null
+        }
+      ],
+      "registryPackages": 0,
+      "networkFetchesRequested": 0
+    },
+    "buildArtifact": {
+      "reason": "compiler-artifact",
+      "package_id": "path+file:///home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic#p0-m2-fs-atomic@0.1.0",
+      "manifest_path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/Cargo.toml",
+      "target": {
+        "kind": [
+          "bin"
+        ],
+        "crate_types": [
+          "bin"
+        ],
+        "name": "p0-m2-fs-atomic",
+        "src_path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/src/main.rs",
+        "edition": "2024",
+        "doc": true,
+        "doctest": false,
+        "test": true
+      },
+      "profile": {
+        "opt_level": "3",
+        "debuginfo": 0,
+        "debug_assertions": false,
+        "overflow_checks": false,
+        "test": false
+      },
+      "features": [],
+      "filenames": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-build-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/release/p0-m2-fs-atomic"
+      ],
+      "executable": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-build-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/release/p0-m2-fs-atomic",
+      "fresh": false
+    },
+    "buildArtifactPrivateHardLinks": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-build-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/release/p0-m2-fs-atomic",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-build-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/release/build/p0-m2-fs-atomic/9457bd024ce02674/out/p0_m2_fs_atomic"
+    ],
+    "artifactSha256Before": "8fad120697f93512b67e399e79bdbfdb5b9bf782459e6da9f6a8db03db7d9946",
+    "observedEventCount": 4802,
+    "independentlyVerifiedCounts": {
+      "m2aRounds": 100,
+      "m2bRounds": 100,
+      "m2cAttempts": 200,
+      "externalWorkersWaitedExit0": 200,
+      "writerArtifactsByteAndHashVerified": 1800,
+      "sentinelsUnchanged": 100,
+      "retainedPayloadBytesVerified": 144179200
+    },
+    "authorSummaryCrossCheckedNotSoleJudge": {
+      "event": "summary",
+      "item": "P0-M2",
+      "mode": "full",
+      "scope": "Linux-only",
+      "state": "Pass",
+      "threePlatformGate": "Blocked",
+      "windows": "Blocked: no authorized device",
+      "macos": "Blocked: no authorized device",
+      "m2aRounds": 100,
+      "m2bRounds": 100,
+      "retainedWritersPerRace": 9,
+      "m2cAttempts": 200,
+      "diskPublishUnsupportedFs": 200,
+      "m2aTrace": {
+        "renameAttempts": 5400,
+        "kernelRenameat2Calls": 5400,
+        "einval": 0,
+        "hardLinkFallbackAttempts": 0,
+        "kernelHardLinkCalls": 0,
+        "unlinkCalls": 0,
+        "injectedEinval": 0,
+        "injectedHardLinkDenials": 0
+      },
+      "m2bTrace": {
+        "renameAttempts": 4500,
+        "kernelRenameat2Calls": 4500,
+        "einval": 0,
+        "hardLinkFallbackAttempts": 0,
+        "kernelHardLinkCalls": 0,
+        "unlinkCalls": 0,
+        "injectedEinval": 0,
+        "injectedHardLinkDenials": 0
+      },
+      "workDir": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-work-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e"
+    },
+    "recomputedKernelTrace": {
+      "P0-M2a": {
+        "renameAttempts": 5400,
+        "kernelRenameat2Calls": 5400,
+        "einval": 0,
+        "hardLinkFallbackAttempts": 0,
+        "kernelHardLinkCalls": 0,
+        "unlinkCalls": 0,
+        "injectedEinval": 0,
+        "injectedHardLinkDenials": 0
+      },
+      "P0-M2b": {
+        "renameAttempts": 4500,
+        "kernelRenameat2Calls": 4500,
+        "einval": 0,
+        "hardLinkFallbackAttempts": 0,
+        "kernelHardLinkCalls": 0,
+        "unlinkCalls": 0,
+        "injectedEinval": 0,
+        "injectedHardLinkDenials": 0
+      }
+    },
+    "realHardLinkFallbackAttemptsObserved": 0,
+    "artifactSha256After": "8fad120697f93512b67e399e79bdbfdb5b9bf782459e6da9f6a8db03db7d9946",
+    "sourceSha256After": {
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/Cargo.toml": "958765664859f51a04a251b6c7856375cf7eb07f5f1e42c65630409a0488c8ee",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/Cargo.lock": "7fe1b10e1cd7d43dc2e324d8cd468bb97bcf2d6d9f9ba9f74d18becc3560a806",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/README.md": "2216c5e1f92f57312f1a46edf9d3c3484d8c276c943a6cdafc803375cf00e2e4",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/DEPENDENCIES.json": "1eef1a281b3195471416105a30a2bfe1ec6fe76d32d61189406cb2ff6b041509",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/fs-atomic/Cargo.toml": "58df9e541b31c5302fe22c33c84f46ec1e9c80fa535b471c17d5a8731bee6515",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/fs-atomic/src/lib.rs": "a64f698192f01c0f441bb181985c439d376afdfd7299223705a9a87c4a705189",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/src/main.rs": "966b2612eabc77a1f097ec3bd2461131039bc1d271f96bf1c13619bd9155fde3",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/src/harness.rs": "278d2455024da1ea8c730afbca85169f9833d86df7d9c102a091de8ac4149c32",
+      "docs/phase0/workspace/prototypes/m2-fs-atomic/src/digest.rs": "bbb273c21ce126a6c7a8c457db3f88b663da68db2bd65801dbcaa9cb4e187a06",
+      "docs/phase0/workspace/tools/receipt.py": "7ac432e148a0572815efcdef5d81f787ff6f73155dab10d3bce6e9863b559926",
+      "docs/phase0/workspace/tools/environment.py": "583bfd4f7a1a417ecd6b75f2762456d0d8b213d1195de1fdb0a927394dd7d7ca",
+      "docs/phase0/workspace/tools/runtime.py": "e24b82e2d77e99a03017b6508686caac8a0131904fe74e9a3573bb20b069494e",
+      "docs/phase0/workspace/tools/exec_child.py": "9b855c3d752e110e21695dc7ce7fecbabc4810e75916bceb2ff456db26a65af6",
+      "docs/phase0/workspace/tools/tool-paths.json": "c673314e12ce74834adb7bd79fcc462ff4c7d438bc4a1c7d6c60d6affc36b887",
+      "docs/phase0/workspace/tools/tool-pins.json": "12936ceb7fabfb8f8fe8e0366f441f9c3a7f1fa38ccaffe978a88bca2d12beef"
+    },
+    "threePlatformGate": "Blocked"
+  },
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/checks/P0-M2.py",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528067757Z-P0-M2-git-status-before-abc1fd990bcb",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528196322Z-P0-M2-git-head-before-7b407135ddd1",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528335997Z-P0-M2-git-branch-before-9717d84ec7e2",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528484686Z-P0-M2-git-index-before-047c89823f50",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528633845Z-P0-M2-space-new-private-target-8cd0bda6fc28",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105528786820Z-P0-M2-build-620e67005b54",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105530387489Z-P0-M2-offline-closure-2510e4fcc169",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105530532290Z-P0-M2-full-100-100-200-0a1113d42fda",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/independent-rounds.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/independent-negative.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/external-workers",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m2-work-20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/observed-summary.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603362172Z-P0-M2-git-status-after-88afc6e23838",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603533815Z-P0-M2-git-head-after-0f2afaf11cc6",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603690085Z-P0-M2-git-branch-after-7dbf86009776",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/20261213T105603848027Z-P0-M2-git-index-after-a85e17556d21",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/validation.json"
+  ],
+  "notCovered": [
+    "Windows/macOS 未获授权实机且交付原型仅实现 Linux；两平台 Blocked，不交叉编译冒充运行，不放行三端门",
+    "M2c 使用手册许可的 EINVAL+禁硬链注入；未在真实双原语均不支持的文件系统运行",
+    "renameat2/硬链调用计数来自已固定审查源码的运行记录；独立逐字节/摘要核对不是独立 strace 内核追踪",
+    "不覆盖产品路径安全、断电持久性、校园实网、GUI、B5 或 Phase 1；不读写 specs，不改 Oracle",
+    "外部 SIGKILL/掉电/不可中断内核 IO 可能导致最终收据不全；有界监督不终止其他会话进程",
+    "本次成功发布未观察到真实 EINVAL 硬链回退；不把 M2c 注入拒绝当成功硬链运行证明"
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "spdxLicense": "MIT OR Apache-2.0",
+  "scope": "P0-M2 independent microprototype; not the root product workspace or a B5 approval",
+  "target": "x86_64-unknown-linux-gnu",
+  "networkPreparation": "None: no registry or npm dependencies; lock generation, metadata and builds used --offline",
+  "cargoGraph": {
+    "evidence": "docs/phase0/results/20261213T095900600836Z-m2-offline-actual-dependency-closure-3e3840b716fb/stdout.log:1",
+    "lockfile": "Cargo.lock",
+    "packages": [
+      {
+        "name": "p0-m2-fs-atomic",
+        "version": "0.1.0",
+        "role": "original binary / workspace root",
+        "source": "./Cargo.toml; ./src/; newly authored in this ask, not copied from the old repository",
+        "license": "MIT OR Apache-2.0",
+        "directDependencies": ["p0-m2-fs-atomic-primitive@0.1.0"],
+        "actualTransitiveDependencies": []
+      },
+      {
+        "name": "p0-m2-fs-atomic-primitive",
+        "version": "0.1.0",
+        "role": "only direct path dependency; the only crate permitting reviewed OS FFI",
+        "source": "./fs-atomic; original local path crate",
+        "license": "MIT OR Apache-2.0",
+        "directDependencies": [],
+        "actualTransitiveDependencies": []
+      }
+    ],
+    "registryPackages": [],
+    "npmPackages": []
+  },
+  "implicitToolchainAndRuntime": [
+    {
+      "name": "Rust standard library / compiler runtime",
+      "version": "1.100.1 (20ddd01716a87c0fcf06ae4752d85a4abc15bcdf, 2026-11-25)",
+      "source": "existing read-only /home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu; upstream https://github.com/rust-lang/rust",
+      "license": "UNKNOWN for the complete shipped sysroot bundle in this ask; Rust project uses MIT OR Apache-2.0 with third-party exceptions; no local LICENSE files found in surveyed share/doc/rust",
+      "evidence": [
+        "docs/phase0/results/20261213T092508392402Z-m2-toolchain-offline-prewrite-6a5ec95eb570/stdout.log:3-10",
+        "docs/phase0/results/20261213T101202031781Z-m2-license-readonly-inventory-e58d344cf73a/stdout.log:3"
+      ]
+    },
+    {
+      "name": "Cargo build tool",
+      "version": "1.100.1 (3acc79c0c 2026-11-05)",
+      "source": "existing read-only Rust toolchain; upstream https://github.com/rust-lang/cargo",
+      "license": "MIT OR Apache-2.0 (upstream project); installed bundled third-party notices not audited in this ask",
+      "evidence": "docs/phase0/results/20261213T092508392402Z-m2-toolchain-offline-prewrite-6a5ec95eb570/stdout.log:11-12"
+    },
+    {
+      "name": "libc.so.6 and ld-linux-x86-64.so.2",
+      "version": "libc6 2.39-0ubuntu8.6; GNU libc 2.39",
+      "source": "preinstalled Ubuntu libc6, observed by dpkg-query and ldd; https://www.gnu.org/software/libc/",
+      "license": "UNKNOWN for the installed package's full file-level license inventory in this ask; upstream glibc is primarily LGPL-2.1-or-later with exceptions",
+      "role": "actual dynamic dependency; renameat2 Linux NOREPLACE wrapper; not a Cargo crate",
+      "evidence": "docs/phase0/results/20261213T100809810148Z-m2-diagnostic-artifact-and-runtime-audit-aff7d274e7c6/stdout.log:20-27"
+    },
+    {
+      "name": "libgcc_s.so.1",
+      "version": "libgcc-s1 16-20260315-1ubuntu1~24~ppa1",
+      "source": "preinstalled system libgcc-s1, observed by dpkg-query and ldd; https://gcc.gnu.org/",
+      "license": "UNKNOWN for installed package file-level inventory in this ask; upstream libgcc uses GPL-3.0-or-later WITH GCC-exception-3.1",
+      "role": "actual dynamic compiler runtime dependency; not a Cargo crate",
+      "evidence": "docs/phase0/results/20261213T100809810148Z-m2-diagnostic-artifact-and-runtime-audit-aff7d274e7c6/stdout.log:20-27"
+    },
+    {
+      "name": "Linux kernel / linux-vdso.so.1",
+      "version": "6.14.0-36-generic x86_64",
+      "source": "preinstalled running kernel; https://www.kernel.org/",
+      "license": "UNKNOWN for complete installed kernel bundle in this ask; upstream Linux is GPL-2.0-only WITH Linux-syscall-note at syscall UAPI boundaries",
+      "role": "runtime OS service, not redistributed by this prototype",
+      "evidence": "docs/phase0/results/20261213T092508392402Z-m2-toolchain-offline-prewrite-6a5ec95eb570/stdout.log:15-16"
+    }
+  ],
+  "licensingLimits": "No cargo-deny run or new tool installation; this inventory is not B5, a release SBOM, or a claim that unknown system/sysroot license details passed audit. Existing approved public Python receipt runner is reused without copying or modifying it."
+}

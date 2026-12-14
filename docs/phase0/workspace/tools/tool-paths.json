@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "rustc": "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc",
+  "cargo": "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+  "rustupExistingReadOnly": "/home/gy_ubuntu/.cargo/bin/rustup",
+  "node": "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/bin/node",
+  "npm": "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/bin/npm",
+  "python": "/usr/bin/python3",
+  "cargoDeny": null,
+  "rustfmt": null,
+  "clippy": null,
+  "typescript": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tool-installs/typescript/node_modules/typescript/bin/tsc",
+  "note": "以上为本轮查到的已有绝对位置；版本与调用原始结果见 results。null 表示尚未发现或安装，不代表检查通过。既有 Rust 工具链只读使用，不写用户原有 Cargo/Rustup home。"
+}
