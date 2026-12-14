@@ -21,6 +21,8 @@ GridYard-Next/
 ├── THIRD_PARTY_NOTICES.md           # 第三方许可边界与 SBOM 合规门禁
 ├── docs/
 │   ├── STATUS.md                    # 仓库实时状态仪表盘（新会话第一步必读）
+│   ├── decisions/                   # 需求分析、技术选型全历程与决策登记总表
+│   ├── plan/ROADMAP.md              # 分阶段研发路线与计划文档总导航
 │   ├── handoffs/                    # 各轮执行/验收交接记录归档
 │   ├── adr/ADR-001-architecture.md  # 技术架构总方案（v1.2，已闭合 B1–B6 与 R1–R3）
 │   ├── phase0/                      # Phase 0 实网摸底与宿主/微原型验证清单及结果
@@ -47,6 +49,10 @@ GridYard-Next/
 | :--- | :--- | :--- |
 | 实时状态仪表盘 | 当前阶段、门禁矩阵、单写入者与核心指纹 | [docs/STATUS.md](docs/STATUS.md) |
 | 代理工程宪章 | 所有开发与验收代理必读红线与流程 | [AGENTS.md](AGENTS.md) |
+| 决策登记总表 | 全部已锁定核心决策与待用户裁决事项 | [docs/decisions/DECISION-REGISTER.md](docs/decisions/DECISION-REGISTER.md) |
+| 需求基线与差额 | 旧 SRS 继承不变量、解除约束与全校园增量 | [docs/decisions/01-requirements-baseline-and-delta.md](docs/decisions/01-requirements-baseline-and-delta.md) |
+| 选型与穿透决策录 | 多语言横评、淘汰原因与 6 大 AP 穿透调研 | [docs/decisions/02-tech-stack-and-ap-traversal-decision-log.md](docs/decisions/02-tech-stack-and-ap-traversal-decision-log.md) |
+| 研发路线总导航 | Phase 0 → Batch 2 → Phase 1~3 阶段计划 | [docs/plan/ROADMAP.md](docs/plan/ROADMAP.md) |
 | 架构总方案 v1.2 | 五级连通、协议 v2 骨架、安全双配置与模块选型 | [docs/adr/ADR-001-architecture.md](docs/adr/ADR-001-architecture.md) |
 | Phase 0 验证清单 v1.2 | 校园摸底、三端宿主验收、Electron 逃生与微原型 | [docs/phase0/phase0-verification-and-survey.md](docs/phase0/phase0-verification-and-survey.md) |
 | 问题闭环对照 | 针对两轮独立查收意见的逐项修订证据 | [docs/reviews/B1-B6-closure-matrix.md](docs/reviews/B1-B6-closure-matrix.md) |

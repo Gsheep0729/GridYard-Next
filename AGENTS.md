@@ -15,6 +15,10 @@
 保持上下文精简：不要把长文档全文背入每轮对话，仅按当前任务分支精确加载对应权威入口：
 
 - **仓库实时阶段、门禁状态、单写入者与核心文档指纹** → 读 [docs/STATUS.md](docs/STATUS.md)
+- **全部已锁定决策总表与待裁决事项** → 读 [docs/decisions/DECISION-REGISTER.md](docs/decisions/DECISION-REGISTER.md)
+- **需求分析基线与全校园演进差额** → 读 [docs/decisions/01-requirements-baseline-and-delta.md](docs/decisions/01-requirements-baseline-and-delta.md)
+- **全语言技术选型与 AP 穿透决策全历程** → 读 [docs/decisions/02-tech-stack-and-ap-traversal-decision-log.md](docs/decisions/02-tech-stack-and-ap-traversal-decision-log.md)
+- **分阶段研发路线与计划总导航** → 读 [docs/plan/ROADMAP.md](docs/plan/ROADMAP.md)
 - **架构选型、安全双配置、五级连通引擎、协议 v2 骨架与模块边界** → 读 [docs/adr/ADR-001-architecture.md](docs/adr/ADR-001-architecture.md)
 - **校园实网摸底、Win/Linux/macOS 宿主验收、Electron 逃生阈值与微原型指标** → 读 [docs/phase0/phase0-verification-and-survey.md](docs/phase0/phase0-verification-and-survey.md)
 - **红队 B1–B6 与 R1–R3/C1 问题闭环对照与遗留条件** → 读 [docs/reviews/B1-B6-closure-matrix.md](docs/reviews/B1-B6-closure-matrix.md)
@@ -62,3 +66,6 @@
 2. **禁止从旧仓盲抄源码**：旧仓 `../GridYard/GridYard` 仅作业务语义对照，本仓坚持净室重构（Clean-Room）；任何跨仓移植须先经用户对原著作权人重许可的明确确认。
 3. **诚实汇报收据**：每次任务完成回执必须写明实际执行命令、退出码、原始日志位置、受测平台/目标与未覆盖项；严格区分 `Pass / Pivot / Fail / Blocked / NotRun`，禁止将编译通过或静态读码写成运行时通过。
 4. **单写入者与先冻后写**：同一时间仅允许一个写入代理操作同一模块；禁止在未冻结 `docs/specs/` 契约前擅自变更线协议字段或错误码枚举。
+5. **Git 提交与推送经 SSH 进行**：由用户通过 SSH 远程 `origin`（`git@github.com:Gsheep0729/GridYard-Next.git`）完成提交与推送。
+6. **决策变更先登记后实施**：需求口径、技术选型、协议或门禁阈值变更必须先在 [docs/decisions/DECISION-REGISTER.md](docs/decisions/DECISION-REGISTER.md) 登记并获用户确认，再更新对应 ADR 或规格文件，保留历史演进可追溯性。
+7. **仓库卫生、看板精简与分支纪律**：[docs/STATUS.md](docs/STATUS.md) 保持精简实时仪表盘（结论与交接索引），长过程日志归档至 `docs/handoffs/`；禁止将海量中间预检/重试原始目录批量提交入 Git（仅保留里程碑正式验收摘要与索引）；禁止将无法构建的 WIP 半成品直接提交至 `main` 分支。
