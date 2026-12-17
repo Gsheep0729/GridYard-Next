@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Minimal Phase 0 B5 policy. This file is configuration only; it is not a scan result.
 # Run from each Cargo prototype directory with the locked isolated environment:
-#   cargo deny --config <this file> check licenses --manifest-path Cargo.toml --locked --offline
+#   cargo-deny --config <this file> --manifest-path Cargo.toml --locked --offline check licenses
 
 [licenses]
 version = 2
@@ -15,6 +15,10 @@ allow = [
   "Unicode-3.0",
   "CC0-1.0",
   "MIT-0",
+  "Zlib",
+  "Apache-2.0 WITH LLVM-exception",
+  # DEC-014: file-level weak copyleft, unmodified upstream crates only
+  "MPL-2.0",
 ]
 confidence-threshold = 0.8
 

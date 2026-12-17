@@ -1,10 +1,10 @@
 {
   "cacheSummary": {
     "cargo-home": {
-      "byteCount": 199773025,
-      "directoryCount": 1893,
+      "byteCount": 851286186,
+      "directoryCount": 5422,
       "exists": true,
-      "fileCount": 7645,
+      "fileCount": 29826,
       "isSymlink": false,
       "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/cargo-home",
       "symlinkCount": 0
@@ -19,30 +19,31 @@
       "symlinkCount": 0
     },
     "npm-cache": {
-      "byteCount": 0,
-      "directoryCount": 0,
+      "byteCount": 7068403,
+      "directoryCount": 479,
       "exists": true,
-      "fileCount": 0,
+      "fileCount": 263,
       "isSymlink": false,
       "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/npm-cache",
       "symlinkCount": 0
     },
     "tool-installs": {
-      "byteCount": 30457700,
-      "directoryCount": 25,
+      "byteCount": 35171404,
+      "directoryCount": 186,
       "exists": true,
-      "fileCount": 533,
+      "fileCount": 1275,
       "isSymlink": false,
       "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tool-installs",
-      "symlinkCount": 1
+      "symlinkCount": 7
     }
   },
   "cargoDeny": {
-    "available": false,
+    "available": true,
     "configuredPath": null,
+    "discoveredFrom": "target/phase0/tools/bin",
     "label": "cargo-deny",
-    "path": null,
-    "reason": "no registered path"
+    "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+    "reason": null
   },
   "isolation": {
     "cargoHome": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/cargo-home",
@@ -72,12 +73,15 @@
     }
   },
   "npmLicenseScanner": {
-    "available": false,
-    "candidatePaths": [],
-    "configuredPath": null,
+    "available": true,
+    "candidatePaths": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/license-checker"
+    ],
+    "configuredPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/license-checker",
+    "discoveredFrom": "target/phase0/tools/bin",
     "label": "npm-license-scanner",
-    "path": null,
-    "reason": "no registered path"
+    "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/license-checker",
+    "reason": null
   },
   "schemaVersion": 2
 }

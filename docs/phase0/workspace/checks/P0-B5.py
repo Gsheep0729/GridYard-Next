@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import stat
 import subprocess
 import sys
@@ -534,6 +535,21 @@ def scanner_candidates(root: Path) -> list[str]:
     return found
 
 
+def cargo_deny_fallback(root: Path, configured: dict[str, Any]) -> dict[str, Any]:
+    """Discover only the isolated cargo-deny fallback permitted by LIC-01."""
+    if configured["available"]:
+        return configured
+    candidate = root / "target/phase0/tools/bin/cargo-deny"
+    if not candidate.is_file() or not os.access(candidate, os.X_OK):
+        return configured
+    discovered = executable_record(str(candidate), label="cargo-deny")
+    if not discovered["available"]:
+        return configured
+    discovered["configuredPath"] = configured["configuredPath"]
+    discovered["discoveredFrom"] = "target/phase0/tools/bin"
+    return discovered
+
+
 def scanner_command(path: str, *, output_dir: Path) -> list[str]:
     name = Path(path).name
     if name == "license-checker":
@@ -556,6 +572,37 @@ def save_command_record(output_dir: Path, label: str, record: dict[str, Any]) ->
     return saved
 
 
+def cargo_denied_licenses(record: dict[str, Any]) -> list[dict[str, str]]:
+    """Extract rejected crate/license facts from cargo-deny's error blocks."""
+    stdout = record.get("stdout", "")
+    stderr = record.get("stderr", "")
+    if not stdout and record.get("stdoutPath"):
+        stdout = Path(record["stdoutPath"]).read_text(encoding="utf-8")
+    if not stderr and record.get("stderrPath"):
+        stderr = Path(record["stderrPath"]).read_text(encoding="utf-8")
+    text = f"{stdout}\n{stderr}"
+    rejected: list[dict[str, str]] = []
+    blocks = re.split(r"(?=^error\[)", text, flags=re.MULTILINE)
+    for block in blocks:
+        if not block.startswith("error[rejected]:"):
+            continue
+        license_match = re.search(r'license = "([^"]+)"', block)
+        package_match = re.search(
+            r"^\s*[├└] ([A-Za-z0-9_.+-]+) v([0-9][^ ]*)\s*$",
+            block,
+            flags=re.MULTILINE,
+        )
+        if license_match and package_match:
+            item = {
+                "name": package_match.group(1),
+                "version": package_match.group(2),
+                "license": license_match.group(1),
+            }
+            if item not in rejected:
+                rejected.append(item)
+    return rejected
+
+
 def scan_state_for_records(records: list[dict[str, Any]]) -> str:
     if not records:
         return "Blocked"
@@ -564,6 +611,38 @@ def scan_state_for_records(records: list[dict[str, Any]]) -> str:
     if any(record.get("exitCode") != 0 for record in records):
         return "Fail"
     return "Pass"
+
+
+def cargo_scan_state_for_records(records: list[dict[str, Any]]) -> tuple[str, list[dict[str, str]]]:
+    if not records:
+        return "Blocked", []
+    if any(record.get("launchError") for record in records):
+        return "Blocked", []
+    pending = [
+        item
+        for record in records
+        for item in cargo_denied_licenses(record)
+        if item["license"] == "MPL-2.0"
+    ]
+    for record in records:
+        if record.get("exitCode") == 0:
+            continue
+        stderr = record.get("stderr", "")
+        if not stderr and record.get("stderrPath"):
+            stderr = Path(record["stderrPath"]).read_text(encoding="utf-8")
+        error_kinds = re.findall(r"^error\[([^]]+)\]:", stderr, flags=re.MULTILINE)
+        rejected = cargo_denied_licenses(record)
+        if (
+            not error_kinds
+            or any(kind != "rejected" for kind in error_kinds)
+            or not rejected
+            or any(item["license"] != "MPL-2.0" for item in rejected)
+            or len(rejected) != error_kinds.count("rejected")
+        ):
+            return "Fail", pending
+    if any(record.get("exitCode") != 0 for record in records):
+        return "Blocked", pending
+    return "Pass", pending
 
 
 def result_payload(
@@ -592,7 +671,10 @@ def main(root: Path, output_dir: Path) -> int:
 
     tools = load_tool_paths()
     environment = isolated_environment(root)
-    cargo_deny = executable_record(tools.get("cargoDeny"), label="cargo-deny")
+    cargo_deny = cargo_deny_fallback(
+        root,
+        executable_record(tools.get("cargoDeny"), label="cargo-deny"),
+    )
     npm_path = executable_record(tools.get("npm"), label="npm")
     configured_npm_scanner = executable_record(tools.get("npmLicenseScanner"), label="npm-license-scanner")
     candidates = scanner_candidates(root)
@@ -674,9 +756,10 @@ def main(root: Path, output_dir: Path) -> int:
             argv = [
                 cargo_deny["path"],
                 "--config", str(DENY_CONFIG),
-                "check", "licenses",
                 "--manifest-path", str(directory / "Cargo.toml"),
                 "--locked",
+                "--offline",
+                "check", "licenses",
             ]
             record = run_capture(argv, cwd=directory, env=environment, timeout=600)
             scan_records.append(save_command_record(output_dir, label, record))
@@ -710,10 +793,11 @@ def main(root: Path, output_dir: Path) -> int:
 
     cargo_records = [record for record in scan_records if record["argv"] and Path(record["argv"][0]).name == "cargo-deny"]
     npm_records = [record for record in scan_records if record not in cargo_records]
+    pending_license_decisions: list[dict[str, str]] = []
     if not cargo_deny["available"]:
         cargo_scan_state = "Blocked"
     else:
-        cargo_scan_state = scan_state_for_records(cargo_records)
+        cargo_scan_state, pending_license_decisions = cargo_scan_state_for_records(cargo_records)
         if cargo_scan_state == "Pass" and missing_lockfile:
             cargo_scan_state = "Blocked"
     npm_scan_state = "Blocked" if not configured_npm_scanner["available"] else scan_state_for_records(npm_records)
@@ -736,9 +820,12 @@ def main(root: Path, output_dir: Path) -> int:
             "cargoDeny": {
                 "available": cargo_deny["available"],
                 "configuredPath": cargo_deny["configuredPath"],
+                "discoveredFrom": cargo_deny.get("discoveredFrom"),
+                "path": cargo_deny["path"],
                 "scanExecuted": bool(cargo_records),
                 "scanExitCodes": [record["exitCode"] for record in cargo_records],
                 "scanState": cargo_scan_state,
+                "pendingLicenseDecisions": pending_license_decisions,
             },
             "npmLicenseScanner": {
                 "available": configured_npm_scanner["available"],
@@ -752,6 +839,7 @@ def main(root: Path, output_dir: Path) -> int:
                 for tool in (cargo_deny, configured_npm_scanner)
                 if not tool["available"]
             ],
+            "pendingLicenseDecisions": pending_license_decisions,
             "pendingTargetCount": len(all_pending),
             "cargoPrototypeCount": len(cargo_projects),
             "npmProjectCount": len(npm_projects),

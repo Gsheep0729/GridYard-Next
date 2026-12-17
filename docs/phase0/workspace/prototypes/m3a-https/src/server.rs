@@ -380,9 +380,10 @@ async fn main() -> Result<()> {
     let origin = format!("https://{address}");
     let ready = Ready { pid: std::process::id(), address, origin: origin.clone(), host: address.to_string(),
         fingerprint_sha256_der: fingerprint, certificate, uploads, secrets: secrets_file,
-        http_enabled: false, http_address: None };
+        http_enabled: false, http_address: None, stopped: None, tasks: None };
     let ready_file = work.join("ready.json");
     json_private(&ready_file, &ready)?;
+    let stopped_ready_file = ready_file.clone();
     // 这是宿主侧核对页，和经网络返回的页面严格区分；页内不包含 PIN、token 或私钥。
     let owner = format!("<!doctype html><meta charset=utf-8><title>P0 本机证书</title><h1>仅 Phase 0 核对</h1><p>DER SHA-256（完整64位小写）</p><code>{}</code><p><a href=\"{}\">打开验证面板</a></p><p style=\"color:red\">HTTP兼容默认关闭。仅面板显式确认后启用；明文无防篡改加密，非 Secure Context。</p>", ready.fingerprint_sha256_der, ready.origin);
     write_private(&work.join("owner-panel.html"), owner.as_bytes())?;
@@ -406,6 +407,11 @@ async fn main() -> Result<()> {
     http.await??;
     tracker.close();
     tokio::time::timeout(Duration::from_secs(5), tracker.wait()).await.map_err(|_| invalid("task drain timeout"))?;
-    println!("{}", json!({"event":"stopped", "tasks":tracker.len()}));
+    let tasks = tracker.len();
+    let mut stopped_ready = ready;
+    stopped_ready.stopped = Some(true);
+    stopped_ready.tasks = Some(tasks);
+    json_private(&stopped_ready_file, &stopped_ready)?;
+    println!("{}", json!({"event":"stopped", "tasks":tasks}));
     Ok(())
 }

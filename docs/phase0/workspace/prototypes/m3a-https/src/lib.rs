@@ -26,6 +26,10 @@ pub struct Ready {
     pub secrets: PathBuf,
     pub http_enabled: bool,
     pub http_address: Option<SocketAddr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<usize>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

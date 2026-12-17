@@ -1,16 +1,16 @@
 # GridYard-Next 仓库实时状态仪表盘（STATUS）
 
-- **最后更新**：2026-12-17
-- **当前阶段**：`Phase 0 — Pre-Implementation Gate`（`P0-SETUP` 与 Linux 四大微原型 `P0-M1` / `P0-M2 Linux` / `P0-M3a` / `P0-M3b` 全过；`P0-B5` / `P0-B1` / `P0-B4` / `P0-M2 三端总门` 为 `Blocked`；`P0-A` / `P0-B2` / `P0-B3` 为 `NotRun`；Phase 0 尚未全部签收）
-- **活跃单写入者**：空闲（P0-B5/P0-B1 收口交接已完成，公共写入槽已释放）
+- **最后更新**：2026-12-18
+- **当前阶段**：`Phase 0 — Pre-Implementation Gate`（`P0-SETUP`、`P0-B5` 与 Linux 四大微原型 `P0-M1` / `P0-M2 Linux` / `P0-M3a` / `P0-M3b` 全过；`P0-B1` / `P0-B4` / `P0-M2 三端总门` 为 `Blocked`；`P0-A` / `P0-B2` / `P0-B3` 为 `NotRun`；Phase 0 尚未全部签收）
+- **活跃单写入者**：空闲（`P0-B5`/`P0-B4` 查收优化并已合入 `main` 推送，公共写入槽已释放）
 - **桌面宿主选择**：`Plan A = Tauri 2（待 P0-B1/2/3 实测；Linux 未过则 Pivot 至 Electron 并全套复验 P0-B-ALT）`
 - **Web 门户决策**：`B1 选项 A`（默认自签 HTTPS + 完整 DER SHA-256 核验 + 6 位 PIN；可选红字警示 HTTP 默认关闭）
 
 ## 1. 当前有效授权与锁定边界
 
 1. **当前有效授权**：Phase 0 门禁开发、验证与收据维护（按分支隔离开发、提交前由总架构师独立查收）；`P0-A` 校园实网、Windows/macOS 实机及更改系统包/信任库须按轮次单独确认。
-2. **全局进展摘要**：`P0-SETUP` 与 Linux 四大微原型（`P0-M1` / `P0-M2 Linux` / `P0-M3a` / `P0-M3b`）全部实测通过；剩余缺口集中于环境/宿主/实机（`P0-B5` 许可工具、`P0-B1` Tauri 2 Linux 空壳、`P0-B4` 真实桌面/手机浏览器、`P0-M2/B2/B3` Win+macOS 实机、`P0-A` 校园实网）。
-3. **里程碑交接索引**：[P0-SETUP Pass](handoffs/2026-12-13-phase0-setup-pass.md) · [P0-M2 Linux Pass/三端 Blocked](handoffs/2026-12-13-phase0-m2-linux-pass-three-platform-blocked.md) · [P0-M1 补登记](handoffs/2026-12-14-phase0-m3a-preflight-notrun-m1-receipt.md) · [P0-M3a/M3b Pass & B5/B1/B4 Blocked](handoffs/2026-12-14-phase0-m3a-m3b-b5-b1-b4-receipt.md) · [P0-B5/B1 准备与优化收口](handoffs/2026-12-15-phase0-b5-b1-receipt.md)。
+2. **全局进展摘要**：`P0-SETUP`、`P0-B5` 与 Linux 四大微原型（`P0-M1` / `P0-M2 Linux` / `P0-M3a` / `P0-M3b`）全部实测通过；`P0-B4` 桌面 Chrome/Firefox 自动项已过待手机真机；剩余缺口集中于系统依赖/手机/实机（`P0-B1` `webkit2gtk-4.1`+GUI 实测、`P0-B4` 手机浏览器、`P0-M2/B2/B3` Win+macOS 实机、`P0-A` 校园实网）。
+3. **里程碑交接索引**：[P0-SETUP Pass](handoffs/2026-12-13-phase0-setup-pass.md) · [P0-M2 Linux Pass/三端 Blocked](handoffs/2026-12-13-phase0-m2-linux-pass-three-platform-blocked.md) · [P0-M1 补登记](handoffs/2026-12-14-phase0-m3a-preflight-notrun-m1-receipt.md) · [P0-M3a/M3b Pass & B5/B1/B4 Blocked](handoffs/2026-12-14-phase0-m3a-m3b-b5-b1-b4-receipt.md) · [P0-B5/B1 准备与优化收口](handoffs/2026-12-15-phase0-b5-b1-receipt.md) · [P0-B4/B5 验收与优化收口](handoffs/2026-12-17-phase0-b4-b5-b1-receipt.md)。
 4. **治理与仓库卫生（`DEC-013`）**：`AGENTS.md` v1.4、[DECISION-REGISTER.md](decisions/DECISION-REGISTER.md) 与 [ROADMAP.md](plan/ROADMAP.md) 已就位；`docs/phase0/results/` 默认由 `.gitignore` 屏蔽，Git 仅追踪里程碑正式摘要 JSON。
 5. **明确锁定（禁止提前实施）**：`docs/specs/`（未解锁）、Phase 1 全量业务代码（`crates/`、`apps/`）、`tests/e2e-oracle/`（实现代理只读禁改）。
 
@@ -24,8 +24,8 @@
 | `P0-B2` | Windows Tauri 2（WebView2/IME/托盘/拖拽/包） | `NotRun` | 待 Windows 实机 |
 | `P0-B3` | macOS Tauri 2（WKWebView/本地网络权限/Universal） | `NotRun` | 待 macOS 实机 |
 | `P0-B-ALT` | Electron 等效三端复验（仅 Pivot 时启用） | `NotRun` | |
-| `P0-B4` | 真实手机/桌面浏览器 HTTPS 完整指纹 + PIN 门 | `Blocked` | 仅 IAB 可用，缺真实桌面/手机浏览器；摘要 [gate.json](phase0/results/20261214T095201456399Z-P0-B4-attempt-1-f24092f15b8d/gate.json) |
-| `P0-B5` | `cargo-deny` + npm 许可基线扫描 | `Blocked` | Linux/x86_64 exit 10；5 个 Cargo 原型、1 个 npm 项目、289 待扫目标，缺扫描器；摘要 [gate.json](phase0/results/20261217T065154427300Z-P0-B5-attempt-3-9d620ffc3c68/gate.json)；[交接](handoffs/2026-12-15-phase0-b5-b1-receipt.md) |
+| `P0-B4` | 真实手机/桌面浏览器 HTTPS 完整指纹 + PIN 门 | `Blocked` | Linux/x86_64 exit 10；Chrome/Firefox 全过，手机项 NotRun；摘要 [gate.json](phase0/results/20261217T161035679110Z-P0-B4-attempt-3-19579cfd643f/gate.json)；[交接](handoffs/2026-12-17-phase0-b4-b5-b1-receipt.md) |
+| `P0-B5` | `cargo-deny` + npm 许可基线扫描 | `Pass` | Linux/x86_64 exit 0；5 Cargo 原型（含 `DEC-014` MPL-2.0）+ npm `license-checker` 全过；摘要 [gate.json](phase0/results/20261217T161237570186Z-P0-B5-attempt-3-5fc4bc795483/gate.json)；[交接](handoffs/2026-12-17-phase0-b4-b5-b1-receipt.md) |
 | `P0-M1` | `rustls 0.23` RPK + `yamux` 并发调度与 ≤500ms 汇合 | `Pass` | Linux/x86_64 exit 0；10 任务 0.113ms 汇合；摘要 [result.json](phase0/results/20261213T041027746969Z-P0-M1-independent-790f834a2c90/result.json) |
 | `P0-M2a/b/c` | 三端 `fs_atomic` 哨兵/空白抢建（含外部进程）与不支持FS | `Blocked` | Linux 局部 Pass（100/100/200），缺 Win/macOS 实机；摘要 [result.json](phase0/results/20261213T105528046182Z-P0-M2-independent-a4e7f7a3e38e/result.json) |
 | `P0-M3a` | `axum` HTTPS 3 GB 流式上传（RSS≤64MiB，断连≤500ms清理） | `Pass` | Linux/x86_64 exit 0；RSS +384 KiB，断连清理 1.374ms；摘要 [gate.json](phase0/results/20261214T090802842530Z-P0-M3a-attempt-1-075fce0f429f/gate.json) |
