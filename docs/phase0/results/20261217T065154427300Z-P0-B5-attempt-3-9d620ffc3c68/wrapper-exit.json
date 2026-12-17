@@ -1,0 +1,25 @@
+{
+  "startedAt": "2026-12-17T06:51:54.427393+00:00",
+  "endedAt": "2026-12-17T06:51:55.394388+00:00",
+  "durationSeconds": 0.966996,
+  "exitCode": 10,
+  "lifecycle": {
+    "ownerPid": 15743,
+    "leaseId": "5dfc56de9d15463fb7c44be7d496cad6",
+    "depth": 0,
+    "group": {
+      "pid": 15745,
+      "ppid": 15743,
+      "pgid": 15745,
+      "sid": 15745,
+      "start": 125358,
+      "state": "S"
+    },
+    "signalReceived": null,
+    "cancelReason": null,
+    "graceSeconds": 30,
+    "signalEvents": [],
+    "adoptedExits": [],
+    "cleanupErrors": []
+  }
+}

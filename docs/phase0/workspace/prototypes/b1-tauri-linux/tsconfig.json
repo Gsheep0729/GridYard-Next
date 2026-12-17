@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noEmitOnError": true,
+    "lib": ["DOM", "ES2022"],
+    "outDir": "dist",
+    "rootDir": "frontend",
+    "sourceMap": true
+  },
+  "include": ["frontend/**/*.ts"]
+}

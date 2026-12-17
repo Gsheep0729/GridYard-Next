@@ -1,0 +1,83 @@
+{
+  "cacheSummary": {
+    "cargo-home": {
+      "byteCount": 199773025,
+      "directoryCount": 1893,
+      "exists": true,
+      "fileCount": 7645,
+      "isSymlink": false,
+      "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/cargo-home",
+      "symlinkCount": 0
+    },
+    "downloads": {
+      "byteCount": 29138911,
+      "directoryCount": 98,
+      "exists": true,
+      "fileCount": 47,
+      "isSymlink": false,
+      "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/downloads",
+      "symlinkCount": 0
+    },
+    "npm-cache": {
+      "byteCount": 0,
+      "directoryCount": 0,
+      "exists": true,
+      "fileCount": 0,
+      "isSymlink": false,
+      "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/npm-cache",
+      "symlinkCount": 0
+    },
+    "tool-installs": {
+      "byteCount": 30457700,
+      "directoryCount": 25,
+      "exists": true,
+      "fileCount": 533,
+      "isSymlink": false,
+      "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tool-installs",
+      "symlinkCount": 1
+    }
+  },
+  "cargoDeny": {
+    "available": false,
+    "configuredPath": null,
+    "label": "cargo-deny",
+    "path": null,
+    "reason": "no registered path"
+  },
+  "isolation": {
+    "cargoHome": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/cargo-home",
+    "cargoTargetDir": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/cargo-target",
+    "home": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/home",
+    "networkPolicy": "cargo offline; npm registry fixed but no npm scan attempted without a registered scanner",
+    "npmCache": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/npm-cache",
+    "rustupHome": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/rustup-home",
+    "userCargoAndRustupHomeWrites": "not permitted"
+  },
+  "npm": {
+    "available": true,
+    "configuredPath": "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/bin/npm",
+    "label": "npm",
+    "path": "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/lib/node_modules/npm/bin/npm-cli.js",
+    "reason": null,
+    "versionProbe": {
+      "argv": [
+        "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/lib/node_modules/npm/bin/npm-cli.js",
+        "--version"
+      ],
+      "attempted": true,
+      "exitCode": 0,
+      "launchError": null,
+      "stderr": "",
+      "stdout": "10.9.3\n"
+    }
+  },
+  "npmLicenseScanner": {
+    "available": false,
+    "candidatePaths": [],
+    "configuredPath": null,
+    "label": "npm-license-scanner",
+    "path": null,
+    "reason": "no registered path"
+  },
+  "schemaVersion": 2
+}

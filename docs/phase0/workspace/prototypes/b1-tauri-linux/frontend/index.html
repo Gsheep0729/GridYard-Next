@@ -1,0 +1,88 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>GridYard P0-B1 Linux Probe</title>
+    <style>
+      :root {
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #1d2433;
+        background: #f4f6fa;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root { color: #e8edf7; background: #171a21; }
+        .panel, textarea, .drop-zone { background: #202631; border-color: #3d4759; }
+        .muted, .hint { color: #aeb9ca; }
+      }
+      body { margin: 0; min-width: 620px; }
+      main { max-width: 1080px; margin: 0 auto; padding: 24px; }
+      h1 { margin: 0 0 8px; font-size: 1.55rem; }
+      h2 { margin: 0 0 12px; font-size: 1rem; }
+      .muted, .hint { color: #59677c; font-size: .88rem; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+      .panel { background: #fff; border: 1px solid #dce2ec; border-radius: 12px; padding: 16px; box-shadow: 0 3px 14px #1b2b4012; }
+      .wide { grid-column: 1 / -1; }
+      .status { display: grid; gap: 8px; margin-top: 14px; }
+      .status-line { display: flex; align-items: center; gap: 8px; }
+      .dot { width: 10px; height: 10px; border-radius: 50%; background: #a8b2c2; }
+      .dot.good { background: #1aab65; }
+      .dot.warn { background: #e39a21; }
+      .dot.bad { background: #d84b56; }
+      textarea { width: 100%; box-sizing: border-box; min-height: 116px; resize: vertical; border: 1px solid #ccd5e2; border-radius: 8px; padding: 12px; font: inherit; line-height: 1.45; color: inherit; background: #fff; }
+      button { border: 0; border-radius: 7px; padding: 9px 14px; cursor: pointer; color: #fff; background: #2463d4; font: inherit; }
+      button.secondary { background: #66758c; }
+      button:focus-visible, textarea:focus-visible, .drop-zone:focus-visible { outline: 3px solid #8db5ff; outline-offset: 2px; }
+      .actions { display: flex; gap: 8px; margin-top: 10px; }
+      .drop-zone { border: 2px dashed #95a5bc; border-radius: 10px; padding: 22px; text-align: center; background: #fbfcfe; transition: border-color .15s, background .15s; }
+      .drop-zone.active { border-color: #2463d4; background: #eaf2ff; }
+      pre { margin: 0; min-height: 260px; max-height: 380px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 8px; padding: 12px; background: #10151d; color: #d9e4f5; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .badge { display: inline-block; padding: 3px 8px; border-radius: 20px; background: #e9eef7; color: #475872; font-size: .78rem; }
+      @media (max-width: 760px) { body { min-width: 0; } .grid { grid-template-columns: 1fr; } .wide { grid-column: auto; } main { padding: 14px; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>GridYard P0-B1 Linux Tauri 2 微原型</h1>
+      <p class="muted">验证 IME 预编辑、托盘生命周期和 WebKitGTK 原生文件拖入。日志由前端事件与 Rust 宿主事件共同记录。</p>
+
+      <div class="grid">
+        <section class="panel">
+          <h2>宿主状态</h2>
+          <div class="status" aria-live="polite">
+            <div class="status-line"><span id="dbus-dot" class="dot"></span><span>DBus：<strong id="dbus-status">等待 Rust 状态</strong></span></div>
+            <div class="status-line"><span id="tray-dot" class="dot"></span><span>托盘：<strong id="tray-status">等待 Rust 状态</strong></span></div>
+            <div id="host-message" class="hint">若没有托盘或 DBus，窗口保持可用并显示降级原因。</div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>IME 输入</h2>
+          <textarea id="ime-editor" aria-label="IME probe editor" placeholder="输入中文，观察 composition 日志；Enter 发送，Shift+Enter 换行。"></textarea>
+          <div class="actions">
+            <button id="send-button" type="button">发送（Enter）</button>
+            <button id="clear-button" class="secondary" type="button">清空日志</button>
+          </div>
+          <p class="hint">预编辑状态下 Enter 必须保留给输入法；上屏后 Enter 才提交。</p>
+        </section>
+
+        <section class="panel">
+          <h2>原生文件拖入</h2>
+          <div id="drop-zone" class="drop-zone" tabindex="0">
+            <strong>拖入多个文件或目录</strong><br />
+            <span class="hint">Nautilus / Dolphin；应阻止 WebKitGTK 页面导航，路径由 Rust 回显。</span>
+          </div>
+          <p id="drop-summary" class="hint">尚未收到 Rust 原生拖入事件。</p>
+        </section>
+
+        <section class="panel wide">
+          <h2>事件日志 <span class="badge">composition / isComposing / native path</span></h2>
+          <pre id="event-log" aria-live="polite"></pre>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
