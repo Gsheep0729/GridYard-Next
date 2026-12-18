@@ -62,6 +62,7 @@ REVIEWED_INPUT_SHA256 = {
     "Cargo.lock": "5770be7b262af2b53686336312aee348840301a88a8e13e939b6fac07bb789a6",
     "Cargo.toml": "c11e29576dd3810339bd9a8d90ac4b8dde2598deefdb097afa80cb174fe2fcef",
     "frontend/index.html": "3b14075dda559503fcf5acd759b3ecb4c457f20904230ff9838a07cd8e18ca0b",
+    "frontend/package-lock.json": "6f00160086f042546916e3b239035d0346b51aab3524f3b8a09308a49d37c2ba",
     "frontend/package.json": "4e9394e3c087a6dbed26e7d410a85d1ed4e2da629c6def4760fe30c208af4647",
     "frontend/src/main.ts": "d1e16ae5321848bbdc78f1ef820bc89b50c093d5b1d93c2cde2e690ee4a397d9",
     "frontend/tsconfig.json": "8506ca174fb838224b605a0b201fbf1162460b8f3169812914522cf87a7b043d",

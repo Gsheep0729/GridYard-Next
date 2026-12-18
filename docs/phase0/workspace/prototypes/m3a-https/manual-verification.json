@@ -1,0 +1,30 @@
+{
+  "operator": "GaoYang_ubuntu",
+  "testedAt": "2026-12-18T18:00:00Z",
+  "subitems": {
+    "androidChrome": {
+      "status": "Pass",
+      "evidence": [
+        "实测设备：Android 手机 Chrome（机型与 Chrome 版本本次未逐字记录）",
+        "URL=https://10.253.82.43:44581，与电脑同一 Wi-Fi；服务由 phone_b4_launcher.py --bind-ip 10.253.82.43 --port 0 启动，监听经 ss 核实为 10.253.82.43:44581（非 0.0.0.0/::）",
+        "DER_SHA256=08502271f5f8a578ce7868de2628a466e792302f708d9f4f7d3d19a846284518",
+        "手机 Chrome 证书查看器可显示完整 64 位 SHA-256：08 50 22 71 F5 F8 A5 78 CE 78 68 DE 26 28 A4 66 E7 92 30 2F 70 8D 9F 4F 7D 3D 19 A8 46 28 45 18，与 owner-panel.html 独立核对值逐位一致；页面两栏指纹提交后显示『指纹一致』",
+        "window.isSecureContext === true（页面实测显示）",
+        "PIN 登录成功：初始一次性 PIN 117189 登录后被服务端消耗并轮换（secrets.json PIN 117189→611498，generation 保持 0）",
+        "流式上传成功：手机选择 IMG20261218192354.jpg 上传，服务端落盘 target/phase0/field-sessions/b4-phone-20261218T175540908635Z-61037/server/uploads/ 下 3,724,746 字节文件",
+        "WebSocket 回声：发送 p0-echo 后收到服务端回声",
+        "剪贴板：点击『复制非秘密测试文本』后页面提示『已复制』（navigator.clipboard 在 Secure Context 下可用）",
+        "5 错锁定 60s：前 4 次错误 PIN 返回 401，第 5 次返回 HTTP 423 并进入锁定；服务端 secrets.json generation 0→1、PIN 与令牌同时轮换（该证据为服务端客观状态，非页面自述）；锁定起算时刻 03:08:14，约 60 秒后以轮换后的新 PIN 726088 登录成功解锁",
+        "HTTP 兼容模式全程保持关闭：ready.json http_enabled=false、http_address=null，测试期间 ss 仅观察到 44581 单个 HTTPS 监听；页面红字风险确认框虽被勾选，但『显示红字确认后开启 HTTP』按钮未被触发",
+        "停服收据：Ctrl-C/SIGTERM 后 launcher 输出 Server stopped: exitCode=0, event={\"event\": \"stopped\", \"tasks\": 0}，端口 44581 已释放，无 p0-m3a-server 残留进程"
+      ]
+    },
+    "iosSafari": {
+      "status": "NotRun",
+      "evidence": [
+        "本次无 iPhone/iPad 真机可测，iOS Safari 子项未执行，保持 NotRun（不以 Android Chrome 结果代签）",
+        "URL=https://10.253.82.43:44581，DER_SHA256=08502271f5f8a578ce7868de2628a466e792302f708d9f4f7d3d19a846284518（供后续有设备时复用流程，注意每次重启服务端口与 PIN 都会变化）"
+      ]
+    }
+  }
+}

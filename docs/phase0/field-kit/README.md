@@ -10,6 +10,8 @@
 python3 -I docs/phase0/field-kit/verify_field_reports.py --self-test
 python3 -I docs/phase0/field-kit/phone_b4_launcher.py --dry-run
 python3 -I docs/phase0/field-kit/merge_p0a_survey.py --self-test
+python3 -I docs/phase0/field-kit/export_portable_bundles.py --self-test
+python3 -I docs/phase0/field-kit/phase0_readiness_dashboard.py --self-test
 ```
 
 ## 1. Linux GUI 人工验证（`P0-B1`，约 4 分钟）
@@ -62,8 +64,16 @@ python3 -I docs/phase0/field-kit/merge_p0a_survey.py --self-test
 3. 带回 Linux 后执行：
    `python3 -I docs/phase0/workspace/checks/P0-B3.py --root "$PWD" --output-dir target/phase0/b3-manual-run --manual-report target/phase0/field-reports/b3-macos-manual.json`
 
-## 6. 统一校验全部回填报告
+## 6. 统一校验、外带打捆导出与总控就绪看板
 
 ```sh
+# 校验全部回填报告
 python3 -I docs/phase0/field-kit/verify_field_reports.py --reports-dir target/phase0/field-reports
+
+# 导出 Windows (.zip)、macOS (.tar.gz) 与校园 P0-A (.tar.gz) 干净外带包（含 MANIFEST.sha256，剔除缓存与私钥）
+python3 -I docs/phase0/field-kit/export_portable_bundles.py
+
+# 汇总 12 项门禁实况并按 §4 判定 READY_FOR_BATCH2 / PIVOT_REQUIRED / BLOCKED
+python3 -I docs/phase0/field-kit/phase0_readiness_dashboard.py
+python3 -I docs/phase0/field-kit/phase0_readiness_dashboard.py --reports-dir target/phase0/field-reports --json
 ```

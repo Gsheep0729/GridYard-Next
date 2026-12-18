@@ -359,6 +359,305 @@ DEB_DEPENDS = (
     "libgtk-3-0t64 | libgtk-3-0, "
     "libayatana-appindicator3-1 | libappindicator3-1"
 )
+KEY_RUNTIME_LIB_PREFIXES = (
+    "libwebkit2gtk-4.1",
+    "libgtk-3",
+    "libgdk_pixbuf-2.0",
+    "libglib-2.0",
+    "libgio-2.0",
+    "libsoup-3.0",
+    "libjavascriptcoregtk-4.1",
+    "libdbus-1",
+    "libcairo",
+    "libgdk-3",
+)
+SYSTEM_LIB_PREFIXES = ("/lib/", "/usr/lib/", "/lib64/", "/usr/lib64/")
+
+
+def _parse_deb_pkg_groups(raw: str) -> list[list[str]]:
+    groups: list[list[str]] = []
+    for group in raw.split(","):
+        group = group.strip()
+        if not group:
+            continue
+        alts: list[str] = []
+        for alt in group.split("|"):
+            name = re.sub(r"\s*\([^)]*\)", "", alt).strip().split(":", 1)[0].strip()
+            if name:
+                alts.append(name)
+        if alts:
+            groups.append(alts)
+    return groups
+
+
+def _toggle_usrmerge_path(path: str) -> str | None:
+    if path.startswith("/lib/"):
+        return "/usr" + path
+    if path.startswith("/lib64/"):
+        return "/usr" + path
+    if path.startswith("/usr/lib/"):
+        return path[4:]
+    if path.startswith("/usr/lib64/"):
+        return path[4:]
+    return None
+
+
+def _parse_dpkg_s_output(text: str) -> dict[str, str]:
+    owners: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line or line.startswith("diversion by ") or ": " not in line:
+            continue
+        pkg_part, file_path = line.split(": ", 1)
+        first_pkg = pkg_part.split(",", 1)[0].strip().split(":", 1)[0].strip()
+        if first_pkg and file_path.startswith("/"):
+            owners[file_path.strip()] = first_pkg
+    return owners
+
+
+def audit_deb_ldd(
+    root: Path,
+    tool_paths: dict[str, Any],
+    build_binary: Path,
+    depends_str: str,
+    log_root: Path,
+) -> tuple[dict[str, Any], list[str]]:
+    env = command_env(root, tool_paths, desktop=False)
+    ldd_bin = shutil.which("ldd", path=env["PATH"])
+    dpkg_query_bin = shutil.which("dpkg-query", path=env["PATH"])
+    summary_path = log_root / "ldd-audit.json"
+    if not ldd_bin:
+        audit: dict[str, Any] = {
+            "status": "Blocked",
+            "reason": "ldd not available on host",
+            "resolvedCount": 0,
+            "notFound": [],
+            "unexpectedExternal": [],
+            "unownedPaths": [],
+            "uncoveredPackages": [],
+            "uncoveredNonEssentialPackages": [],
+            "missingKeyLibs": list(KEY_RUNTIME_LIB_PREFIXES),
+            "appindicatorDeclared": False,
+        }
+        write_json(summary_path, audit)
+        return audit, [str(summary_path.resolve())]
+
+    ldd_cmd = run_command(
+        label="deb-ldd-audit",
+        argv=[ldd_bin, str(build_binary)],
+        cwd=root,
+        env=env,
+        log_root=log_root,
+        timeout=30,
+    )
+    evidence = [str(Path(str(ldd_cmd["summaryPath"])).resolve()), str(summary_path.resolve())]
+    ldd_stdout = Path(str(ldd_cmd["stdoutPath"])).read_text(encoding="utf-8", errors="replace")
+    if ldd_cmd.get("exitCode") != 0:
+        audit = {
+            "status": "Fail",
+            "reason": f"ldd exited with {ldd_cmd.get('exitCode')}",
+            "lddExitCode": ldd_cmd.get("exitCode"),
+            "resolvedCount": 0,
+            "notFound": [],
+            "unexpectedExternal": [],
+            "unownedPaths": [],
+            "uncoveredPackages": [],
+            "uncoveredNonEssentialPackages": [],
+            "missingKeyLibs": list(KEY_RUNTIME_LIB_PREFIXES),
+            "appindicatorDeclared": False,
+        }
+        write_json(summary_path, audit)
+        return audit, evidence
+
+    resolved_libs: list[dict[str, str]] = []
+    not_found: list[str] = []
+    unexpected_external: list[str] = []
+    interpreter: str | None = None
+    for raw_line in ldd_stdout.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("linux-vdso.so"):
+            continue
+        if "=> not found" in line:
+            not_found.append(line)
+            continue
+        match = re.match(r"^(\S+)\s*=>\s*(\S+)\s*\(", line)
+        if match:
+            soname, path = match.group(1), match.group(2)
+            resolved_libs.append({"soname": soname, "path": path})
+            if not path.startswith(SYSTEM_LIB_PREFIXES):
+                unexpected_external.append(f"{soname} => {path}")
+            continue
+        loader_match = re.match(r"^(/\S+)\s*\(", line)
+        if loader_match:
+            interpreter = loader_match.group(1)
+
+    declared_groups = _parse_deb_pkg_groups(depends_str)
+    declared_pkgs = {pkg for group in declared_groups for pkg in group}
+    appindicator_declared = bool(
+        {"libayatana-appindicator3-1", "libappindicator3-1"} & declared_pkgs
+    )
+
+    owners: dict[str, str] = {}
+    unowned_paths: list[str] = []
+    closure_pkgs: set[str] = set()
+    essential_pkgs: set[str] = set()
+    dpkg_available = bool(dpkg_query_bin)
+    dpkg_ok = False
+    if dpkg_query_bin and resolved_libs:
+        all_paths = sorted({item["path"] for item in resolved_libs})
+        search_cmd = run_command(
+            label="deb-dpkg-search",
+            argv=[dpkg_query_bin, "-S", *all_paths],
+            cwd=root,
+            env=env,
+            log_root=log_root,
+            timeout=60,
+        )
+        evidence.append(str(Path(str(search_cmd["summaryPath"])).resolve()))
+        raw_owners = _parse_dpkg_s_output(
+            Path(str(search_cmd["stdoutPath"])).read_text(encoding="utf-8", errors="replace")
+        )
+        alt_to_orig: dict[str, str] = {}
+        for path in all_paths:
+            if path in raw_owners:
+                owners[path] = raw_owners[path]
+            else:
+                alt = _toggle_usrmerge_path(path)
+                if alt:
+                    alt_to_orig[alt] = path
+        if alt_to_orig:
+            alt_cmd = run_command(
+                label="deb-dpkg-search-usrmerge",
+                argv=[dpkg_query_bin, "-S", *sorted(alt_to_orig)],
+                cwd=root,
+                env=env,
+                log_root=log_root,
+                timeout=60,
+            )
+            evidence.append(str(Path(str(alt_cmd["summaryPath"])).resolve()))
+            alt_owners = _parse_dpkg_s_output(
+                Path(str(alt_cmd["stdoutPath"])).read_text(encoding="utf-8", errors="replace")
+            )
+            for alt_path, orig_path in alt_to_orig.items():
+                if alt_path in alt_owners:
+                    owners[orig_path] = alt_owners[alt_path]
+        unowned_paths = [path for path in all_paths if path not in owners]
+
+        db_cmd = run_command(
+            label="deb-dpkg-deps",
+            argv=[
+                dpkg_query_bin,
+                "-W",
+                "-f=${Package}\t${db:Status-Abbrev}\t${Essential}\t${Provides}\t${Pre-Depends}\t${Depends}\n",
+            ],
+            cwd=root,
+            env=env,
+            log_root=log_root,
+            timeout=60,
+        )
+        evidence.append(str(Path(str(db_cmd["summaryPath"])).resolve()))
+        if db_cmd.get("exitCode") == 0:
+            dpkg_ok = True
+            installed: set[str] = set()
+            pkg_deps: dict[str, list[list[str]]] = {}
+            provides: dict[str, set[str]] = {}
+            db_text = Path(str(db_cmd["stdoutPath"])).read_text(encoding="utf-8", errors="replace")
+            for line in db_text.splitlines():
+                parts = line.split("\t")
+                if len(parts) < 6:
+                    continue
+                pkg, status_abbrev, ess, prov, pre_dep, dep = parts[:6]
+                if not status_abbrev.startswith("ii"):
+                    continue
+                installed.add(pkg)
+                if ess.strip().lower() == "yes":
+                    essential_pkgs.add(pkg)
+                for group in _parse_deb_pkg_groups(prov):
+                    for virtual in group:
+                        provides.setdefault(virtual, set()).add(pkg)
+                pkg_deps[pkg] = _parse_deb_pkg_groups(pre_dep) + _parse_deb_pkg_groups(dep)
+            queue: list[str] = []
+            for group in declared_groups:
+                for alt in group:
+                    if alt in installed and alt not in closure_pkgs:
+                        closure_pkgs.add(alt)
+                        queue.append(alt)
+                        break
+            while queue:
+                current = queue.pop(0)
+                for group in pkg_deps.get(current, []):
+                    for alt in group:
+                        targets = [alt] if alt in installed else list(provides.get(alt, ()))
+                        for target in targets:
+                            if target in installed and target not in closure_pkgs:
+                                closure_pkgs.add(target)
+                                queue.append(target)
+
+    owner_pkgs = sorted(set(owners.values()))
+    uncovered_pkgs = sorted(set(owner_pkgs) - closure_pkgs) if dpkg_ok else []
+    uncovered_non_essential = sorted(set(uncovered_pkgs) - essential_pkgs) if dpkg_ok else []
+
+    key_lib_checks: dict[str, dict[str, Any]] = {}
+    missing_key_libs: list[str] = []
+    for prefix in KEY_RUNTIME_LIB_PREFIXES:
+        matched = [item for item in resolved_libs if item["soname"].startswith(prefix)]
+        if not matched:
+            key_lib_checks[prefix] = {"linked": False, "covered": False, "soname": None, "package": None}
+            missing_key_libs.append(prefix)
+            continue
+        first = matched[0]
+        pkg = owners.get(first["path"])
+        covered = bool(pkg and (pkg in closure_pkgs or pkg in essential_pkgs)) if dpkg_ok else False
+        key_lib_checks[prefix] = {
+            "linked": True,
+            "covered": covered,
+            "soname": first["soname"],
+            "package": pkg,
+        }
+        if dpkg_ok and not covered:
+            missing_key_libs.append(prefix)
+
+    if not dpkg_available:
+        audit_status = "Blocked"
+        reason = "dpkg-query unavailable for transitive Depends coverage audit"
+    elif (
+        not_found
+        or unexpected_external
+        or not dpkg_ok
+        or unowned_paths
+        or uncovered_non_essential
+        or missing_key_libs
+        or not appindicator_declared
+    ):
+        audit_status = "Fail"
+        reason = "ldd/Depends coverage audit found missing or uncovered runtime libraries"
+    else:
+        audit_status = "Pass"
+        reason = (
+            f"{len(resolved_libs)} linked .so libraries across {len(owner_pkgs)} packages "
+            "are fully covered by DEBIAN/control Depends transitive closure."
+        )
+
+    audit = {
+        "status": audit_status,
+        "reason": reason,
+        "lddExitCode": ldd_cmd.get("exitCode"),
+        "interpreter": interpreter,
+        "resolvedCount": len(resolved_libs),
+        "ownerPackageCount": len(owner_pkgs),
+        "declaredDependsRoots": sorted(declared_pkgs),
+        "transitiveClosureCount": len(closure_pkgs),
+        "notFound": not_found,
+        "unexpectedExternal": unexpected_external,
+        "unownedPaths": unowned_paths,
+        "uncoveredPackages": uncovered_pkgs,
+        "uncoveredNonEssentialPackages": uncovered_non_essential,
+        "keyRuntimeLibs": key_lib_checks,
+        "missingKeyLibs": missing_key_libs,
+        "appindicatorDeclared": appindicator_declared,
+        "dlopenOptionalPackages": ["libayatana-appindicator3-1 | libappindicator3-1"],
+    }
+    write_json(summary_path, audit)
+    return audit, evidence
 
 
 def build_and_verify_deb(
@@ -452,6 +751,7 @@ def build_and_verify_deb(
             "infoVerified": False,
             "contentsVerified": False,
             "extractVerified": False,
+            "lddAudit": None,
             "commands": {"build": build_cmd},
         }, evidence
 
@@ -482,7 +782,10 @@ def build_and_verify_deb(
     extracted_icon = extract_dir / "usr" / "share" / "icons" / "hicolor" / "32x32" / "apps" / f"{package_name}.png"
     extracted_match = extracted_bin.is_file() and sha256_file(extracted_bin) == binary_sha
     extract_ok = extract_cmd.get("exitCode") == 0 and extracted_match and extracted_desktop.is_file() and extracted_icon.is_file()
-    overall_ok = info_ok and contents_ok and extract_ok
+    ldd_audit, ldd_evidence = audit_deb_ldd(root, tool_paths, build_binary, DEB_DEPENDS, log_root)
+    evidence.extend(ldd_evidence)
+    ldd_ok = ldd_audit.get("status") == "Pass"
+    overall_ok = info_ok and contents_ok and extract_ok and ldd_ok
     return {
         "status": "Pass" if overall_ok else "Fail",
         "path": str(deb_path.resolve()),
@@ -495,13 +798,36 @@ def build_and_verify_deb(
         "infoVerified": info_ok,
         "contentsVerified": contents_ok,
         "extractVerified": extract_ok,
+        "lddAudit": ldd_audit,
         "commands": {
             "buildExit": build_cmd.get("exitCode"),
             "infoExit": info_cmd.get("exitCode"),
             "contentsExit": contents_cmd.get("exitCode"),
             "extractExit": extract_cmd.get("exitCode"),
+            "lddExit": ldd_audit.get("lddExitCode"),
         },
     }, evidence
+
+
+def read_smaps_rollup(pid_dir: Path) -> tuple[int | None, int | None]:
+    """Read deduplicated Pss and SwapPss (KiB) from /proc/<pid>/smaps_rollup."""
+    rollup_path = pid_dir / "smaps_rollup"
+    try:
+        text = rollup_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None, None
+    pss_kib: int | None = None
+    swap_pss_kib: int | None = None
+    for line in text.splitlines():
+        if line.startswith("Pss:"):
+            match = re.search(r"\d+", line)
+            if match:
+                pss_kib = int(match.group(0))
+        elif line.startswith("SwapPss:"):
+            match = re.search(r"\d+", line)
+            if match:
+                swap_pss_kib = int(match.group(0))
+    return pss_kib, swap_pss_kib
 
 
 def collect_process_tree(root_pid: int) -> list[dict[str, Any]]:
@@ -544,6 +870,10 @@ def collect_process_tree(root_pid: int) -> list[dict[str, Any]]:
             tree.append(entries[current])
         queue.extend(sorted(children.get(current, [])))
     tree.sort(key=lambda item: item["pid"])
+    for item in tree:
+        pss_kib, swap_pss_kib = read_smaps_rollup(proc_root / str(item["pid"]))
+        item["pssKiB"] = pss_kib
+        item["swapPssKiB"] = swap_pss_kib
     return tree
 
 
@@ -591,20 +921,30 @@ def sample_x11_runtime(
     *,
     timeout_sec: float = 10.0,
     settle_sec: float = 2.0,
+    extra_env: dict[str, str] | None = None,
+    sample_name: str = "runtime-sample",
+    mode: str = "default",
 ) -> tuple[dict[str, Any], list[str]]:
-    sample_dir = log_root / "runtime-sample"
+    sample_dir = log_root / sample_name
     sample_dir.mkdir(parents=True, exist_ok=True)
     stdout_path = sample_dir / "runtime.stdout.log"
     stderr_path = sample_dir / "runtime.stderr.log"
-    summary_path = sample_dir / "runtime-sample.json"
+    summary_path = sample_dir / f"{sample_name}.json"
     env = command_env(root, tool_paths, desktop=True)
+    if extra_env:
+        env.update(extra_env)
     marker = b"P0-B1 UI log host-status:"
     cold_event = threading.Event()
     cold_time: list[float | None] = [None]
     started = time.monotonic()
     cold_start_ms: float | None = None
     idle_rss_mib: float | None = None
+    idle_pss_mib: float | None = None
     total_kib = 0
+    total_pss_kib: int | None = None
+    total_swap_pss_kib: int | None = None
+    pss_complete = False
+    pss_readable = 0
     tree: list[dict[str, Any]] = []
     reason = ""
     exit_code: int | None = None
@@ -656,6 +996,16 @@ def sample_x11_runtime(
                 if not early_exit and proc.poll() is None:
                     tree = collect_process_tree(proc.pid)
                     total_kib = sum(int(item["vmRssKiB"]) for item in tree)
+                    pss_values = [int(item["pssKiB"]) for item in tree if item.get("pssKiB") is not None]
+                    swap_pss_values = [int(item["swapPssKiB"]) for item in tree if item.get("swapPssKiB") is not None]
+                    pss_readable = len(pss_values)
+                    pss_complete = bool(tree) and pss_readable == len(tree)
+                    if pss_values:
+                        total_pss_kib = sum(pss_values)
+                        if total_pss_kib > 0:
+                            idle_pss_mib = round(total_pss_kib / 1024.0, 3)
+                    if swap_pss_values:
+                        total_swap_pss_kib = sum(swap_pss_values)
                     if tree and total_kib > 0:
                         idle_rss_mib = round(total_kib / 1024.0, 3)
                     else:
@@ -728,10 +1078,18 @@ def sample_x11_runtime(
 
     sample = {
         "status": status,
+        "mode": mode,
+        "extraEnv": dict(extra_env or {}),
         "reason": reason,
         "coldStartMs": cold_start_ms,
         "idleRssMiB": idle_rss_mib,
         "totalVmRssKiB": total_kib if idle_rss_mib is not None else None,
+        "idlePssMiB": idle_pss_mib,
+        "totalPssKiB": total_pss_kib,
+        "totalSwapPssKiB": total_swap_pss_kib,
+        "pssComplete": pss_complete,
+        "pssReadableProcesses": pss_readable,
+        "pssProcessCount": len(tree),
         "settleSeconds": settle_sec,
         "timeoutSeconds": timeout_sec,
         "processes": tree,
@@ -744,6 +1102,37 @@ def sample_x11_runtime(
     }
     write_json(summary_path, sample)
     return sample, [str(summary_path.resolve())]
+
+
+def _diff_metric(after: float | None, before: float | None) -> float | None:
+    if after is None or before is None:
+        return None
+    return round(after - before, 3)
+
+
+def build_renderer_comparison(default_sample: dict[str, Any], dmabuf_sample: dict[str, Any]) -> dict[str, Any]:
+    def_rss = default_sample.get("idleRssMiB")
+    def_pss = default_sample.get("idlePssMiB")
+    dis_rss = dmabuf_sample.get("idleRssMiB")
+    dis_pss = dmabuf_sample.get("idlePssMiB")
+    dedup_savings = None
+    if isinstance(def_rss, (int, float)) and isinstance(def_pss, (int, float)) and def_rss > 0:
+        dedup_savings = round((def_rss - def_pss) / def_rss, 4)
+    return {
+        "defaultStatus": default_sample.get("status"),
+        "dmabufDisabledStatus": dmabuf_sample.get("status"),
+        "defaultColdStartMs": default_sample.get("coldStartMs"),
+        "dmabufDisabledColdStartMs": dmabuf_sample.get("coldStartMs"),
+        "coldStartDeltaMs": _diff_metric(dmabuf_sample.get("coldStartMs"), default_sample.get("coldStartMs")),
+        "defaultIdleRssMiB": def_rss,
+        "dmabufDisabledIdleRssMiB": dis_rss,
+        "idleRssDeltaMiB": _diff_metric(dis_rss, def_rss),
+        "defaultIdlePssMiB": def_pss,
+        "dmabufDisabledIdlePssMiB": dis_pss,
+        "idlePssDeltaMiB": _diff_metric(dis_pss, def_pss),
+        "defaultPssVsRssDeltaMiB": _diff_metric(def_pss, def_rss),
+        "defaultPssDedupSavingsRatio": dedup_savings,
+    }
 
 
 def default_manual_checks(build_status: str, deb_ready: bool = False) -> list[dict[str, Any]]:
@@ -979,19 +1368,40 @@ def run(root: Path, output_dir: Path, manual_report: Path | None = None) -> dict
         )
 
     runtime_evidence: list[str] = []
+    dmabuf_sample: dict[str, Any] | None = None
     if binary_ready and host_inventory["x11"] and x11_probe.get("exitCode") == 0:
         runtime_sample, runtime_evidence = sample_x11_runtime(root, tool_paths, build_binary, run_dir)
+        dmabuf_sample, dmabuf_evidence = sample_x11_runtime(
+            root,
+            tool_paths,
+            build_binary,
+            run_dir,
+            extra_env={"WEBKIT_DISABLE_DMABUF_RENDERER": "1"},
+            sample_name="runtime-sample-dmabuf-disabled",
+            mode="dmabuf-disabled",
+        )
+        runtime_sample["dmabufDisabledSample"] = dmabuf_sample
+        runtime_sample["rendererComparison"] = build_renderer_comparison(runtime_sample, dmabuf_sample)
+        write_json(run_dir / "runtime-sample" / "runtime-sample.json", runtime_sample)
+        runtime_evidence.extend(dmabuf_evidence)
     else:
         skip_reason = "二进制未就绪" if not binary_ready else (
             "DISPLAY 不存在" if not host_inventory["x11"] else f"x11_probe exitCode={x11_probe.get('exitCode')}"
         )
         runtime_sample = {
             "status": "NotRun",
+            "mode": "default",
             "reason": skip_reason,
             "coldStartMs": None,
             "idleRssMiB": None,
             "totalVmRssKiB": None,
+            "idlePssMiB": None,
+            "totalPssKiB": None,
+            "totalSwapPssKiB": None,
+            "pssComplete": False,
             "processes": [],
+            "dmabufDisabledSample": None,
+            "rendererComparison": None,
         }
 
     report_candidate = manual_report if manual_report is not None else (prototype / "manual-verification.json")
@@ -1016,6 +1426,8 @@ def run(root: Path, output_dir: Path, manual_report: Path | None = None) -> dict
         automatic_failures.append("deb package assembly/verification")
     if runtime_sample.get("status") == "Fail":
         automatic_failures.append("X11 runtime ACL/execution check")
+    if dmabuf_sample is not None and dmabuf_sample.get("status") == "Fail":
+        automatic_failures.append("X11 DMABUF-disabled runtime ACL/execution check")
     if report_error:
         automatic_failures.append(report_error)
 
@@ -1081,6 +1493,7 @@ def run(root: Path, output_dir: Path, manual_report: Path | None = None) -> dict
             "manualReport": manual_meta,
             "coldStartMs": cold_start_ms,
             "idleRssMiB": idle_rss_mib,
+            "idlePssMiB": runtime_sample.get("idlePssMiB"),
             "runtimeSample": runtime_sample,
             "packages": {
                 "deb": deb_result,

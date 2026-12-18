@@ -131,3 +131,11 @@
 1. 将本轮详细收据写入 `docs/handoffs/T-002-handoff.md`（≤100 行）：包含分支名、全部执行命令与退出码、`P0-B1` `Pss` vs `VmRSS` 及 DMABUF 对比实测值、`ldd` 审计结果、SBOM crate/npm 统计、`field-kit` 五项自测收据与未覆盖项。
 2. 仅更新 `docs/STATUS.md` 顶部时间/写入者（`空闲`）以及第 2 节**本轮实际重跑门禁**（`P0-B1`、`P0-B2`、`P0-B3`、`P0-B5` 等）对应行；严禁修改第 1 节（仅索引可追加）或第 3 节 SHA 表。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**，等待总架构师独立查收。
+
+---
+
+## 8. 总架构师验收评语（2026-12-19）
+
+- **验收结论**：**`Accepted & Merged`**（合入 `main` 并归档）。
+- **核验要点**：工作线 A/B/C 全部高标准达标——`P0-B1` 去重物理 `Pss`（143.692 MiB）与禁 DMABUF 对比（129.838 MiB / 冷启 483.238 ms）、127 `.so`/`111` 包 `lddAudit` 全覆盖、`P0-B2/B3` ACL 同步、`P0-B5` 6 原型+SBOM/Notices 自动生成与校验、`field-kit` 外带包导出器与就绪看板均实测通过。
+- **验收优化与现场合流**：补登 `frontend/package-lock.json` 令 `P0-SETUP --safety-only` 恢复 18/18 `Pass`；修复 `P0-B4.py` 浏览器 profile 清理竞态与 `phase0_readiness_dashboard.py` `subitems` 解析；为 `P0-B5` 补入 `--ensure-sbom` 干净检出弹性；同步将用户实测的 Linux X11/GNOME（`L-IME-01`/`L-TRAY-01` `Pass`）与真机 `androidChrome`（`Pass`）报告落库并重跑正式收据，同时登记 `DEC-016` 关闭 `OPEN-01`。

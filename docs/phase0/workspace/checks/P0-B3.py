@@ -175,11 +175,60 @@ def run_universal_lipo_selftest() -> tuple[bool, dict[str, Any]]:
     }
 
 
+def _check_acl_contract(cap_path: Path, failures: list[str]) -> dict[str, Any]:
+    approved = {"core:event:allow-listen", "core:event:allow-unlisten", "core:default"}
+    required_perms = {"core:event:allow-listen", "core:event:allow-unlisten"}
+    summary: dict[str, Any] = {
+        "path": str(cap_path),
+        "status": "Fail",
+        "windows": None,
+        "permissions": [],
+        "wildcards": [],
+        "unapproved": [],
+        "missingRequired": sorted(required_perms),
+    }
+    if not cap_path.is_file():
+        return summary
+    try:
+        cap = json.loads(cap_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        failures.append(f"invalid capabilities/default.json: {err}")
+        return summary
+    if not isinstance(cap, dict):
+        failures.append("capabilities/default.json root must be object")
+        return summary
+    windows = cap.get("windows")
+    perms = cap.get("permissions")
+    summary["windows"] = windows
+    if windows != ["main"]:
+        failures.append(f"capabilities/default.json windows must be ['main'], got {windows!r}")
+    if not isinstance(perms, list) or not perms or not all(isinstance(p, str) for p in perms):
+        failures.append("capabilities/default.json permissions must be a non-empty string list")
+        return summary
+    summary["permissions"] = perms
+    wildcards = [p for p in perms if "*" in p]
+    unapproved = [p for p in perms if p not in approved]
+    missing_req = sorted(required_perms - set(perms))
+    summary["wildcards"] = wildcards
+    summary["unapproved"] = unapproved
+    summary["missingRequired"] = missing_req
+    if wildcards:
+        failures.append(f"capabilities/default.json contains wildcard permissions: {wildcards}")
+    if unapproved:
+        failures.append(f"capabilities/default.json contains unapproved permissions: {unapproved}")
+    if missing_req:
+        failures.append(f"capabilities/default.json missing required permissions: {missing_req}")
+    if windows == ["main"] and not wildcards and not unapproved and not missing_req:
+        summary["status"] = "Pass"
+    return summary
+
+
 def check_static(root: Path) -> tuple[dict[str, Any], list[str], dict[str, str]]:
     proto = root / "docs/phase0/workspace/prototypes/b1-tauri-linux"
     required = (
         "src-tauri/Info.plist",
         "src-tauri/tauri.macos.conf.json",
+        "src-tauri/capabilities/default.json",
         "src-tauri/src/main.rs",
         "frontend/app.ts",
         "frontend/index.html",
@@ -238,9 +287,11 @@ def check_static(root: Path) -> tuple[dict[str, Any], list[str], dict[str, str]]
     if not lipo_ok:
         failures.append("Universal binary lipo parser self-test failed")
 
+    acl_summary = _check_acl_contract(proto / "src-tauri/capabilities/default.json", failures)
     return {
         "status": "Pass" if not failures else "Fail",
         "failures": failures,
+        "aclContract": acl_summary,
         "infoPlist": plist_summary,
         "universalSelfTest": lipo_selftest,
     }, failures, fingerprints
@@ -405,6 +456,7 @@ def main() -> int:
         "metrics": {
             "automatic": {
                 "staticContract": static_res["status"],
+                "aclContract": static_res["aclContract"],
                 "typescriptStrict": ts_status,
                 "distGenerated": (proto / "dist/app.js").is_file() and (proto / "dist/index.html").is_file(),
                 "infoPlist": static_res["infoPlist"],

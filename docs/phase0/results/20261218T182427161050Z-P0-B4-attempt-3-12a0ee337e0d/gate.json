@@ -1,0 +1,643 @@
+{
+  "item": "P0-B4",
+  "state": "Blocked",
+  "platform": "linux/x86_64",
+  "metrics": {
+    "authHttp": {
+      "boundary": {
+        "foreignOrigin": 403,
+        "illegalHost": 403,
+        "missingTokenUpload": 403,
+        "missingTokenWebSocket": 403
+      },
+      "generation": {
+        "afterLock": 1,
+        "before": 0,
+        "unlockResponse": 1
+      },
+      "http": {
+        "address": "127.0.0.1:35975",
+        "closedConnectionRefused": true,
+        "closedStatus": 200,
+        "confirmedStatus": 200,
+        "defaultConnectionRefused": true,
+        "defaultDisabled": true,
+        "healthBody": "p0-m3a-https",
+        "healthStatus": 200,
+        "unconfirmedStatus": 403,
+        "unconfirmedStillClosed": true
+      },
+      "lock": {
+        "durationSeconds": 60,
+        "stillLockedAtSeconds": 59.94414,
+        "timerStartedAfterFifthWrongPin": true,
+        "unlockedAtSeconds": 60.093991
+      },
+      "requests": [
+        {
+          "elapsedSeconds": 0.042502,
+          "expected": 403,
+          "label": "illegal Host",
+          "status": 403
+        },
+        {
+          "elapsedSeconds": 0.043032,
+          "expected": 403,
+          "label": "foreign Origin",
+          "status": 403
+        },
+        {
+          "elapsedSeconds": 0.042003,
+          "expected": 403,
+          "label": "missing token WebSocket",
+          "status": 403
+        },
+        {
+          "elapsedSeconds": 0.041832,
+          "expected": 403,
+          "label": "missing token upload",
+          "status": 403
+        },
+        {
+          "elapsedSeconds": 0.042006,
+          "expected": 401,
+          "label": "wrong PIN 1",
+          "status": 401
+        },
+        {
+          "elapsedSeconds": 0.042013,
+          "expected": 401,
+          "label": "wrong PIN 2",
+          "status": 401
+        },
+        {
+          "elapsedSeconds": 0.041936,
+          "expected": 401,
+          "label": "wrong PIN 3",
+          "status": 401
+        },
+        {
+          "elapsedSeconds": 0.042038,
+          "expected": 401,
+          "label": "wrong PIN 4",
+          "status": 401
+        },
+        {
+          "elapsedSeconds": 0.042977,
+          "expected": 423,
+          "label": "wrong PIN 5",
+          "status": 423
+        },
+        {
+          "elapsedSeconds": 0.041742,
+          "expected": 423,
+          "label": "correct PIN during lock",
+          "status": 423
+        },
+        {
+          "elapsedSeconds": 0.042949,
+          "expected": 403,
+          "label": "old token authorized during lock",
+          "status": 403
+        },
+        {
+          "elapsedSeconds": 0.04401,
+          "expected": 423,
+          "label": "correct PIN at 59.90 seconds",
+          "status": 423
+        },
+        {
+          "elapsedSeconds": 0.043825,
+          "expected": 200,
+          "label": "correct PIN after 60.05 seconds",
+          "status": 200
+        },
+        {
+          "elapsedSeconds": 0.041923,
+          "expected": 403,
+          "label": "old token after unlock",
+          "status": 403
+        },
+        {
+          "elapsedSeconds": 0.041999,
+          "expected": 204,
+          "label": "new token after unlock",
+          "status": 204
+        },
+        {
+          "expected": 403,
+          "label": "compat without exact acknowledgement",
+          "status": 403
+        },
+        {
+          "expected": 200,
+          "label": "compat exact acknowledgement",
+          "status": 200
+        },
+        {
+          "expected": 200,
+          "label": "compat disable",
+          "status": 200
+        }
+      ],
+      "state": "Pass",
+      "tokenRotation": {
+        "newToken": "95cfb397a1672be35d4dbea4dcef0d9a33cd558351f4c4f72fd15ca35103d845",
+        "oldToken": "77124d88540083478533f9150e87fccb55a9e2f630c4bf64159eff7f3a6acdd8",
+        "oldTokenRejected": true
+      },
+      "wrongPinAttempts": [
+        {
+          "attempt": 1,
+          "elapsedSeconds": 0.042023,
+          "status": 401
+        },
+        {
+          "attempt": 2,
+          "elapsedSeconds": 0.04203,
+          "status": 401
+        },
+        {
+          "attempt": 3,
+          "elapsedSeconds": 0.041952,
+          "status": 401
+        },
+        {
+          "attempt": 4,
+          "elapsedSeconds": 0.042051,
+          "status": 401
+        },
+        {
+          "attempt": 5,
+          "elapsedSeconds": 0.042992,
+          "status": 423
+        }
+      ]
+    },
+    "automaticComplete": true,
+    "desktopChrome": {
+      "clipboard": {
+        "accepted": false,
+        "status": "Failed to execute 'writeText' on 'Clipboard': Document is not focused."
+      },
+      "elapsedSeconds": 0.648168,
+      "fingerprint": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+      "fingerprintUI": {
+        "initial": {
+          "disabled": true,
+          "expected": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+          "files": 0,
+          "observed": "",
+          "pin": "",
+          "secure": true,
+          "status": "",
+          "trustStatus": "尚未核对，禁止 PIN / 上传",
+          "trusted": ""
+        },
+        "verified": {
+          "disabled": false,
+          "expected": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+          "files": 0,
+          "observed": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+          "pin": "",
+          "secure": true,
+          "status": "",
+          "trustStatus": "指纹一致",
+          "trusted": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302"
+        }
+      },
+      "headless": true,
+      "pinLogin": {
+        "generation": 0,
+        "status": "已登录 generation=0"
+      },
+      "profile": "isolated temporary profile below target/phase0",
+      "secureContext": true,
+      "upload": {
+        "bytes": 31,
+        "serverFile": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b4-m3a-servers-izhb_gqu/a/uploads/e5528619e72855298dbce56ef6ee7daefe45588825ef1e53562fd90ce055e740.bin",
+        "serverSha256": "eee4b821e9475830a5536eaf8e41f8e0d1daf43c114e2ff0791fa9a3412d9a20",
+        "sha256": "eee4b821e9475830a5536eaf8e41f8e0d1daf43c114e2ff0791fa9a3412d9a20",
+        "status": "已上传 31 字节，SHA-256 eee4b821e9475830a5536eaf8e41f8e0d1daf43c114e2ff0791fa9a3412d9a20"
+      },
+      "version": "Google Chrome Google Chrome 142.0.7444.175",
+      "websocket": {
+        "echo": true,
+        "status": "回声 p0-echo"
+      }
+    },
+    "desktopFirefox": {
+      "acceptInsecureCerts": true,
+      "clipboard": {
+        "accepted": true,
+        "status": "已复制"
+      },
+      "elapsedSeconds": 0.705327,
+      "fingerprint": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+      "fingerprintUI": {
+        "initial": {
+          "disabled": true,
+          "expected": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+          "files": 0,
+          "observed": "",
+          "pin": "",
+          "secure": true,
+          "status": "",
+          "trustStatus": "尚未核对，禁止 PIN / 上传",
+          "trusted": ""
+        },
+        "verified": {
+          "disabled": false,
+          "expected": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+          "files": 0,
+          "observed": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+          "pin": "",
+          "secure": true,
+          "status": "",
+          "trustStatus": "指纹一致",
+          "trusted": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302"
+        }
+      },
+      "headless": true,
+      "pinLogin": {
+        "generation": 0,
+        "status": "已登录 generation=0"
+      },
+      "profile": "isolated temporary profile below target/phase0",
+      "secureContext": true,
+      "upload": {
+        "bytes": 32,
+        "serverFile": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b4-m3a-servers-izhb_gqu/a/uploads/9d344c069c5098471229cd8a7a110a9ab7b83a843da8939ec807344e972d9335.bin",
+        "serverSha256": "83b0c3915eb8584ae86ade163c8e2f60a564aba4c5cb79aa39c663dc31bee3b4",
+        "sha256": "83b0c3915eb8584ae86ade163c8e2f60a564aba4c5cb79aa39c663dc31bee3b4",
+        "status": "已上传 32 字节，SHA-256 83b0c3915eb8584ae86ade163c8e2f60a564aba4c5cb79aa39c663dc31bee3b4"
+      },
+      "version": "Mozilla Firefox 143.0.3",
+      "websocket": {
+        "echo": true,
+        "status": "回声 p0-echo"
+      }
+    },
+    "gitInvariance": {
+      "branchAfter": "feat/t002-phase0-hardening-sbom-and-readiness",
+      "branchBefore": "feat/t002-phase0-hardening-sbom-and-readiness",
+      "branchUnchanged": true,
+      "headAfter": "42264652242e956fdec10b04c8a214cde1995dda",
+      "headBefore": "42264652242e956fdec10b04c8a214cde1995dda",
+      "headUnchanged": true
+    },
+    "manualComplete": false,
+    "manualReport": {
+      "operator": "GaoYang_ubuntu",
+      "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m3a-https/manual-verification.json",
+      "present": true,
+      "subitems": {
+        "androidChrome": {
+          "evidence": [
+            "实测设备：Android 手机 Chrome（机型与 Chrome 版本本次未逐字记录）",
+            "URL=https://10.253.82.43:44581，与电脑同一 Wi-Fi；服务由 phone_b4_launcher.py --bind-ip 10.253.82.43 --port 0 启动，监听经 ss 核实为 10.253.82.43:44581（非 0.0.0.0/::）",
+            "DER_SHA256=08502271f5f8a578ce7868de2628a466e792302f708d9f4f7d3d19a846284518",
+            "手机 Chrome 证书查看器可显示完整 64 位 SHA-256：08 50 22 71 F5 F8 A5 78 CE 78 68 DE 26 28 A4 66 E7 92 30 2F 70 8D 9F 4F 7D 3D 19 A8 46 28 45 18，与 owner-panel.html 独立核对值逐位一致；页面两栏指纹提交后显示『指纹一致』",
+            "window.isSecureContext === true（页面实测显示）",
+            "PIN 登录成功：初始一次性 PIN 117189 登录后被服务端消耗并轮换（secrets.json PIN 117189→611498，generation 保持 0）",
+            "流式上传成功：手机选择 IMG20261218192354.jpg 上传，服务端落盘 target/phase0/field-sessions/b4-phone-20261218T175540908635Z-61037/server/uploads/ 下 3,724,746 字节文件",
+            "WebSocket 回声：发送 p0-echo 后收到服务端回声",
+            "剪贴板：点击『复制非秘密测试文本』后页面提示『已复制』（navigator.clipboard 在 Secure Context 下可用）",
+            "5 错锁定 60s：前 4 次错误 PIN 返回 401，第 5 次返回 HTTP 423 并进入锁定；服务端 secrets.json generation 0→1、PIN 与令牌同时轮换（该证据为服务端客观状态，非页面自述）；锁定起算时刻 03:08:14，约 60 秒后以轮换后的新 PIN 726088 登录成功解锁",
+            "HTTP 兼容模式全程保持关闭：ready.json http_enabled=false、http_address=null，测试期间 ss 仅观察到 44581 单个 HTTPS 监听；页面红字风险确认框虽被勾选，但『显示红字确认后开启 HTTP』按钮未被触发",
+            "停服收据：Ctrl-C/SIGTERM 后 launcher 输出 Server stopped: exitCode=0, event={\"event\": \"stopped\", \"tasks\": 0}，端口 44581 已释放，无 p0-m3a-server 残留进程"
+          ],
+          "status": "Pass"
+        },
+        "iosSafari": {
+          "evidence": [
+            "本次无 iPhone/iPad 真机可测，iOS Safari 子项未执行，保持 NotRun（不以 Android Chrome 结果代签）",
+            "URL=https://10.253.82.43:44581，DER_SHA256=08502271f5f8a578ce7868de2628a466e792302f708d9f4f7d3d19a846284518（供后续有设备时复用流程，注意每次重启服务端口与 PIN 都会变化）"
+          ],
+          "status": "NotRun"
+        }
+      },
+      "testedAt": "2026-12-18T18:00:00Z",
+      "valid": true
+    },
+    "notCovered": [
+      "iOS Safari real device",
+      "native certificate details UI human cross-check",
+      "non-Linux platforms"
+    ],
+    "serverDrain": "Pass",
+    "subitems": {
+      "androidChrome": "Pass",
+      "desktopChrome": "Pass",
+      "desktopFirefox": "Pass",
+      "iosSafari": "NotRun"
+    },
+    "tls01": {
+      "certificateSha256": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+      "fingerprint": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+      "peerSha256": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+      "secureContextChrome": true,
+      "secureContextFirefox": true
+    },
+    "tlsNegative": {
+      "desktopChrome": {
+        "expectedFingerprintA": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+        "headless": true,
+        "operationsDisabled": true,
+        "pageFingerprintB": "846840426cdf20238fedef9fb608662e58e7de5ef9601d179d928dfca96eb7f1",
+        "pinSubmitted": false,
+        "trustStatus": "指纹不匹配或连接非 HTTPS，已中止",
+        "uploadSubmitted": false,
+        "version": "Google Chrome Google Chrome 142.0.7444.175"
+      },
+      "desktopFirefox": {
+        "expectedFingerprintA": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+        "headless": true,
+        "operationsDisabled": true,
+        "pageFingerprintB": "846840426cdf20238fedef9fb608662e58e7de5ef9601d179d928dfca96eb7f1",
+        "pinSubmitted": false,
+        "trustStatus": "指纹不匹配或连接非 HTTPS，已中止",
+        "uploadSubmitted": false,
+        "version": "Mozilla Firefox 143.0.3"
+      },
+      "different": true,
+      "fingerprintA": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+      "fingerprintB": "846840426cdf20238fedef9fb608662e58e7de5ef9601d179d928dfca96eb7f1",
+      "peerDerBytes": 385,
+      "serverBSecretsUnchanged": true,
+      "serverBUploads": []
+    },
+    "web": {
+      "WEB-AUTH-01": "Pass",
+      "WEB-HTTP-01": "Pass",
+      "WEB-TLS-01": "Pass",
+      "WEB-TLS-02": "Pass"
+    },
+    "webEvidence": {
+      "WEB-AUTH-01": {
+        "boundary": {
+          "foreignOrigin": 403,
+          "illegalHost": 403,
+          "missingTokenUpload": 403,
+          "missingTokenWebSocket": 403
+        },
+        "generation": {
+          "afterLock": 1,
+          "before": 0,
+          "unlockResponse": 1
+        },
+        "http": {
+          "address": "127.0.0.1:35975",
+          "closedConnectionRefused": true,
+          "closedStatus": 200,
+          "confirmedStatus": 200,
+          "defaultConnectionRefused": true,
+          "defaultDisabled": true,
+          "healthBody": "p0-m3a-https",
+          "healthStatus": 200,
+          "unconfirmedStatus": 403,
+          "unconfirmedStillClosed": true
+        },
+        "lock": {
+          "durationSeconds": 60,
+          "stillLockedAtSeconds": 59.94414,
+          "timerStartedAfterFifthWrongPin": true,
+          "unlockedAtSeconds": 60.093991
+        },
+        "requests": [
+          {
+            "elapsedSeconds": 0.042502,
+            "expected": 403,
+            "label": "illegal Host",
+            "status": 403
+          },
+          {
+            "elapsedSeconds": 0.043032,
+            "expected": 403,
+            "label": "foreign Origin",
+            "status": 403
+          },
+          {
+            "elapsedSeconds": 0.042003,
+            "expected": 403,
+            "label": "missing token WebSocket",
+            "status": 403
+          },
+          {
+            "elapsedSeconds": 0.041832,
+            "expected": 403,
+            "label": "missing token upload",
+            "status": 403
+          },
+          {
+            "elapsedSeconds": 0.042006,
+            "expected": 401,
+            "label": "wrong PIN 1",
+            "status": 401
+          },
+          {
+            "elapsedSeconds": 0.042013,
+            "expected": 401,
+            "label": "wrong PIN 2",
+            "status": 401
+          },
+          {
+            "elapsedSeconds": 0.041936,
+            "expected": 401,
+            "label": "wrong PIN 3",
+            "status": 401
+          },
+          {
+            "elapsedSeconds": 0.042038,
+            "expected": 401,
+            "label": "wrong PIN 4",
+            "status": 401
+          },
+          {
+            "elapsedSeconds": 0.042977,
+            "expected": 423,
+            "label": "wrong PIN 5",
+            "status": 423
+          },
+          {
+            "elapsedSeconds": 0.041742,
+            "expected": 423,
+            "label": "correct PIN during lock",
+            "status": 423
+          },
+          {
+            "elapsedSeconds": 0.042949,
+            "expected": 403,
+            "label": "old token authorized during lock",
+            "status": 403
+          },
+          {
+            "elapsedSeconds": 0.04401,
+            "expected": 423,
+            "label": "correct PIN at 59.90 seconds",
+            "status": 423
+          },
+          {
+            "elapsedSeconds": 0.043825,
+            "expected": 200,
+            "label": "correct PIN after 60.05 seconds",
+            "status": 200
+          },
+          {
+            "elapsedSeconds": 0.041923,
+            "expected": 403,
+            "label": "old token after unlock",
+            "status": 403
+          },
+          {
+            "elapsedSeconds": 0.041999,
+            "expected": 204,
+            "label": "new token after unlock",
+            "status": 204
+          },
+          {
+            "expected": 403,
+            "label": "compat without exact acknowledgement",
+            "status": 403
+          },
+          {
+            "expected": 200,
+            "label": "compat exact acknowledgement",
+            "status": 200
+          },
+          {
+            "expected": 200,
+            "label": "compat disable",
+            "status": 200
+          }
+        ],
+        "state": "Pass",
+        "tokenRotation": {
+          "newToken": "95cfb397a1672be35d4dbea4dcef0d9a33cd558351f4c4f72fd15ca35103d845",
+          "oldToken": "77124d88540083478533f9150e87fccb55a9e2f630c4bf64159eff7f3a6acdd8",
+          "oldTokenRejected": true
+        },
+        "wrongPinAttempts": [
+          {
+            "attempt": 1,
+            "elapsedSeconds": 0.042023,
+            "status": 401
+          },
+          {
+            "attempt": 2,
+            "elapsedSeconds": 0.04203,
+            "status": 401
+          },
+          {
+            "attempt": 3,
+            "elapsedSeconds": 0.041952,
+            "status": 401
+          },
+          {
+            "attempt": 4,
+            "elapsedSeconds": 0.042051,
+            "status": 401
+          },
+          {
+            "attempt": 5,
+            "elapsedSeconds": 0.042992,
+            "status": 423
+          }
+        ]
+      },
+      "WEB-HTTP-01": {
+        "address": "127.0.0.1:35975",
+        "closedConnectionRefused": true,
+        "closedStatus": 200,
+        "confirmedStatus": 200,
+        "defaultConnectionRefused": true,
+        "defaultDisabled": true,
+        "healthBody": "p0-m3a-https",
+        "healthStatus": 200,
+        "unconfirmedStatus": 403,
+        "unconfirmedStillClosed": true
+      },
+      "WEB-TLS-01": {
+        "certificateSha256": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+        "fingerprint": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+        "peerSha256": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+        "secureContextChrome": true,
+        "secureContextFirefox": true
+      },
+      "WEB-TLS-02": {
+        "desktopChrome": {
+          "expectedFingerprintA": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+          "headless": true,
+          "operationsDisabled": true,
+          "pageFingerprintB": "846840426cdf20238fedef9fb608662e58e7de5ef9601d179d928dfca96eb7f1",
+          "pinSubmitted": false,
+          "trustStatus": "指纹不匹配或连接非 HTTPS，已中止",
+          "uploadSubmitted": false,
+          "version": "Google Chrome Google Chrome 142.0.7444.175"
+        },
+        "desktopFirefox": {
+          "expectedFingerprintA": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+          "headless": true,
+          "operationsDisabled": true,
+          "pageFingerprintB": "846840426cdf20238fedef9fb608662e58e7de5ef9601d179d928dfca96eb7f1",
+          "pinSubmitted": false,
+          "trustStatus": "指纹不匹配或连接非 HTTPS，已中止",
+          "uploadSubmitted": false,
+          "version": "Mozilla Firefox 143.0.3"
+        },
+        "different": true,
+        "fingerprintA": "221b9654dddc695077d9a66e7721fd7cf3c7818ec7d77e4ea55ebfaac61b6302",
+        "fingerprintB": "846840426cdf20238fedef9fb608662e58e7de5ef9601d179d928dfca96eb7f1",
+        "peerDerBytes": 385,
+        "serverBSecretsUnchanged": true,
+        "serverBUploads": []
+      }
+    }
+  },
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/browser-desktop-firefox-launch.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/browser-desktop-launch.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/browser-negative-chrome-launch.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/browser-negative-firefox-launch.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/cargo.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/cargo.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/cargo.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/desktop-chrome-upload.bin",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/desktop-firefox-upload.bin",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/git-after.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/git-before.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/invocation.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-a-certificate.der",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-a-ready-final.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-a-ready-initial.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-a-secrets-final.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-a-secrets-initial.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-a-stop.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-a-tls-evidence.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-a.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-a.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-b-certificate.der",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-b-ready-final.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-b-ready-initial.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-b-secrets-final.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-b-secrets-initial.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-b-stop.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-b.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/server-b.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/web-auth-http-evidence.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/web-tls-02-negative-evidence.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/20261218T182427169506Z-independent-check-28ebfe2d9f0a/command.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/20261218T182427169506Z-independent-check-28ebfe2d9f0a/exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/20261218T182427169506Z-independent-check-28ebfe2d9f0a/stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/20261218T182427169506Z-independent-check-28ebfe2d9f0a/stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/gate.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/wrapper-exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/wrapper-stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T182427161050Z-P0-B4-attempt-3-12a0ee337e0d/wrapper-stderr.log"
+  ],
+  "notCovered": [
+    "iOS Safari real device",
+    "native certificate details UI human cross-check",
+    "non-Linux platforms"
+  ]
+}

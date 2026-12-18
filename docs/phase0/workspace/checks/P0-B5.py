@@ -781,6 +781,30 @@ def main(root: Path, output_dir: Path) -> int:
         )
     write_json(output_dir / "scan-records.json", scan_records)
 
+    sbom_script = BASELINE / "generate_notices_and_sbom.py"
+    sbom_json_path = root / "target/phase0/b5-sbom/phase0-sbom.json"
+    if sbom_script.is_file():
+        sbom_raw = run_capture(
+            [sys.executable, "-I", str(sbom_script), "--check", "--ensure-sbom", "--root", str(root)],
+            cwd=root,
+            env=environment,
+            timeout=120,
+        )
+        sbom_record = save_command_record(output_dir, "sbom-notices-check", sbom_raw)
+        sbom_check_state = (
+            "Blocked"
+            if sbom_record.get("launchError")
+            else ("Pass" if sbom_record.get("exitCode") == 0 else "Fail")
+        )
+        if sbom_check_state != "Pass":
+            scan_not_covered.append(
+                f"LIC-01 SBOM/notices --check state={sbom_check_state} (exit={sbom_record.get('exitCode')})"
+            )
+    else:
+        sbom_record = None
+        sbom_check_state = "Fail"
+        scan_not_covered.append("LIC-01 SBOM/notices generator script is absent")
+
     after = git_snapshot(root)
     write_json(output_dir / "git-after.json", after)
     head_unchanged = before.get("head") is not None and before.get("head") == after.get("head")
@@ -804,9 +828,12 @@ def main(root: Path, output_dir: Path) -> int:
         if cargo_scan_state == "Pass" and missing_lockfile:
             cargo_scan_state = "Blocked"
     npm_scan_state = "Blocked" if not configured_npm_scanner["available"] else scan_state_for_records(npm_records)
-    lic01_state = "Pass" if cargo_scan_state == "Pass" and npm_scan_state == "Pass" else (
-        "Fail" if cargo_scan_state == "Fail" or npm_scan_state == "Fail" else "Blocked"
-    )
+    if cargo_scan_state == "Fail" or npm_scan_state == "Fail" or sbom_check_state == "Fail":
+        lic01_state = "Fail"
+    elif cargo_scan_state == "Pass" and npm_scan_state == "Pass" and sbom_check_state == "Pass":
+        lic01_state = "Pass"
+    else:
+        lic01_state = "Blocked"
     state = lic01_state if head_unchanged and branch_unchanged else "Fail"
     if not head_unchanged:
         scan_not_covered.append("HEAD changed during this run; LIC-01 result cannot be accepted")
@@ -836,6 +863,14 @@ def main(root: Path, output_dir: Path) -> int:
                 "scanExecuted": bool(npm_records),
                 "scanExitCodes": [record["exitCode"] for record in npm_records],
                 "scanState": npm_scan_state,
+            },
+            "sbomNoticesCheck": {
+                "executed": sbom_record is not None,
+                "exitCode": sbom_record.get("exitCode") if sbom_record else None,
+                "state": sbom_check_state,
+                "sbomPath": str(sbom_json_path),
+                "sbomExists": sbom_json_path.is_file(),
+                "sbomSha256": digest(sbom_json_path) if sbom_json_path.is_file() else None,
             },
             "missingTools": [
                 tool["label"]
@@ -870,7 +905,11 @@ def main(root: Path, output_dir: Path) -> int:
         DENY_CONFIG,
         NOTICE_TEMPLATE,
         OFFLINE_GUIDE,
+        sbom_script,
+        sbom_json_path,
     ]
+    if sbom_record is not None:
+        evidence.extend([Path(sbom_record["stdoutPath"]), Path(sbom_record["stderrPath"])])
     evidence.extend(
         Path(record["stdoutPath"])
         for record in scan_records

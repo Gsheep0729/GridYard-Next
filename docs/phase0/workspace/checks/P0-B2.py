@@ -154,10 +154,59 @@ def git_snapshot(root: Path, env: dict[str, str], output: Path, tag: str) -> dic
     return {"head": head or None, "branch": branch or None, "commands": [head_rec, branch_rec]}
 
 
+def _check_acl_contract(cap_path: Path, failures: list[str]) -> dict[str, Any]:
+    approved = {"core:event:allow-listen", "core:event:allow-unlisten", "core:default"}
+    required_perms = {"core:event:allow-listen", "core:event:allow-unlisten"}
+    summary: dict[str, Any] = {
+        "path": str(cap_path),
+        "status": "Fail",
+        "windows": None,
+        "permissions": [],
+        "wildcards": [],
+        "unapproved": [],
+        "missingRequired": sorted(required_perms),
+    }
+    if not cap_path.is_file():
+        return summary
+    try:
+        cap = json.loads(cap_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        failures.append(f"invalid capabilities/default.json: {err}")
+        return summary
+    if not isinstance(cap, dict):
+        failures.append("capabilities/default.json root must be object")
+        return summary
+    windows = cap.get("windows")
+    perms = cap.get("permissions")
+    summary["windows"] = windows
+    if windows != ["main"]:
+        failures.append(f"capabilities/default.json windows must be ['main'], got {windows!r}")
+    if not isinstance(perms, list) or not perms or not all(isinstance(p, str) for p in perms):
+        failures.append("capabilities/default.json permissions must be a non-empty string list")
+        return summary
+    summary["permissions"] = perms
+    wildcards = [p for p in perms if "*" in p]
+    unapproved = [p for p in perms if p not in approved]
+    missing_req = sorted(required_perms - set(perms))
+    summary["wildcards"] = wildcards
+    summary["unapproved"] = unapproved
+    summary["missingRequired"] = missing_req
+    if wildcards:
+        failures.append(f"capabilities/default.json contains wildcard permissions: {wildcards}")
+    if unapproved:
+        failures.append(f"capabilities/default.json contains unapproved permissions: {unapproved}")
+    if missing_req:
+        failures.append(f"capabilities/default.json missing required permissions: {missing_req}")
+    if windows == ["main"] and not wildcards and not unapproved and not missing_req:
+        summary["status"] = "Pass"
+    return summary
+
+
 def check_static(root: Path) -> tuple[dict[str, Any], list[str], dict[str, str]]:
     proto = root / "docs/phase0/workspace/prototypes/b1-tauri-linux"
     required = (
         "src-tauri/tauri.windows.conf.json",
+        "src-tauri/capabilities/default.json",
         "platform/windows-p0-b2-contract.json",
         "src-tauri/src/main.rs",
         "frontend/app.ts",
@@ -227,7 +276,8 @@ def check_static(root: Path) -> tuple[dict[str, Any], list[str], dict[str, str]]
         except (OSError, json.JSONDecodeError) as err:
             failures.append(f"invalid tsconfig.json: {err}")
 
-    return {"status": "Pass" if not failures else "Fail", "failures": failures}, failures, fingerprints
+    acl_summary = _check_acl_contract(proto / "src-tauri/capabilities/default.json", failures)
+    return {"status": "Pass" if not failures else "Fail", "failures": failures, "aclContract": acl_summary}, failures, fingerprints
 
 
 def load_manual_report(path: Path | None) -> tuple[list[dict[str, Any]], dict[str, Any] | None, float | None, float | None, str | None]:
@@ -386,6 +436,7 @@ def main() -> int:
         "metrics": {
             "automatic": {
                 "staticContract": static_res["status"],
+                "aclContract": static_res["aclContract"],
                 "typescriptStrict": ts_status,
                 "distGenerated": (proto / "dist/app.js").is_file() and (proto / "dist/index.html").is_file(),
                 "windowsHostExecution": "NotRun: Linux host" if not is_windows_host else "HostMatched",

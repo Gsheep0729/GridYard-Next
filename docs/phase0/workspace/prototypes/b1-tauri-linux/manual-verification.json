@@ -1,0 +1,32 @@
+{
+  "operator": "GaoYang_ubuntu",
+  "testedAt": "2026-12-18T17:53:08Z",
+  "coldStartMs": null,
+  "idleRssMiB": null,
+  "cases": {
+    "L-IME-01-X11-fcitx5": {
+      "status": "Pass",
+      "evidence": "X11 会话（XDG_SESSION_TYPE=x11, DESKTOP_SESSION=ubuntu-xorg, GNOME）下 fcitx5 拼音实测：候选窗跟随光标位置正常；拼音预编辑状态按 Enter 未误发消息；候选上屏后按 Enter 正常触发发送；Shift+Enter 正常换行；窗口内事件日志的 compositionstart/compositionupdate/compositionend 与 isComposing 状态均正确。人工实测，操作人 GaoYang_ubuntu。证据日志 target/phase0/b1-manual-session.log。IBus 分支本轮未切换 IM 框架单独复测。"
+    },
+    "L-IME-02-Wayland-fcitx5-or-ibus": {
+      "status": "NotRun",
+      "evidence": "当前会话 XDG_SESSION_TYPE=x11、WAYLAND_DISPLAY 为空；本机虽有 ubuntu-wayland 会话可用，但本轮未注销切换，未实测 Wayland 下候选窗与 Enter 行为。"
+    },
+    "L-TRAY-01-GNOME": {
+      "status": "Pass",
+      "evidence": "GNOME（Ubuntu 默认 shell，ubuntu-appindicators@ubuntu.com 已启用）实测：托盘图标可见；左键唤回窗口；右键菜单含「显示窗口」「退出」两项（与 src/main.rs:74-76 契约一致）；点窗口 X 后窗口从 _NET_CLIENT_LIST 消失而进程持续存活，日志输出『窗口已隐藏，进程继续保活』；随后经托盘右键退出，进程正常结束（pgrep 无残留）。禁用 ubuntu-appindicators 扩展后的降级场景：启动日志『P0-B1 StatusNotifierWatcher is unavailable; tray disabled』，host-status 为 dbusAvailable=true/trayAvailable=false 并提示『未发现托盘 watcher，托盘已禁用；关闭窗口将退出。』，关窗后进程退出且日志『P0-B1 no usable tray; allowing normal window exit』。证据日志 target/phase0/b1-manual-session.log、target/phase0/b1-manual-session-noextension.log、target/phase0/b1-manual-session-final.log。"
+    },
+    "L-TRAY-02-KDE": {
+      "status": "NotRun",
+      "evidence": "本机未安装 KDE Plasma（kwin_x11 与 kwin_wayland 均未被发现），KDE 托盘左键/右键/退出未实测。"
+    },
+    "L-DND-01-Nautilus-Dolphin": {
+      "status": "Blocked",
+      "evidence": "Nautilus 侧已实测通过：拖入两个含中文及空格路径的文件到『原生文件拖入』区域，页面未发生跳转，Rust 侧 native-file-drop 回显完整路径与数量。Dolphin 侧未覆盖：本机未安装 dolphin（工具探测为 null），该用例要求 Nautilus 与 Dolphin 双文件管理器，故整体记 Blocked 而非 Pass。"
+    },
+    "L-PKG-01-clean-machine": {
+      "status": "NotRun",
+      "evidence": "已生成并校验 deb（target/phase0/b1-packages/gridyard-p0-b1-tauri-linux_0.1.0_amd64.deb，P0-B1 自动段 deb 组装/校验通过）；但本机缺 rpmbuild 与 appimagetool，未产出 rpm/AppImage，且没有无开发环境的干净机可做安装启动实测，故不填 coldStartMs/idleRssMiB 人工值。自动段 X11 运行时采样另测得冷启 1417.19 ms、空闲 RSS 459.64 MiB（见 P0-B1 result.json 的 runtimeSample）。"
+    }
+  }
+}

@@ -556,6 +556,18 @@ def chrome_version() -> str:
     return subprocess.run(["/usr/bin/google-chrome", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10, check=False).stdout.decode().strip()
 
 
+def cleanup_profile(profile: tempfile.TemporaryDirectory[str]) -> None:
+    deadline = time.monotonic() + 2.0
+    while True:
+        try:
+            profile.cleanup()
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
 def chrome_stop(proc: subprocess.Popen[bytes], profile: tempfile.TemporaryDirectory[str], cdp: CDP) -> None:
     try:
         cdp.call("Browser.close")
@@ -566,7 +578,8 @@ def chrome_stop(proc: subprocess.Popen[bytes], profile: tempfile.TemporaryDirect
     except Exception:
         pass
     stop_main_process(proc)
-    profile.cleanup()
+    terminate_process_group(proc)
+    cleanup_profile(profile)
 
 
 def chrome_navigate(cdp: CDP, url: str) -> None:
@@ -789,7 +802,8 @@ def firefox_stop(proc: subprocess.Popen[bytes], profile: tempfile.TemporaryDirec
     except Exception:
         pass
     stop_main_process(proc)
-    profile.cleanup()
+    terminate_process_group(proc)
+    cleanup_profile(profile)
 
 
 def firefox_positive(root: Path, out: Path, server: Server, fingerprint: str, file_path: Path) -> dict[str, Any]:
