@@ -24,24 +24,79 @@ use tokio::{net::TcpListener, sync::{mpsc, oneshot, watch, Semaphore}};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-struct TlsListener { tcp: TcpListener, tls: TlsAcceptor }
+type AcceptedTls = (TlsStream<tokio::net::TcpStream>, SocketAddr);
+struct TlsListener { addr: SocketAddr, accepted: mpsc::Receiver<AcceptedTls>, shutdown: CancellationToken }
 impl axum::serve::Listener for TlsListener {
     type Io = TlsStream<tokio::net::TcpStream>;
     type Addr = SocketAddr;
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        loop {
-            match self.tcp.accept().await {
-                Ok((tcp, peer)) => {
-                    match tokio::time::timeout(Duration::from_secs(5), self.tls.accept(tcp)).await {
-                        Ok(Ok(tls)) => return (tls, peer),
-                        _ => eprintln!("TLS handshake rejected or timed out"),
-                    }
-                }
-                Err(_) => { eprintln!("TCP accept failed"); tokio::time::sleep(Duration::from_millis(100)).await; }
+        match self.accepted.recv().await {
+            Some(item) => item,
+            None => {
+                self.shutdown.cancelled().await;
+                std::future::pending().await
             }
         }
     }
-    fn local_addr(&self) -> io::Result<SocketAddr> { self.tcp.local_addr() }
+    fn local_addr(&self) -> io::Result<SocketAddr> { Ok(self.addr) }
+}
+
+fn spawn_tls_acceptor(
+    tcp: TcpListener,
+    tls: TlsAcceptor,
+    tx: mpsc::Sender<AcceptedTls>,
+    shutdown: CancellationToken,
+    tracker: TaskTracker,
+) -> tokio::task::JoinHandle<()> {
+    let slots = Arc::new(Semaphore::new(16));
+    let handshake_tracker = tracker.clone();
+    tracker.spawn(async move {
+        loop {
+            let incoming = tokio::select! {
+                _ = shutdown.cancelled() => break,
+                result = tcp.accept() => result,
+            };
+            let (tcp_stream, peer) = match incoming {
+                Ok(pair) => pair,
+                Err(_) => {
+                    eprintln!("TCP accept failed");
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = tokio::time::sleep(Duration::from_millis(100)) => continue,
+                    }
+                }
+            };
+            let permit = match Arc::clone(&slots).try_acquire_owned() {
+                Ok(permit) => permit,
+                Err(_) => {
+                    eprintln!("TLS handshake concurrency limit reached");
+                    drop(tcp_stream);
+                    continue;
+                }
+            };
+            let acceptor = tls.clone();
+            let sender = tx.clone();
+            let stop = shutdown.clone();
+            handshake_tracker.spawn(async move {
+                let _permit = permit;
+                let handshake = tokio::select! {
+                    _ = stop.cancelled() => return,
+                    outcome = tokio::time::timeout(Duration::from_secs(5), acceptor.accept(tcp_stream)) => outcome,
+                };
+                let stream = match handshake {
+                    Ok(Ok(stream)) => stream,
+                    _ => {
+                        eprintln!("TLS handshake rejected or timed out");
+                        return;
+                    }
+                };
+                tokio::select! {
+                    _ = stop.cancelled() => {}
+                    _ = sender.send((stream, peer)) => {}
+                }
+            });
+        }
+    })
 }
 
 #[derive(Clone)]
@@ -389,7 +444,15 @@ async fn main() -> Result<()> {
     write_private(&work.join("owner-panel.html"), owner.as_bytes())?;
     let http_app = Arc::clone(&app);
     let http = tracker.spawn(http_manager(http_app, commands, ready.clone(), ready_file, http_address));
-    let listener = TlsListener { tcp, tls: TlsAcceptor::from(Arc::new(config)) };
+    let (tls_tx, tls_rx) = mpsc::channel(16);
+    let accept_task = spawn_tls_acceptor(
+        tcp,
+        TlsAcceptor::from(Arc::new(config)),
+        tls_tx,
+        shutdown.clone(),
+        tracker.clone(),
+    );
+    let listener = TlsListener { addr: address, accepted: tls_rx, shutdown: shutdown.clone() };
     let service = router(app, Boundary { host: ready.host.clone(), origin });
     let serve = axum::serve(listener, service.into_make_service_with_connect_info::<Peer>())
         .with_graceful_shutdown(shutdown.clone().cancelled_owned());
@@ -404,6 +467,7 @@ async fn main() -> Result<()> {
     if let Some(outcome) = early { outcome??; } else {
         tokio::time::timeout(Duration::from_secs(5), &mut https).await.map_err(|_| invalid("HTTPS drain timeout"))???;
     }
+    tokio::time::timeout(Duration::from_secs(5), accept_task).await.map_err(|_| invalid("accept drain timeout"))??;
     http.await??;
     tracker.close();
     tokio::time::timeout(Duration::from_secs(5), tracker.wait()).await.map_err(|_| invalid("task drain timeout"))?;

@@ -12,7 +12,7 @@ apps/web-ui/dist/
 
 # Tauri / Electron / Packaging outputs
 apps/desktop-tauri/src-tauri/target/
-apps/desktop-tauri/src-tauri/gen/schemas/
+**/src-tauri/gen/
 *.AppImage
 *.deb
 *.rpm

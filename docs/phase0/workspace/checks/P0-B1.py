@@ -11,13 +11,18 @@ Blocked(10)。本脚本不调用 run_gate.py，也不更新 STATUS 或创建正�
 from __future__ import annotations
 
 import argparse
+import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -341,12 +346,417 @@ def classify_cargo(command: dict[str, Any]) -> str:
     return "Blocked" if any(marker in stderr for marker in environment_markers) else "Fail"
 
 
-def default_manual_checks(build_status: str) -> list[dict[str, Any]]:
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+DEB_DEPENDS = (
+    "libwebkit2gtk-4.1-0, "
+    "libgtk-3-0t64 | libgtk-3-0, "
+    "libayatana-appindicator3-1 | libappindicator3-1"
+)
+
+
+def build_and_verify_deb(
+    root: Path,
+    tool_paths: dict[str, Any],
+    dpkg_deb: str,
+    build_binary: Path,
+    icon_path: Path,
+    log_root: Path,
+) -> tuple[dict[str, Any], list[str]]:
+    machine = platform.machine().lower()
+    deb_arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(machine, machine)
+    package_name = "gridyard-p0-b1-tauri-linux"
+    version = "0.1.0"
+    stage_dir = log_root / "deb-stage"
+    extract_dir = log_root / "deb-extract"
+    deb_path = root / "target" / "phase0" / "b1-packages" / f"{package_name}_{version}_{deb_arch}.deb"
+    for target in (stage_dir, extract_dir):
+        if target.exists():
+            shutil.rmtree(target)
+    deb_path.parent.mkdir(parents=True, exist_ok=True)
+    if deb_path.exists():
+        deb_path.unlink()
+
+    debian_dir = stage_dir / "DEBIAN"
+    bin_dir = stage_dir / "usr" / "bin"
+    apps_dir = stage_dir / "usr" / "share" / "applications"
+    icons_dir = stage_dir / "usr" / "share" / "icons" / "hicolor" / "32x32" / "apps"
+    for directory in (stage_dir, debian_dir, stage_dir / "usr", bin_dir, stage_dir / "usr" / "share", apps_dir,
+                      stage_dir / "usr" / "share" / "icons", stage_dir / "usr" / "share" / "icons" / "hicolor",
+                      stage_dir / "usr" / "share" / "icons" / "hicolor" / "32x32", icons_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+        os.chmod(directory, 0o755)
+
+    staged_bin = bin_dir / package_name
+    shutil.copyfile(build_binary, staged_bin)
+    os.chmod(staged_bin, 0o755)
+
+    desktop_content = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=GridYard P0-B1 Linux Probe\n"
+        "Comment=Phase 0 Tauri 2 validation probe\n"
+        f"Exec=/usr/bin/{package_name}\n"
+        f"Icon={package_name}\n"
+        "Terminal=false\n"
+        "Categories=Network;Utility;\n"
+    )
+    staged_desktop = apps_dir / f"{package_name}.desktop"
+    staged_desktop.write_text(desktop_content, encoding="utf-8")
+    os.chmod(staged_desktop, 0o644)
+
+    staged_icon = icons_dir / f"{package_name}.png"
+    shutil.copyfile(icon_path, staged_icon)
+    os.chmod(staged_icon, 0o644)
+
+    installed_kib = (staged_bin.stat().st_size + staged_desktop.stat().st_size + staged_icon.stat().st_size + 1023) // 1024
+    control_content = (
+        f"Package: {package_name}\n"
+        f"Version: {version}\n"
+        "Section: net\n"
+        "Priority: optional\n"
+        f"Architecture: {deb_arch}\n"
+        f"Installed-Size: {installed_kib}\n"
+        "Maintainer: GridYard-Next Phase 0 <phase0@gridyard.local>\n"
+        f"Depends: {DEB_DEPENDS}\n"
+        "Description: GridYard-Next Phase 0 Linux Tauri 2 desktop probe\n"
+        " Unprivileged Phase 0 package for IME, tray, drag-and-drop, and RSS sampling.\n"
+    )
+    control_file = debian_dir / "control"
+    control_file.write_text(control_content, encoding="utf-8")
+    os.chmod(control_file, 0o644)
+
+    env = command_env(root, tool_paths, desktop=False)
+    build_cmd = run_command(
+        label="deb-build",
+        argv=[dpkg_deb, "--build", "--root-owner-group", str(stage_dir), str(deb_path)],
+        cwd=root,
+        env=env,
+        log_root=log_root,
+        timeout=120,
+    )
+    evidence = [str(Path(str(build_cmd["summaryPath"])).resolve())]
+    if build_cmd.get("exitCode") != 0 or not deb_path.is_file():
+        return {
+            "status": "Fail",
+            "path": str(deb_path.resolve()),
+            "bytes": None,
+            "sha256": None,
+            "depends": DEB_DEPENDS,
+            "infoVerified": False,
+            "contentsVerified": False,
+            "extractVerified": False,
+            "commands": {"build": build_cmd},
+        }, evidence
+
+    info_cmd = run_command(label="deb-info", argv=[dpkg_deb, "--info", str(deb_path)], cwd=root, env=env, log_root=log_root, timeout=30)
+    contents_cmd = run_command(label="deb-contents", argv=[dpkg_deb, "--contents", str(deb_path)], cwd=root, env=env, log_root=log_root, timeout=30)
+    extract_cmd = run_command(label="deb-extract", argv=[dpkg_deb, "-x", str(deb_path), str(extract_dir)], cwd=root, env=env, log_root=log_root, timeout=60)
+    for cmd in (info_cmd, contents_cmd, extract_cmd):
+        evidence.append(str(Path(str(cmd["summaryPath"])).resolve()))
+
+    info_stdout = Path(str(info_cmd["stdoutPath"])).read_text(encoding="utf-8", errors="replace")
+    contents_stdout = Path(str(contents_cmd["stdoutPath"])).read_text(encoding="utf-8", errors="replace")
+    info_ok = (
+        info_cmd.get("exitCode") == 0
+        and f"Package: {package_name}" in info_stdout
+        and "libwebkit2gtk-4.1-0" in info_stdout
+        and "libgtk-3-0t64 | libgtk-3-0" in info_stdout
+        and "libayatana-appindicator3-1 | libappindicator3-1" in info_stdout
+    )
+    contents_ok = (
+        contents_cmd.get("exitCode") == 0
+        and f"./usr/bin/{package_name}" in contents_stdout
+        and f"./usr/share/applications/{package_name}.desktop" in contents_stdout
+        and f"./usr/share/icons/hicolor/32x32/apps/{package_name}.png" in contents_stdout
+    )
+    binary_sha = sha256_file(build_binary)
+    extracted_bin = extract_dir / "usr" / "bin" / package_name
+    extracted_desktop = extract_dir / "usr" / "share" / "applications" / f"{package_name}.desktop"
+    extracted_icon = extract_dir / "usr" / "share" / "icons" / "hicolor" / "32x32" / "apps" / f"{package_name}.png"
+    extracted_match = extracted_bin.is_file() and sha256_file(extracted_bin) == binary_sha
+    extract_ok = extract_cmd.get("exitCode") == 0 and extracted_match and extracted_desktop.is_file() and extracted_icon.is_file()
+    overall_ok = info_ok and contents_ok and extract_ok
+    return {
+        "status": "Pass" if overall_ok else "Fail",
+        "path": str(deb_path.resolve()),
+        "bytes": deb_path.stat().st_size,
+        "sha256": sha256_file(deb_path),
+        "architecture": deb_arch,
+        "binarySha256": binary_sha,
+        "extractedBinaryMatches": extracted_match,
+        "depends": DEB_DEPENDS,
+        "infoVerified": info_ok,
+        "contentsVerified": contents_ok,
+        "extractVerified": extract_ok,
+        "commands": {
+            "buildExit": build_cmd.get("exitCode"),
+            "infoExit": info_cmd.get("exitCode"),
+            "contentsExit": contents_cmd.get("exitCode"),
+            "extractExit": extract_cmd.get("exitCode"),
+        },
+    }, evidence
+
+
+def collect_process_tree(root_pid: int) -> list[dict[str, Any]]:
+    entries: dict[int, dict[str, Any]] = {}
+    children: dict[int, list[int]] = {}
+    proc_root = Path("/proc")
+    for candidate in proc_root.iterdir():
+        if not candidate.name.isdigit():
+            continue
+        pid = int(candidate.name)
+        try:
+            text = (candidate / "status").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        name = ""
+        ppid = 0
+        rss_kib = 0
+        for line in text.splitlines():
+            if line.startswith("Name:"):
+                name = line.split(":", 1)[1].strip()
+            elif line.startswith("PPid:"):
+                match = re.search(r"\d+", line)
+                ppid = int(match.group(0)) if match else 0
+            elif line.startswith("VmRSS:"):
+                match = re.search(r"\d+", line)
+                rss_kib = int(match.group(0)) if match else 0
+        entries[pid] = {"pid": pid, "ppid": ppid, "name": name, "vmRssKiB": rss_kib}
+        children.setdefault(ppid, []).append(pid)
+    if root_pid not in entries:
+        return []
+    tree: list[dict[str, Any]] = []
+    queue = [root_pid]
+    seen: set[int] = set()
+    while queue:
+        current = queue.pop(0)
+        if current in seen:
+            continue
+        seen.add(current)
+        if current in entries:
+            tree.append(entries[current])
+        queue.extend(sorted(children.get(current, [])))
+    tree.sort(key=lambda item: item["pid"])
+    return tree
+
+
+def process_group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _child_subreaper(value: int | None = None) -> int | None:
+    if sys.platform != "linux":
+        return None
+    libc = ctypes.CDLL(None, use_errno=True)
+    previous = ctypes.c_int()
+    if libc.prctl(37, ctypes.byref(previous), 0, 0, 0) != 0:
+        return None
+    if value is not None and libc.prctl(36, value, 0, 0, 0) != 0:
+        return None
+    return previous.value
+
+
+def _reap_children(proc: subprocess.Popen[bytes], current_exit: int | None) -> int | None:
+    while True:
+        try:
+            pid, status = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return current_exit
+        if pid == 0:
+            return current_exit
+        if pid == proc.pid:
+            code = os.waitstatus_to_exitcode(status)
+            proc.returncode = code
+            current_exit = code
+
+
+def sample_x11_runtime(
+    root: Path,
+    tool_paths: dict[str, Any],
+    build_binary: Path,
+    log_root: Path,
+    *,
+    timeout_sec: float = 10.0,
+    settle_sec: float = 2.0,
+) -> tuple[dict[str, Any], list[str]]:
+    sample_dir = log_root / "runtime-sample"
+    sample_dir.mkdir(parents=True, exist_ok=True)
+    stdout_path = sample_dir / "runtime.stdout.log"
+    stderr_path = sample_dir / "runtime.stderr.log"
+    summary_path = sample_dir / "runtime-sample.json"
+    env = command_env(root, tool_paths, desktop=True)
+    marker = b"P0-B1 UI log host-status:"
+    cold_event = threading.Event()
+    cold_time: list[float | None] = [None]
+    started = time.monotonic()
+    cold_start_ms: float | None = None
+    idle_rss_mib: float | None = None
+    total_kib = 0
+    tree: list[dict[str, Any]] = []
+    reason = ""
+    exit_code: int | None = None
+    group_alive_after = False
+    orphan_pids: list[int] = []
+    status = "NotRun"
+
+    def drain_stderr(pipe: Any, sink: Any) -> None:
+        while True:
+            chunk = pipe.readline()
+            if not chunk:
+                break
+            sink.write(chunk)
+            sink.flush()
+            if marker in chunk and not cold_event.is_set():
+                cold_time[0] = time.monotonic()
+                cold_event.set()
+
+    proc: subprocess.Popen[bytes] | None = None
+    reader: threading.Thread | None = None
+    old_subreaper = _child_subreaper(1)
+    try:
+        with stdout_path.open("wb") as out_log, stderr_path.open("wb") as err_log:
+            proc = subprocess.Popen(
+                [str(build_binary)],
+                cwd=root,
+                env=env,
+                stdout=out_log,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            reader = threading.Thread(target=drain_stderr, args=(proc.stderr, err_log), daemon=True)
+            reader.start()
+            deadline = started + timeout_sec
+            while time.monotonic() < deadline:
+                if cold_event.wait(timeout=0.05):
+                    break
+                if proc.poll() is not None:
+                    break
+            if cold_event.is_set() and cold_time[0] is not None:
+                cold_start_ms = round((cold_time[0] - started) * 1000.0, 3)
+                settle_deadline = time.monotonic() + settle_sec
+                early_exit = False
+                while time.monotonic() < settle_deadline:
+                    if proc.poll() is not None:
+                        early_exit = True
+                        break
+                    time.sleep(0.1)
+                if not early_exit and proc.poll() is None:
+                    tree = collect_process_tree(proc.pid)
+                    total_kib = sum(int(item["vmRssKiB"]) for item in tree)
+                    if tree and total_kib > 0:
+                        idle_rss_mib = round(total_kib / 1024.0, 3)
+                    else:
+                        reason = "进程树 VmRSS 采样为空"
+                else:
+                    reason = f"进程在稳定等待 {settle_sec}s 期间提前退出 (rc={proc.poll()})"
+            elif proc.poll() is not None:
+                reason = f"进程在输出 host-status 前退出 (rc={proc.poll()})"
+            else:
+                reason = f"在 {timeout_sec}s 内未观测到 P0-B1 UI log host-status:"
+
+            pgid = proc.pid
+            exit_code = proc.poll()
+            if exit_code is None or process_group_alive(pgid):
+                try:
+                    os.killpg(pgid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                term_deadline = time.monotonic() + 3.0
+                while time.monotonic() < term_deadline:
+                    exit_code = _reap_children(proc, exit_code)
+                    if exit_code is not None and not process_group_alive(pgid):
+                        break
+                    time.sleep(0.05)
+            if exit_code is None or process_group_alive(pgid):
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                kill_deadline = time.monotonic() + 2.0
+                while time.monotonic() < kill_deadline:
+                    exit_code = _reap_children(proc, exit_code)
+                    if exit_code is not None and not process_group_alive(pgid):
+                        break
+                    time.sleep(0.05)
+            exit_code = _reap_children(proc, exit_code)
+            if exit_code is None:
+                try:
+                    exit_code = proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    exit_code = proc.poll()
+                exit_code = _reap_children(proc, exit_code)
+            if reader is not None:
+                reader.join(timeout=2.0)
+            exit_code = _reap_children(proc, exit_code)
+            group_alive_after = process_group_alive(pgid)
+            orphan_pids = [int(item["pid"]) for item in collect_process_tree(pgid)]
+    except OSError as error:
+        reason = f"{type(error).__name__}: {error}"
+    finally:
+        if proc is not None and proc.stderr is not None:
+            proc.stderr.close()
+        if old_subreaper is not None:
+            _child_subreaper(old_subreaper)
+
+    acl_errors: list[str] = []
+    if stderr_path.is_file():
+        for line in stderr_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "not allowed by ACL" in line:
+                acl_errors.append(line.strip())
+
+    if acl_errors:
+        status = "Fail"
+        reason = f"运行时出现 Tauri ACL 拒绝 ({len(acl_errors)} 条): {acl_errors[0]}"
+    elif cold_start_ms is not None and idle_rss_mib is not None and not group_alive_after and not orphan_pids:
+        status = "Pass"
+        reason = f"已从 X11 会话采集冷启耗时与 {len(tree)} 个进程的总 VmRSS，退出后进程组无残留。"
+    elif not reason:
+        reason = f"退出后仍存在进程残留: groupAlive={group_alive_after}, orphans={orphan_pids}"
+
+    sample = {
+        "status": status,
+        "reason": reason,
+        "coldStartMs": cold_start_ms,
+        "idleRssMiB": idle_rss_mib,
+        "totalVmRssKiB": total_kib if idle_rss_mib is not None else None,
+        "settleSeconds": settle_sec,
+        "timeoutSeconds": timeout_sec,
+        "processes": tree,
+        "aclErrors": acl_errors,
+        "exitCode": exit_code,
+        "processGroupAliveAfterStop": group_alive_after,
+        "orphanPidsAfterStop": orphan_pids,
+        "stdoutPath": str(stdout_path.resolve()),
+        "stderrPath": str(stderr_path.resolve()),
+    }
+    write_json(summary_path, sample)
+    return sample, [str(summary_path.resolve())]
+
+
+def default_manual_checks(build_status: str, deb_ready: bool = False) -> list[dict[str, Any]]:
+    pkg_reason = (
+        "发行二进制构建状态为 %s；已生成并校验 deb（缺 rpm/AppImage），尚未在无开发环境干净机实测启动。" % build_status
+        if deb_ready
+        else "发行二进制构建状态为 %s；当前未生成 deb/rpm/AppImage，未有无开发环境干净机。" % build_status
+    )
     return [
         {
             "id": "L-IME-01-X11-fcitx5",
             "status": "NotRun",
-            "reason": "需要实际构建二进制、X11 窗口和肉眼候选窗；本轮 Cargo 缓存缺少 tauri。",
+            "reason": "发行二进制构建状态为 %s；需要人工在 X11 窗口肉眼验证候选窗与 Enter 行为。" % build_status,
             "steps": "启动二进制，输入中文观察候选窗；预编辑 Enter 不发送，上屏后 Enter 发送，Shift+Enter 换行。记录冷启 ms 与空闲 RSS MiB。",
         },
         {
@@ -376,7 +786,7 @@ def default_manual_checks(build_status: str) -> list[dict[str, Any]]:
         {
             "id": "L-PKG-01-clean-machine",
             "status": "NotRun",
-            "reason": "发行二进制构建状态为 %s；当前未生成 deb/rpm/AppImage，未有无开发环境干净机。" % build_status,
+            "reason": pkg_reason,
             "steps": "在无 Rust/Node/WebKitGTK 开发环境的 Linux 机安装 deb/rpm，并运行 AppImage；记录首次启动、冷启 ms、空闲 RSS MiB。",
         },
     ]
@@ -385,8 +795,9 @@ def default_manual_checks(build_status: str) -> list[dict[str, Any]]:
 def load_manual_checks(
     build_status: str,
     report_path: Path | None,
+    deb_ready: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None, float | None, float | None, str | None]:
-    defaults = default_manual_checks(build_status)
+    defaults = default_manual_checks(build_status, deb_ready=deb_ready)
     if report_path is None or not report_path.is_file():
         return defaults, None, None, None, None
     try:
@@ -554,11 +965,46 @@ def run(root: Path, output_dir: Path, manual_report: Path | None = None) -> dict
 
     build_binary = root / "target" / "phase0" / "b1-tauri-target" / "release" / "gridyard-p0-b1-tauri-linux"
     binary_ready = cargo_status == "Pass" and build_binary.is_file()
+
+    deb_result: dict[str, Any] | None = None
+    deb_evidence: list[str] = []
+    if binary_ready and package_tools.get("dpkg-deb"):
+        deb_result, deb_evidence = build_and_verify_deb(
+            root,
+            tool_paths,
+            str(package_tools["dpkg-deb"]),
+            build_binary,
+            prototype / "src-tauri" / "icons" / "icon.png",
+            run_dir,
+        )
+
+    runtime_evidence: list[str] = []
+    if binary_ready and host_inventory["x11"] and x11_probe.get("exitCode") == 0:
+        runtime_sample, runtime_evidence = sample_x11_runtime(root, tool_paths, build_binary, run_dir)
+    else:
+        skip_reason = "二进制未就绪" if not binary_ready else (
+            "DISPLAY 不存在" if not host_inventory["x11"] else f"x11_probe exitCode={x11_probe.get('exitCode')}"
+        )
+        runtime_sample = {
+            "status": "NotRun",
+            "reason": skip_reason,
+            "coldStartMs": None,
+            "idleRssMiB": None,
+            "totalVmRssKiB": None,
+            "processes": [],
+        }
+
     report_candidate = manual_report if manual_report is not None else (prototype / "manual-verification.json")
     manual, manual_meta, cold_start_ms, idle_rss_mib, report_error = load_manual_checks(
         cargo_status,
         report_candidate if (manual_report is not None or report_candidate.is_file()) else None,
+        deb_ready=(deb_result is not None and deb_result.get("status") == "Pass"),
     )
+    if cold_start_ms is None and runtime_sample.get("status") == "Pass":
+        cold_start_ms = runtime_sample.get("coldStartMs")
+    if idle_rss_mib is None and runtime_sample.get("status") == "Pass":
+        idle_rss_mib = runtime_sample.get("idleRssMiB")
+
     automatic_failures: list[str] = []
     if contract["status"] != "Pass":
         automatic_failures.append("prototype static contract")
@@ -566,6 +1012,10 @@ def run(root: Path, output_dir: Path, manual_report: Path | None = None) -> dict
         automatic_failures.append("TypeScript strict typecheck")
     if git_integrity["status"] != "Pass":
         automatic_failures.append("HEAD/branch integrity")
+    if deb_result is not None and deb_result.get("status") != "Pass":
+        automatic_failures.append("deb package assembly/verification")
+    if runtime_sample.get("status") == "Fail":
+        automatic_failures.append("X11 runtime ACL/execution check")
     if report_error:
         automatic_failures.append(report_error)
 
@@ -604,6 +1054,8 @@ def run(root: Path, output_dir: Path, manual_report: Path | None = None) -> dict
         str(Path(str(x11_probe["summaryPath"])).resolve()),
         str(Path(str(webkit_pkg_probe["summaryPath"])).resolve()),
         str(tool_paths_file.resolve()),
+        *deb_evidence,
+        *runtime_evidence,
     ]
     if manual_meta and manual_meta.get("valid"):
         evidence_paths.append(str(manual_meta["path"]))
@@ -629,8 +1081,9 @@ def run(root: Path, output_dir: Path, manual_report: Path | None = None) -> dict
             "manualReport": manual_meta,
             "coldStartMs": cold_start_ms,
             "idleRssMiB": idle_rss_mib,
+            "runtimeSample": runtime_sample,
             "packages": {
-                "deb": None,
+                "deb": deb_result,
                 "rpm": None,
                 "appimage": None,
                 "packageTools": package_tools,

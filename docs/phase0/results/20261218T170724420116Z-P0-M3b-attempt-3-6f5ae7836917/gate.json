@@ -1,0 +1,369 @@
+{
+  "item": "P0-M3b",
+  "state": "Pass",
+  "platform": "linux/x86_64",
+  "metrics": {
+    "build": {
+      "argv": [
+        "cargo",
+        "build",
+        "--release",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "prototypes/m3b-resume/Cargo.toml",
+        "--target-dir",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build"
+      ],
+      "exitCode": 0,
+      "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace"
+    },
+    "same": {
+      "interrupt": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-r2tjhux4",
+        "interrupt"
+      ],
+      "killExit": -9,
+      "retained": {
+        "manifest": {
+          "file_index": 0,
+          "file_size": 3000000000,
+          "mtime_ns": 1797613648146892059,
+          "chunk_size": 1000000,
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "manifest_id": "3cbc51ab57a7042ca49fbbbf7a45731fc0eeff5a366cb476db1e1075254070f2"
+        },
+        "offset": 1500000000,
+        "prefix": "b9b63353b1d0879cb7b6ca834625a5d86e434bccd519c7a6d3c8b99e6d58f58d"
+      },
+      "recover": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-r2tjhux4",
+        "recover"
+      ],
+      "exitCode": 0,
+      "result": {
+        "blocks": 1500,
+        "bytes": 3000000000,
+        "compressed": 163500,
+        "diskRoot": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+        "event": "complete",
+        "manifest": {
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "chunk_size": 1000000,
+          "file_index": 0,
+          "file_size": 3000000000,
+          "manifest_id": "3cbc51ab57a7042ca49fbbbf7a45731fc0eeff5a366cb476db1e1075254070f2",
+          "mtime_ns": 1797613648146892059
+        },
+        "reason": "resume",
+        "start": 1500000000
+      },
+      "byteEqual": true
+    },
+    "mtime": {
+      "interrupt": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-sascl_9i",
+        "interrupt"
+      ],
+      "killExit": -9,
+      "retained": {
+        "manifest": {
+          "file_index": 0,
+          "file_size": 3000000000,
+          "mtime_ns": 1797613656160882451,
+          "chunk_size": 1000000,
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "manifest_id": "80b2ea4ca04bd295e5c2a65645d662d8889cb82af5ca917d149dae4221192f26"
+        },
+        "offset": 1500000000,
+        "prefix": "b9b63353b1d0879cb7b6ca834625a5d86e434bccd519c7a6d3c8b99e6d58f58d"
+      },
+      "recover": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-sascl_9i",
+        "recover"
+      ],
+      "exitCode": 0,
+      "result": {
+        "blocks": 3000,
+        "bytes": 3000000000,
+        "compressed": 326942,
+        "diskRoot": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+        "event": "complete",
+        "manifest": {
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "chunk_size": 1000000,
+          "file_index": 0,
+          "file_size": 3000000000,
+          "manifest_id": "31027f913095bbb27838ccc489602f940bae85e1415e7eeb01512272ec2ed35c",
+          "mtime_ns": 1797613658160882451
+        },
+        "reason": "manifest_mismatch",
+        "start": 0
+      },
+      "byteEqual": true
+    },
+    "size": {
+      "interrupt": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-cysxqzv6",
+        "interrupt"
+      ],
+      "killExit": -9,
+      "retained": {
+        "manifest": {
+          "file_index": 0,
+          "file_size": 3000000000,
+          "mtime_ns": 1797613665126396769,
+          "chunk_size": 1000000,
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "manifest_id": "94095e866a54ca39d5c8036c8f86931bcd9e41ecc831f3b9c1f910f0a920c4f6"
+        },
+        "offset": 1500000000,
+        "prefix": "b9b63353b1d0879cb7b6ca834625a5d86e434bccd519c7a6d3c8b99e6d58f58d"
+      },
+      "recover": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-cysxqzv6",
+        "recover"
+      ],
+      "exitCode": 0,
+      "result": {
+        "blocks": 3001,
+        "bytes": 3000000001,
+        "compressed": 326952,
+        "diskRoot": "37c8b49102058d330ba4949efcbcb678cb69df59e4f2ede1ffde404e0474bf75",
+        "event": "complete",
+        "manifest": {
+          "blake3_root": "37c8b49102058d330ba4949efcbcb678cb69df59e4f2ede1ffde404e0474bf75",
+          "chunk_size": 1000000,
+          "file_index": 0,
+          "file_size": 3000000001,
+          "manifest_id": "8073fe2491c93a14c685d558edb100b9934c4650b88ed2ee3910eb74b5307589",
+          "mtime_ns": 1797613665126396769
+        },
+        "reason": "manifest_mismatch",
+        "start": 0
+      },
+      "byteEqual": true
+    },
+    "content": {
+      "interrupt": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-v7us4wda",
+        "interrupt"
+      ],
+      "killExit": -9,
+      "retained": {
+        "manifest": {
+          "file_index": 0,
+          "file_size": 3000000000,
+          "mtime_ns": 1797613674672620543,
+          "chunk_size": 1000000,
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "manifest_id": "d45c62a674449bf5e4bc608507350d48099f4e84674153947ae65883c77cc902"
+        },
+        "offset": 1500000000,
+        "prefix": "b9b63353b1d0879cb7b6ca834625a5d86e434bccd519c7a6d3c8b99e6d58f58d"
+      },
+      "recover": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-v7us4wda",
+        "recover"
+      ],
+      "exitCode": 0,
+      "result": {
+        "blocks": 3000,
+        "bytes": 3000000000,
+        "compressed": 326948,
+        "diskRoot": "18b103a2ebdbbdd9ee8b70fb30dc5a9028bf68f0b012d4a5c7335de27101fad1",
+        "event": "complete",
+        "manifest": {
+          "blake3_root": "18b103a2ebdbbdd9ee8b70fb30dc5a9028bf68f0b012d4a5c7335de27101fad1",
+          "chunk_size": 1000000,
+          "file_index": 0,
+          "file_size": 3000000000,
+          "manifest_id": "24ebdb550ad5e0540d5267d186dc48bd267061578565588c3bbb3ae2aca883d3",
+          "mtime_ns": 1797613676672620543
+        },
+        "reason": "manifest_mismatch",
+        "start": 0
+      },
+      "byteEqual": true
+    },
+    "same_mtime_content": {
+      "interrupt": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-ucki6ilq",
+        "interrupt"
+      ],
+      "killExit": -9,
+      "retained": {
+        "manifest": {
+          "file_index": 0,
+          "file_size": 3000000000,
+          "mtime_ns": 1797613685700103205,
+          "chunk_size": 1000000,
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "manifest_id": "232a7fb643fb8f613dbf11f5979f2590c14602b74f7b28c042abe2fd458aa155"
+        },
+        "offset": 1500000000,
+        "prefix": "b9b63353b1d0879cb7b6ca834625a5d86e434bccd519c7a6d3c8b99e6d58f58d"
+      },
+      "recover": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-ucki6ilq",
+        "recover"
+      ],
+      "exitCode": 0,
+      "result": {
+        "blocks": 3000,
+        "bytes": 3000000000,
+        "compressed": 326945,
+        "diskRoot": "c4b42885262221104f2314a29f0bfd9810f6a1ac0ce7f9c4e608138fa287daf4",
+        "event": "complete",
+        "manifest": {
+          "blake3_root": "c4b42885262221104f2314a29f0bfd9810f6a1ac0ce7f9c4e608138fa287daf4",
+          "chunk_size": 1000000,
+          "file_index": 0,
+          "file_size": 3000000000,
+          "manifest_id": "79e0cd3de2db225ee762a198c7dc28646e1b8b33167f967f961797504e5f1271",
+          "mtime_ns": 1797613685700103205
+        },
+        "reason": "manifest_mismatch",
+        "start": 0
+      },
+      "byteEqual": true
+    },
+    "ttl": {
+      "interrupt": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-gbg474qw",
+        "interrupt"
+      ],
+      "killExit": -9,
+      "retained": {
+        "manifest": {
+          "file_index": 0,
+          "file_size": 3000000000,
+          "mtime_ns": 1797613696572663380,
+          "chunk_size": 1000000,
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "manifest_id": "95f6c7d2729946301b023ee48e42dacb2a05241ba1f5c728ce9c551f5356e6fb"
+        },
+        "offset": 1500000000,
+        "prefix": "b9b63353b1d0879cb7b6ca834625a5d86e434bccd519c7a6d3c8b99e6d58f58d"
+      },
+      "recover": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-gbg474qw",
+        "recover"
+      ],
+      "exitCode": 0,
+      "result": {
+        "blocks": 3000,
+        "bytes": 3000000000,
+        "compressed": 326942,
+        "diskRoot": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+        "event": "complete",
+        "manifest": {
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "chunk_size": 1000000,
+          "file_index": 0,
+          "file_size": 3000000000,
+          "manifest_id": "95f6c7d2729946301b023ee48e42dacb2a05241ba1f5c728ce9c551f5356e6fb",
+          "mtime_ns": 1797613696572663380
+        },
+        "reason": "expired",
+        "start": 0
+      },
+      "byteEqual": true
+    },
+    "corrupted_meta": {
+      "interrupt": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-25rxivbh",
+        "interrupt"
+      ],
+      "killExit": -9,
+      "retained": {
+        "manifest": {
+          "file_index": 0,
+          "file_size": 3000000000,
+          "mtime_ns": 1797613707444224052,
+          "chunk_size": 1000000,
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "manifest_id": "f0ddc78a2760308f80e0f46d79f79c5119ba164d5a7b64a6caa24edc8e932084"
+        },
+        "offset": 1500000000,
+        "prefix": "b9b63353b1d0879cb7b6ca834625a5d86e434bccd519c7a6d3c8b99e6d58f58d"
+      },
+      "recover": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-build/release/p0-m3b-resume",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3b-case-25rxivbh",
+        "recover"
+      ],
+      "exitCode": 0,
+      "result": {
+        "blocks": 3000,
+        "bytes": 3000000000,
+        "compressed": 326942,
+        "diskRoot": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+        "event": "complete",
+        "manifest": {
+          "blake3_root": "b21bac8fa115b60902156ed6267e4a3abd404e3f997d1eb348a1113fb4118c34",
+          "chunk_size": 1000000,
+          "file_index": 0,
+          "file_size": 3000000000,
+          "manifest_id": "f0ddc78a2760308f80e0f46d79f79c5119ba164d5a7b64a6caa24edc8e932084",
+          "mtime_ns": 1797613707444224052
+        },
+        "reason": "corrupted_meta",
+        "start": 0
+      },
+      "byteEqual": true
+    }
+  },
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/corrupted_meta.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/same_mtime_content.checkpoint.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/mtime.checkpoint.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/content.complete.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/size.complete.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/size.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/corrupted_meta.complete.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/mtime.complete.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/size.checkpoint.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/same.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/corrupted_meta.checkpoint.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/build.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/mtime.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/ttl.complete.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/ttl.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/content.checkpoint.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/ttl.checkpoint.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/same.complete.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/same.checkpoint.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/same_mtime_content.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/content.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/same_mtime_content.complete.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/invocation.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/20261218T170724426858Z-independent-check-a0c36e551d06/command.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/20261218T170724426858Z-independent-check-a0c36e551d06/exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/20261218T170724426858Z-independent-check-a0c36e551d06/stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/20261218T170724426858Z-independent-check-a0c36e551d06/stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/gate.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/wrapper-exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/wrapper-stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917/wrapper-stderr.log"
+  ],
+  "notCovered": [
+    "跨机或跨平台",
+    "多文件配额淘汰",
+    "非 50% 的任意时刻掉电",
+    "产品协议与 TLS"
+  ]
+}

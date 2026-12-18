@@ -1,0 +1,237 @@
+{
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/host-inventory.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/static-contract.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/git-integrity.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/commands/typescript-emit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/commands/cargo-build-release-offline.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/commands/dbus-session-probe.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/commands/status-notifier-watcher-probe.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/commands/x11-probe.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/commands/pkg-config-webkit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/tools/tool-paths.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/commands/deb-build.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/commands/deb-info.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/commands/deb-contents.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/commands/deb-extract.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/runtime-sample/runtime-sample.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T171639441904Z-P0-B1-attempt-3-eef993730414/result.json"
+  ],
+  "item": "P0-B1",
+  "manualRunbookUnderFiveMinutes": [
+    "约45秒：X11 fcitx5 启动，输入中文；验证候选窗、预编辑 Enter、上屏 Enter、Shift+Enter。",
+    "约45秒：Wayland fcitx5/IBus 重复同一 IME 四步并记录候选窗。",
+    "约60秒：GNOME 有/无 AppIndicator 扩展和 KDE 各检查托盘左键、右键、关窗隐藏、退出。",
+    "约45秒：Nautilus/Dolphin 拖入两个含中文/空格路径的文件或目录，确认无导航且 Rust 路径完整。",
+    "约45秒：无开发环境干净机安装/启动 deb、rpm、AppImage，记录冷启 ms 与空闲 RSS MiB。"
+  ],
+  "metrics": {
+    "afterBranch": "feat/t001-b1-build-and-field-kit",
+    "afterHead": "02e76af940bed02b7990440bd6200afdbc3fa720",
+    "automatic": {
+      "binaryProduced": true,
+      "cargoReleaseBuild": "Pass",
+      "dbusProbeExit": 0,
+      "distGenerated": true,
+      "gitIntegrity": {
+        "afterBranch": "feat/t001-b1-build-and-field-kit",
+        "afterHead": "02e76af940bed02b7990440bd6200afdbc3fa720",
+        "beforeBranch": "feat/t001-b1-build-and-field-kit",
+        "beforeHead": "02e76af940bed02b7990440bd6200afdbc3fa720",
+        "branchUnchanged": true,
+        "headUnchanged": true,
+        "status": "Pass"
+      },
+      "staticContract": "Pass",
+      "statusNotifierWatcherPresent": true,
+      "typescriptStrict": "Pass",
+      "webkitPkgConfigExit": 0,
+      "x11ProbeExit": 0
+    },
+    "beforeBranch": "feat/t001-b1-build-and-field-kit",
+    "beforeHead": "02e76af940bed02b7990440bd6200afdbc3fa720",
+    "coldStartMs": 1010.019,
+    "environment": {
+      "dbus": true,
+      "environment": {
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+        "DISPLAY": ":0",
+        "GTK_IM_MODULE": "fcitx",
+        "QT_IM_MODULE": "fcitx",
+        "XDG_CURRENT_DESKTOP": "ubuntu:GNOME",
+        "XDG_RUNTIME_DIR": "/run/user/1000",
+        "XDG_SESSION_TYPE": "x11",
+        "XMODIFIERS": "@im=fcitx"
+      },
+      "generatedAt": "2026-12-18T17:16:39.593260+00:00",
+      "platform": "linux/x86_64",
+      "registeredToolPaths": {
+        "cargo": "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+        "cargoDeny": null,
+        "clippy": null,
+        "node": "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/bin/node",
+        "npm": "/home/gy_ubuntu/.nvm/versions/node/v22.18.0/bin/npm",
+        "python": "/usr/bin/python3",
+        "rustc": "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc",
+        "rustfmt": null,
+        "rustupExistingReadOnly": "/home/gy_ubuntu/.cargo/bin/rustup",
+        "schemaVersion": 1,
+        "typescript": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tool-installs/typescript/node_modules/typescript/bin/tsc"
+      },
+      "schemaVersion": 2,
+      "tools": {
+        "appimagetool": null,
+        "cargo-tauri": null,
+        "dbus-send": "/usr/bin/dbus-send",
+        "dolphin": null,
+        "dpkg-deb": "/usr/bin/dpkg-deb",
+        "fcitx5": "/usr/bin/fcitx5",
+        "fcitx5-remote": "/usr/bin/fcitx5-remote",
+        "gnome-extensions": "/usr/bin/gnome-extensions",
+        "gnome-shell": "/usr/bin/gnome-shell",
+        "ibus": "/usr/bin/ibus",
+        "ibus-daemon": "/usr/bin/ibus-daemon",
+        "kwin_wayland": null,
+        "kwin_x11": null,
+        "nautilus": "/usr/bin/nautilus",
+        "pkg-config": "/usr/bin/pkg-config",
+        "rpmbuild": null,
+        "wayland-info": null,
+        "xprop": "/usr/bin/xprop"
+      },
+      "wayland": false,
+      "x11": true
+    },
+    "idleRssMiB": 458.355,
+    "manualOrRealMachine": [
+      {
+        "id": "L-IME-01-X11-fcitx5",
+        "reason": "发行二进制构建状态为 Pass；需要人工在 X11 窗口肉眼验证候选窗与 Enter 行为。",
+        "status": "NotRun",
+        "steps": "启动二进制，输入中文观察候选窗；预编辑 Enter 不发送，上屏后 Enter 发送，Shift+Enter 换行。记录冷启 ms 与空闲 RSS MiB。"
+      },
+      {
+        "id": "L-IME-02-Wayland-fcitx5-or-ibus",
+        "reason": "当前会话 XDG_SESSION_TYPE=x11、WAYLAND_DISPLAY=；没有 Wayland 目标会话。",
+        "status": "NotRun",
+        "steps": "在 Wayland GNOME/KDE 会话启动二进制，分别用 fcitx5/IBus 重复 IME 四步并拍下候选窗位置。"
+      },
+      {
+        "id": "L-TRAY-01-GNOME",
+        "reason": "需要真实 GNOME AppIndicator 有扩展/无扩展场景；当前仅收集到会话与工具事实。",
+        "status": "NotRun",
+        "steps": "GNOME 有扩展和无扩展各启动一次，验证图标、左键唤回、右键显示/退出、关窗后进程保活和降级提示。"
+      },
+      {
+        "id": "L-TRAY-02-KDE",
+        "reason": "当前未发现 kwin_x11/kwin_wayland，KDE Plasma 托盘实测未完成。",
+        "status": "NotRun",
+        "steps": "KDE Plasma X11/Wayland 各启动一次，验证托盘图标、左键唤回、右键菜单和退出。"
+      },
+      {
+        "id": "L-DND-01-Nautilus-Dolphin",
+        "reason": "需要 Nautilus 与 Dolphin 实际拖入多文件、中文和空格路径；当前仅有 Nautilus 工具。",
+        "status": "NotRun",
+        "steps": "从 Nautilus、Dolphin 各拖入两个文件/目录（含中文和空格），确认页面不跳转，日志出现完整 Rust 路径且数量正确。"
+      },
+      {
+        "id": "L-PKG-01-clean-machine",
+        "reason": "发行二进制构建状态为 Pass；已生成并校验 deb（缺 rpm/AppImage），尚未在无开发环境干净机实测启动。",
+        "status": "NotRun",
+        "steps": "在无 Rust/Node/WebKitGTK 开发环境的 Linux 机安装 deb/rpm，并运行 AppImage；记录首次启动、冷启 ms、空闲 RSS MiB。"
+      }
+    ],
+    "manualReport": null,
+    "packages": {
+      "appimage": null,
+      "deb": {
+        "architecture": "amd64",
+        "binarySha256": "cf1a617ac42d22b3347b25cf3f5a77654b2918179ea946bb2661bc4af88de2d6",
+        "bytes": 2430150,
+        "commands": {
+          "buildExit": 0,
+          "contentsExit": 0,
+          "extractExit": 0,
+          "infoExit": 0
+        },
+        "contentsVerified": true,
+        "depends": "libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, libayatana-appindicator3-1 | libappindicator3-1",
+        "extractVerified": true,
+        "extractedBinaryMatches": true,
+        "infoVerified": true,
+        "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-packages/gridyard-p0-b1-tauri-linux_0.1.0_amd64.deb",
+        "sha256": "6b399b0aedb1456df76a2e8e87e15213b0dfa64ba6e867c31a563e83e1430be9",
+        "status": "Pass"
+      },
+      "packageTools": {
+        "appimagetool": null,
+        "cargo-tauri": null,
+        "dbus-send": "/usr/bin/dbus-send",
+        "dolphin": null,
+        "dpkg-deb": "/usr/bin/dpkg-deb",
+        "fcitx5": "/usr/bin/fcitx5",
+        "fcitx5-remote": "/usr/bin/fcitx5-remote",
+        "gnome-extensions": "/usr/bin/gnome-extensions",
+        "gnome-shell": "/usr/bin/gnome-shell",
+        "ibus": "/usr/bin/ibus",
+        "ibus-daemon": "/usr/bin/ibus-daemon",
+        "kwin_wayland": null,
+        "kwin_x11": null,
+        "nautilus": "/usr/bin/nautilus",
+        "pkg-config": "/usr/bin/pkg-config",
+        "rpmbuild": null,
+        "wayland-info": null,
+        "xprop": "/usr/bin/xprop"
+      },
+      "rpm": null
+    },
+    "pivotEligible": false,
+    "pivotReason": "未实测到 §2.5 Linux IME/WebKitGTK/package 硬阈值；当前仅为缺缓存/未完成实测，不能 Pivot。",
+    "runDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830",
+    "runtimeSample": {
+      "aclErrors": [],
+      "coldStartMs": 1010.019,
+      "exitCode": -15,
+      "idleRssMiB": 458.355,
+      "orphanPidsAfterStop": [],
+      "processGroupAliveAfterStop": false,
+      "processes": [
+        {
+          "name": "gridyard-p0-b1-",
+          "pid": 46999,
+          "ppid": 46830,
+          "vmRssKiB": 189524
+        },
+        {
+          "name": "WebKitNetworkPr",
+          "pid": 47011,
+          "ppid": 46999,
+          "vmRssKiB": 49244
+        },
+        {
+          "name": "WebKitWebProces",
+          "pid": 47031,
+          "ppid": 46999,
+          "vmRssKiB": 230588
+        }
+      ],
+      "reason": "已从 X11 会话采集冷启耗时与 3 个进程的总 VmRSS，退出后进程组无残留。",
+      "settleSeconds": 2.0,
+      "status": "Pass",
+      "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/runtime-sample/runtime.stderr.log",
+      "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/b1-check/20261218T171639588343Z-46830/runtime-sample/runtime.stdout.log",
+      "timeoutSeconds": 10.0,
+      "totalVmRssKiB": 469356
+    }
+  },
+  "notCovered": [
+    "X11 fcitx5 and IBus candidate-window visual placement and Enter behavior",
+    "Wayland fcitx5 and IBus candidate-window visual placement and Enter behavior",
+    "GNOME AppIndicator present/absent tray behavior",
+    "KDE Plasma tray behavior",
+    "Nautilus and Dolphin real multi-file drag with Chinese and space-containing paths",
+    "deb/rpm/AppImage generation and clean-machine startup"
+  ],
+  "platform": "linux/x86_64",
+  "state": "Blocked"
+}

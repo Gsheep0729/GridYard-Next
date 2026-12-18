@@ -1,0 +1,32 @@
+{
+  "operator": "TODO: 填写实测人姓名",
+  "testedAt": "2026-12-19T00:00:00Z",
+  "coldStartMs": null,
+  "idleRssMiB": null,
+  "cases": {
+    "L-IME-01-X11-fcitx5": {
+      "status": "NotRun",
+      "evidence": "TODO: 记录 X11 下 fcitx5/IBus 候选窗位置、预编辑 Enter 不误发、上屏 Enter 发送、Shift+Enter 换行证据路径"
+    },
+    "L-IME-02-Wayland-fcitx5-or-ibus": {
+      "status": "NotRun",
+      "evidence": "TODO: 记录 Wayland 会话下 fcitx5/IBus 候选窗位置与 IME 四步结果"
+    },
+    "L-TRAY-01-GNOME": {
+      "status": "NotRun",
+      "evidence": "TODO: 记录 GNOME 有/无 AppIndicator 扩展下图标、左键唤回、右键菜单、关窗隐藏与降级提示结果"
+    },
+    "L-TRAY-02-KDE": {
+      "status": "NotRun",
+      "evidence": "TODO: 记录 KDE Plasma X11/Wayland 托盘图标、左键唤回、右键菜单与退出结果"
+    },
+    "L-DND-01-Nautilus-Dolphin": {
+      "status": "NotRun",
+      "evidence": "TODO: 记录从 Nautilus/Dolphin 拖入多文件及中文空格路径目录时无跳页且 Rust 收到完整路径"
+    },
+    "L-PKG-01-clean-machine": {
+      "status": "NotRun",
+      "evidence": "TODO: 记录无开发环境干净机安装启动 deb/rpm/AppImage 结果（置 Pass 前须填正数 coldStartMs 与 idleRssMiB）"
+    }
+  }
+}

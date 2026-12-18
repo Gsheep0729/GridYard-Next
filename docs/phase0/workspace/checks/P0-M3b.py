@@ -66,9 +66,19 @@ def test(binary, root, out, work, case, record):
         with source.open('r+b') as file:
             file.write(b'changed')
         os.utime(source, ns=(stamp, stamp + 2_000_000_000))
+    elif case == 'same_mtime_content':
+        with source.open('r+b') as file:
+            original = file.read(7)
+            file.seek(0)
+            file.write(bytes(b ^ 0xFF for b in original))
+        os.utime(source, ns=(stamp, stamp))
     elif case == 'ttl':
         expired = stamp - 86_401_000_000_000
         os.utime(meta, ns=(expired, expired))
+    elif case == 'corrupted_meta':
+        raw_meta = meta.read_bytes()
+        need(len(raw_meta) > 24, 'meta too short to truncate')
+        meta.write_bytes(raw_meta[:24])
     cmd = [str(binary), str(work), 'recover']
     record['recover'] = cmd
     with (out / f'{case}.stderr.log').open('a') as log:
@@ -78,14 +88,24 @@ def test(binary, root, out, work, case, record):
     need(run.returncode == 0, 'recover exit')
     data = record['result'] = json.loads(run.stdout)
     current = data['manifest']
-    changed = case in ('mtime', 'size', 'content')
-    expected = 'manifest_mismatch' if changed else ('expired' if case == 'ttl' else 'resume')
+    changed = case in ('mtime', 'size', 'content', 'same_mtime_content')
+    if changed:
+        expected = 'manifest_mismatch'
+    elif case == 'ttl':
+        expected = 'expired'
+    elif case == 'corrupted_meta':
+        expected = 'corrupted_meta'
+    else:
+        expected = 'resume'
     start = HALF if case == 'same' else 0
     size = source.stat().st_size
     need((old['manifest_id'] != current['manifest_id']) == changed, 'manifest_id')
     need((old['mtime_ns'] != current['mtime_ns']) == (case in ('mtime', 'content')), 'mtime change')
     need((old['file_size'] != current['file_size']) == (case == 'size'), 'size change')
-    need((old['blake3_root'] != current['blake3_root']) == (case in ('content', 'size')), 'content change')
+    need((old['blake3_root'] != current['blake3_root']) == (case in ('content', 'size', 'same_mtime_content')), 'content change')
+    if case == 'same_mtime_content':
+        need(old['mtime_ns'] == current['mtime_ns'] and old['file_size'] == current['file_size']
+             and old['blake3_root'] != current['blake3_root'], 'same_mtime_content boundary')
     need(data['reason'] == expected and data['start'] == start and data['bytes'] == size, 'resume decision')
     need(data['blocks'] == (size - start + 999999) // 1000000 and 0 < data['compressed'] < size - start, 'frames')
     need(data['diskRoot'] == current['blake3_root'] and not part.exists() and not meta.exists(), 'publication')
@@ -102,7 +122,7 @@ def run(root, out, metrics):
         code = subprocess.call(cmd, cwd=workspace, stdout=log, stderr=subprocess.STDOUT, timeout=900)
     metrics['build'] = dict(argv=cmd, exitCode=code, cwd=str(workspace))
     need(code == 0, 'cargo build')
-    for case in ('same', 'mtime', 'size', 'content', 'ttl'):
+    for case in ('same', 'mtime', 'size', 'content', 'same_mtime_content', 'ttl', 'corrupted_meta'):
         with tempfile.TemporaryDirectory(dir=root / 'target/phase0', prefix='m3b-case-') as directory:
             metrics[case] = {}
             test(target / 'release/p0-m3b-resume', root, out, Path(directory), case, metrics[case])

@@ -1,0 +1,22 @@
+{
+  "operator": "TODO: 填写实测人姓名",
+  "testedAt": "2026-12-19T00:00:00Z",
+  "subitems": {
+    "androidChrome": {
+      "status": "NotRun",
+      "evidence": [
+        "TODO: Android Chrome 版本与机型",
+        "TODO: 证书详情核对完整 64 位小写 DER SHA-256 一致（无法查看须记 Blocked）",
+        "TODO: window.isSecureContext === true、PIN 登录、上传、WS p0-echo、剪贴板、5 错锁 60s 实测结果"
+      ]
+    },
+    "iosSafari": {
+      "status": "NotRun",
+      "evidence": [
+        "TODO: iOS 版本与 Safari 版本",
+        "TODO: 证书详情核对完整 64 位小写 DER SHA-256 一致（无法查看须记 Blocked）",
+        "TODO: window.isSecureContext === true、PIN 登录、上传、WS p0-echo、剪贴板、5 错锁 60s 实测结果"
+      ]
+    }
+  }
+}

@@ -89,17 +89,16 @@ async fn receive(mut stream: Stream, dir: &Path, interrupt: bool) -> Result<()> 
     let mut offset = 0;
     let mut reason = "new";
     if meta.try_exists()? && part.try_exists()? {
-        let prior: Checkpoint = serde_json::from_slice(&fs::read(&meta)?)?;
-        reason = if prior.manifest != info {
-            "manifest_mismatch"
-        } else if meta.metadata()?.modified()?.elapsed()?.as_secs() >= TTL {
-            "expired"
-        } else if prior.offset > info.file_size || prior.offset % CHUNK as u64 != 0
-            || prior.offset != part.metadata()?.len() || digest(&part)? != prior.prefix {
-            "invalid_prefix"
-        } else {
-            offset = prior.offset;
-            "resume"
+        reason = match serde_json::from_slice::<Checkpoint>(&fs::read(&meta)?) {
+            Err(_) => "corrupted_meta",
+            Ok(prior) if prior.manifest != info => "manifest_mismatch",
+            Ok(_) if meta.metadata()?.modified()?.elapsed()?.as_secs() >= TTL => "expired",
+            Ok(prior) if prior.offset > info.file_size || prior.offset % CHUNK as u64 != 0
+                || prior.offset != part.metadata()?.len() || digest(&part)? != prior.prefix => "invalid_prefix",
+            Ok(prior) => {
+                offset = prior.offset;
+                "resume"
+            }
         };
     }
     if offset == 0 {

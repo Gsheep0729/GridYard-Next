@@ -1,0 +1,25 @@
+{
+  "startedAt": "2026-12-18T17:04:54.818145+00:00",
+  "endedAt": "2026-12-18T17:06:05.592933+00:00",
+  "durationSeconds": 70.774792,
+  "exitCode": 0,
+  "lifecycle": {
+    "ownerPid": 43820,
+    "leaseId": "8c440aec89b54e6aadcebb272d762f69",
+    "depth": 0,
+    "group": {
+      "pid": 43821,
+      "ppid": 43820,
+      "pgid": 43821,
+      "sid": 43821,
+      "start": 724527,
+      "state": "S"
+    },
+    "signalReceived": null,
+    "cancelReason": null,
+    "graceSeconds": 30,
+    "signalEvents": [],
+    "adoptedExits": [],
+    "cleanupErrors": []
+  }
+}

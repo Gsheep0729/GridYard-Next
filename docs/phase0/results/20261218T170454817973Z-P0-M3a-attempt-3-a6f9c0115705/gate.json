@@ -1,0 +1,258 @@
+{
+  "item": "P0-M3a",
+  "state": "Pass",
+  "platform": "linux/x86_64",
+  "metrics": {
+    "build": {
+      "argv": [
+        "cargo",
+        "build",
+        "--release",
+        "--locked",
+        "--offline",
+        "--bins",
+        "--manifest-path",
+        "prototypes/m3a-https/Cargo.toml",
+        "--target-dir",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3a-build-dev"
+      ],
+      "exitCode": 0,
+      "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace"
+    },
+    "server": {
+      "argv": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3a-build-dev/release/p0-m3a-server",
+        "--work-dir",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3a-iv34eybn/server",
+        "--http-address",
+        "127.0.0.1:32875"
+      ],
+      "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+      "exitCode": 0
+    },
+    "tls": "TLSv1.3",
+    "peerSHA256": "2210a456f4cee44ecf85004f97d493064545c6d074b4c069b964a2a2b5707c9e",
+    "requests": [
+      [
+        "tls-hol-health",
+        200,
+        7245502394062
+      ],
+      [
+        "panel",
+        200,
+        7245544369029
+      ],
+      [
+        "script",
+        200,
+        7245587257317
+      ],
+      [
+        "invalid host",
+        403,
+        7245629278099
+      ],
+      [
+        "foreign origin",
+        403,
+        7245671259163
+      ],
+      [
+        "WS missing token",
+        403,
+        7245714293145
+      ],
+      [
+        "missing upload token",
+        403,
+        7245756267799
+      ],
+      [
+        "malformed PIN",
+        400,
+        7245798238107
+      ],
+      [
+        "login",
+        200,
+        7245840305210
+      ],
+      [
+        "authorized",
+        204,
+        7245883215412
+      ],
+      [
+        "WS authorized",
+        101,
+        7245925258819
+      ],
+      [
+        "PIN consumed",
+        401,
+        7245967266299
+      ],
+      [
+        "reset consecutive errors",
+        200,
+        7246009275128
+      ],
+      [
+        "wrong PIN 1",
+        401,
+        7246051322271
+      ],
+      [
+        "wrong PIN 2",
+        401,
+        7246094280861
+      ],
+      [
+        "wrong PIN 3",
+        401,
+        7246137322743
+      ],
+      [
+        "wrong PIN 4",
+        401,
+        7246180245094
+      ],
+      [
+        "wrong PIN 5",
+        423,
+        7246222268785
+      ],
+      [
+        "locked correct PIN",
+        423,
+        7246264295943
+      ],
+      [
+        "revoked during lock",
+        403,
+        7246307204305
+      ],
+      [
+        "still locked",
+        423,
+        7306164387094
+      ],
+      [
+        "unlock",
+        200,
+        7306314371586
+      ],
+      [
+        "revoked after lock",
+        403,
+        7306356244505
+      ],
+      [
+        "WS revoked",
+        403,
+        7306398297592
+      ],
+      [
+        "HTTP enable=True ack=False",
+        403,
+        7306440464433
+      ],
+      [
+        "HTTP enable=True ack=True",
+        200,
+        7306482254295
+      ],
+      [
+        "HTTP enable=False ack=False",
+        200,
+        7306525360082
+      ]
+    ],
+    "defaultRefused": true,
+    "tlsHolCheck": "Pass",
+    "tlsHolElapsedSec": 0.043474,
+    "generations": [
+      0,
+      1
+    ],
+    "rotated": true,
+    "stillLockedSec": 59.942107781999766,
+    "unlockedSec": 60.09212452199972,
+    "unconfirmedRefused": true,
+    "closedRefused": true,
+    "full": {
+      "argv": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3a-build-dev/release/p0-m3a-client",
+        "--ready",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3a-iv34eybn/server/ready.json",
+        "--fingerprint",
+        "2210a456f4cee44ecf85004f97d493064545c6d074b4c069b964a2a2b5707c9e",
+        "--mode",
+        "full"
+      ],
+      "baselineKiB": {
+        "VmHWM": 5900,
+        "VmRSS": 5876
+      },
+      "bytes": 3000000000,
+      "sha256": "a3079909991b8d97a5e419c82c91899573662cbcc5ad2ce5cf404c7e8f577b68",
+      "peakKiB": 6412,
+      "deltaKiB": 536,
+      "diskSHA256": "a3079909991b8d97a5e419c82c91899573662cbcc5ad2ce5cf404c7e8f577b68",
+      "expectedSHA256": "a3079909991b8d97a5e419c82c91899573662cbcc5ad2ce5cf404c7e8f577b68",
+      "exitCode": 0,
+      "elapsedSec": 6.815659851000419
+    },
+    "cut": {
+      "argv": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3a-build-dev/release/p0-m3a-client",
+        "--ready",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3a-iv34eybn/server/ready.json",
+        "--fingerprint",
+        "2210a456f4cee44ecf85004f97d493064545c6d074b4c069b964a2a2b5707c9e",
+        "--mode",
+        "cut"
+      ],
+      "baselineKiB": {
+        "VmHWM": 6412,
+        "VmRSS": 6148
+      },
+      "bytes": 1500000000,
+      "sha256": "ad3cdbff22eae1d1196b59d7d246808c66c495b08093ab36f6705f189f94102b",
+      "openBefore": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/m3a-iv34eybn/server/uploads/7e27dd595d9f847dbd9a65c0741bdb5239d8b3e799450adbf228f32a313cfe56.part"
+      ],
+      "sizeBefore": 1500000000,
+      "cutNs": 7315777624644,
+      "cleanNs": 7315778906158,
+      "openAfter": [],
+      "cleanupMs": 1.281514,
+      "exitCode": 0,
+      "elapsedSec": 2.4375836789995446
+    }
+  },
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/cut.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/server.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/full.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/build.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/server.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/full.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/cut.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/invocation.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/20261218T170454833629Z-independent-check-6d6f86610505/command.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/20261218T170454833629Z-independent-check-6d6f86610505/exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/20261218T170454833629Z-independent-check-6d6f86610505/stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/20261218T170454833629Z-independent-check-6d6f86610505/stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/gate.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/wrapper-exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/wrapper-stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170454817973Z-P0-M3a-attempt-3-a6f9c0115705/wrapper-stderr.log"
+  ],
+  "notCovered": [
+    "真实浏览器及手机 B4",
+    "非 Linux 平台与校园实网",
+    "桌面 GUI 红字交互"
+  ]
+}

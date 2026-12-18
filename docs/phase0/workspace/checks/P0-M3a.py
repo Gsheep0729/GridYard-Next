@@ -167,6 +167,17 @@ def verify(root, out, binaries, work, server, http_port, metrics):
 
     need(not ready['http_enabled'] and ready['http_address'] is None, 'HTTP default')
     metrics['defaultRefused'] = disabled()
+    stalled = socket.create_connection(('127.0.0.1', port), timeout=5)
+    try:
+        time.sleep(0.05)
+        hol_start = time.monotonic()
+        hol_body = request('tls-hol-health', '/health', 200)
+        hol_elapsed = time.monotonic() - hol_start
+    finally:
+        stalled.close()
+    need(hol_body == b'p0-m3a-https' and hol_elapsed < 1.0, f'TLS HoL blocked: {hol_elapsed:.3f}s')
+    metrics['tlsHolCheck'] = 'Pass'
+    metrics['tlsHolElapsedSec'] = round(hol_elapsed, 6)
     need(fingerprint.encode() in request('panel', '/', 200), 'panel fingerprint')
     request('script', '/panel.js', 200)
     request('invalid host', '/health', 403, headers={'Host': 'invalid.test'})
