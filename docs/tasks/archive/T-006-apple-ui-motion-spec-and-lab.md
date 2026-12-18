@@ -138,3 +138,14 @@
 1. 撰写 `docs/handoffs/T-006-handoff.md`（≤100 行）：分支名、全部子智能体 ID 与 `Model: "inherit"` 确认、`docs/design/` 索引、UI 实验室验证命令/退出码、WCAG/合成层/浏览器矩阵数据、`Visual-Critic` 纯文本结论摘要、截图路径与诚实未覆盖项（如真机 WebKitGTK/macOS WKWebView/Windows WebView2 毛玻璃与 120Hz 实帧率留待 Phase 1）。
 2. 更新 `docs/STATUS.md` 顶部时间/写入者（`空闲`）与 §1.3 交接索引（严禁改 §2 门禁状态与 §3 SHA 表）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**，等待总架构师查收。
+
+---
+
+## 8. 总架构师验收评语（2026-12-19）
+
+- **验收结论**：**`Accepted & Merged`**（合入 `main` 并归档；完整证据见 [T-006-handoff.md](../../handoffs/T-006-handoff.md)）。
+- **独立核验**：
+  - 全部 15 个子智能体均显式传 `Model: "inherit"`；主控与 `Design-Auditor*` 零读 PNG，仅短生命周期 `Visual-Critic*` 纯文本审图；
+  - 6 份核心基线 SHA-256 零变动；`docs/design/` 5+1 份权威文件齐全，零外链/CDN（仅 `icons.ts:5` 标准 SVG 命名空间字面量），`ui-design-system-lab/` 零 `any`、零 `transition: all`、`dist/` 正确受 `.gitignore` 忽略；
+  - `verify_ui_design_system.py` 6/6 `Pass / exit 0`（`:root` 311 / 暗色 81、130/130 WCAG 2.1、20 条 `transition` + 13 处 `@keyframes` 全合成层、Chrome 142 6 视图双视口零溢出 + Firefox 143 烟测 Pass），零残留进程。
+- **下一步**：R2 留存的 `POLISH-1..3` / `MINOR-1..4`、可复用无框架 `ui-component-kit` + `node --test` 单测、Web 门户实时预览、`sync_design_tokens.py` 及 4 份 Batch 2 `spec-drafts`（仍不解锁 `docs/specs/`）已打包签发为 5 波次超长夜间任务卡 `T-007`。

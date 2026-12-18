@@ -1,0 +1,688 @@
+/* GridYard-Next Design Tokens (SPDX-License-Identifier: MIT OR Apache-2.0)
+ * Source of truth: docs/design/tokens.json (schemaVersion 1.0.0)
+ * Offline-only: zero external URLs, zero external imports, pure custom properties.
+ */
+
+:root {
+  /* ===== Layer 1: Primitive Color Palette ===== */
+  --gy-raw-slate-0: #FFFFFF;
+  --gy-raw-slate-10: #F3F5F8;
+  --gy-raw-slate-25: #F4F5F7;
+  --gy-raw-slate-50: #ECEEF2;
+  --gy-raw-slate-100: #E2E6EC;
+  --gy-raw-slate-150: #D1D7E0;
+  --gy-raw-slate-200: #B6BFCD;
+  --gy-raw-slate-300: #A8B2C2;
+  --gy-raw-slate-400: #949FB2;
+  --gy-raw-slate-450: #8893A6;
+  --gy-raw-slate-500: #606A7A;
+  --gy-raw-slate-550: #566070;
+  --gy-raw-slate-600: #505A6A;
+  --gy-raw-slate-650: #4B5463;
+  --gy-raw-slate-700: #424B59;
+  --gy-raw-slate-750: #232832;
+  --gy-raw-slate-775: #20252D;
+  --gy-raw-slate-800: #1C2027;
+  --gy-raw-slate-825: #1B1F26;
+  --gy-raw-slate-850: #16191E;
+  --gy-raw-slate-875: #13161B;
+  --gy-raw-slate-900: #111418;
+  --gy-raw-slate-950: #0D0F12;
+  --gy-raw-slate-975: #0D1014;
+  --gy-raw-blue-50: #E6F0FC;
+  --gy-raw-blue-300: #75B7FF;
+  --gy-raw-blue-400: #66B0FF;
+  --gy-raw-blue-500: #0A6AD4;
+  --gy-raw-blue-600: #0066CC;
+  --gy-raw-blue-625: #0062CC;
+  --gy-raw-blue-650: #005BB8;
+  --gy-raw-blue-700: #0055B3;
+  --gy-raw-blue-725: #0859B5;
+  --gy-raw-blue-800: #004694;
+  --gy-raw-blue-825: #074B99;
+  --gy-raw-blue-950: #12263D;
+  --gy-raw-emerald-50: #E6F4EF;
+  --gy-raw-emerald-200: #B4DFD0;
+  --gy-raw-emerald-400: #47D4A3;
+  --gy-raw-emerald-700: #0E6B4E;
+  --gy-raw-emerald-800: #1E5B49;
+  --gy-raw-emerald-900: #102A22;
+  --gy-raw-emerald-950: #071A13;
+  --gy-raw-indigo-50: #ECEEFE;
+  --gy-raw-indigo-200: #C5CAF5;
+  --gy-raw-indigo-300: #9AA4FF;
+  --gy-raw-indigo-700: #3B42B8;
+  --gy-raw-indigo-800: #3A428A;
+  --gy-raw-indigo-900: #1B1E3B;
+  --gy-raw-indigo-950: #0E1024;
+  --gy-raw-amber-50: #FDF3E1;
+  --gy-raw-amber-200: #EED3A1;
+  --gy-raw-amber-400: #F5B84B;
+  --gy-raw-amber-650: #965200;
+  --gy-raw-amber-750: #8A4B00;
+  --gy-raw-amber-800: #6B4C18;
+  --gy-raw-amber-900: #2F220E;
+  --gy-raw-amber-950: #1E1505;
+  --gy-raw-orange-50: #FDECE4;
+  --gy-raw-orange-200: #F1C4AE;
+  --gy-raw-orange-400: #FF9461;
+  --gy-raw-orange-650: #B03F0A;
+  --gy-raw-orange-750: #A23808;
+  --gy-raw-orange-800: #733D24;
+  --gy-raw-orange-900: #331C12;
+  --gy-raw-orange-950: #210E06;
+  --gy-raw-green-50: #E8F5EC;
+  --gy-raw-green-200: #B7DEC3;
+  --gy-raw-green-400: #54DC84;
+  --gy-raw-green-700: #166A36;
+  --gy-raw-green-800: #215935;
+  --gy-raw-green-900: #11291B;
+  --gy-raw-green-950: #071A0E;
+  --gy-raw-yellow-50: #FCF4DC;
+  --gy-raw-yellow-200: #EAD396;
+  --gy-raw-yellow-400: #F2C94C;
+  --gy-raw-yellow-650: #835600;
+  --gy-raw-yellow-750: #784E00;
+  --gy-raw-yellow-800: #61501A;
+  --gy-raw-yellow-900: #2B240E;
+  --gy-raw-yellow-950: #1C1705;
+  --gy-raw-red-50: #FCECEE;
+  --gy-raw-red-200: #F0BCC2;
+  --gy-raw-red-400: #FF858E;
+  --gy-raw-red-650: #BC202E;
+  --gy-raw-red-750: #B01D2A;
+  --gy-raw-red-800: #732C34;
+  --gy-raw-red-900: #36161A;
+  --gy-raw-red-950: #21090C;
+  --gy-raw-glass-light-sidebar: rgba(244, 245, 247, 0.82);
+  --gy-raw-glass-light: rgba(255, 255, 255, 0.74);
+  --gy-raw-glass-light-strong: rgba(255, 255, 255, 0.88);
+  --gy-raw-overlay-light: rgba(17, 20, 24, 0.36);
+  --gy-raw-border-light-subtle: rgba(17, 20, 24, 0.10);
+  --gy-raw-border-light-strong: rgba(17, 20, 24, 0.50);
+  --gy-raw-border-light-glass: rgba(255, 255, 255, 0.76);
+  --gy-raw-border-light-glass-outer: rgba(17, 20, 24, 0.12);
+  --gy-raw-glass-dark-sidebar: rgba(20, 23, 28, 0.82);
+  --gy-raw-glass-dark: rgba(28, 32, 39, 0.78);
+  --gy-raw-glass-dark-strong: rgba(32, 37, 45, 0.90);
+  --gy-raw-overlay-dark: rgba(0, 0, 0, 0.58);
+  --gy-raw-border-dark-subtle: rgba(243, 245, 248, 0.12);
+  --gy-raw-border-dark-strong: rgba(243, 245, 248, 0.46);
+  --gy-raw-border-dark-glass: rgba(255, 255, 255, 0.14);
+  --gy-raw-border-dark-glass-outer: rgba(255, 255, 255, 0.08);
+
+  /* ===== Layer 1: Spacing, Radii, Typography, Layout & Z-Index ===== */
+  --gy-space-0: 0px;
+  --gy-space-0-5: 2px;
+  --gy-space-1: 4px;
+  --gy-space-2: 8px;
+  --gy-space-3: 12px;
+  --gy-space-4: 16px;
+  --gy-space-5: 20px;
+  --gy-space-6: 24px;
+  --gy-space-7: 28px;
+  --gy-space-8: 32px;
+  --gy-space-9: 36px;
+  --gy-space-10: 40px;
+  --gy-space-11: 44px;
+  --gy-space-12: 48px;
+  --gy-radius-xs: 4px;
+  --gy-radius-sm: 8px;
+  --gy-radius-md: 12px;
+  --gy-radius-lg: 16px;
+  --gy-radius-xl: 20px;
+  --gy-radius-2xl: 24px;
+  --gy-radius-pill: 9999px;
+  --gy-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif;
+  --gy-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", "Noto Sans Mono CJK SC", "Consolas", monospace;
+  --gy-text-xs: 0.75rem;
+  --gy-text-sm: 0.8125rem;
+  --gy-text-base: 0.875rem;
+  --gy-text-md: 1rem;
+  --gy-text-lg: 1.125rem;
+  --gy-text-xl: 1.375rem;
+  --gy-text-2xl: 1.75rem;
+  --gy-weight-regular: 400;
+  --gy-weight-medium: 500;
+  --gy-weight-semibold: 600;
+  --gy-weight-bold: 700;
+  --gy-leading-tight: 1.25;
+  --gy-leading-normal: 1.5;
+  --gy-leading-relaxed: 1.65;
+  --gy-tracking-tight: -0.02em;
+  --gy-tracking-normal: 0em;
+  --gy-tracking-wide: 0.02em;
+  --gy-tracking-mono: 0.04em;
+  --gy-z-base: 0;
+  --gy-z-sticky: 100;
+  --gy-z-popover: 200;
+  --gy-z-modal: 300;
+  --gy-z-toast: 400;
+  --gy-sidebar-width: 248px;
+  --gy-topbar-height: 52px;
+  --gy-touch-min: 44px;
+  --gy-control-min-desktop: 28px;
+  --gy-content-max-width: 1120px;
+
+  /* ===== Motion Contract (aligned with 02-motion-and-interaction-spec.md) ===== */
+  --gy-dur-instant: 100ms;
+  --gy-dur-fast: 150ms;
+  --gy-dur-normal: 240ms;
+  --gy-dur-slow: 320ms;
+  --gy-dur-sheet: 300ms;
+  --gy-dur-countdown: 60000ms;
+  --gy-dur-fade-reduced: 120ms;
+  --gy-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --gy-ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --gy-ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
+  --gy-ease-spring-snappy: cubic-bezier(0.32, 0.72, 0, 1);
+  --gy-ease-spring-gentle: cubic-bezier(0.25, 1, 0.5, 1);
+  --gy-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* ===== Layer 2: Semantic Tokens (Light Default) ===== */
+  --gy-bg-canvas: var(--gy-raw-slate-25);
+  --gy-bg-elevated: var(--gy-raw-slate-0);
+  --gy-bg-sidebar: var(--gy-raw-glass-light-sidebar);
+  --gy-surface-glass: var(--gy-raw-glass-light);
+  --gy-surface-glass-strong: var(--gy-raw-glass-light-strong);
+  --gy-surface-solid: var(--gy-raw-slate-0);
+  --gy-surface-muted: var(--gy-raw-slate-50);
+  --gy-surface-overlay: var(--gy-raw-overlay-light);
+  --gy-border-subtle: var(--gy-raw-border-light-subtle);
+  --gy-border-strong: var(--gy-raw-border-light-strong);
+  --gy-border-glass: var(--gy-raw-border-light-glass);
+  --gy-border-glass-outer: var(--gy-raw-border-light-glass-outer);
+  --gy-border-focus: var(--gy-raw-blue-625);
+  --gy-text-primary: var(--gy-raw-slate-900);
+  --gy-text-secondary: var(--gy-raw-slate-700);
+  --gy-text-tertiary: var(--gy-raw-slate-550);
+  --gy-text-inverse: var(--gy-raw-slate-0);
+  --gy-text-disabled: var(--gy-raw-slate-500);
+  --gy-accent-primary: var(--gy-raw-blue-600);
+  --gy-accent-primary-hover: var(--gy-raw-blue-700);
+  --gy-accent-primary-active: var(--gy-raw-blue-800);
+  --gy-accent-primary-soft: var(--gy-raw-blue-50);
+  --gy-accent-text: var(--gy-raw-blue-650);
+  --gy-accent-on-primary: var(--gy-raw-slate-0);
+  --gy-status-direct: var(--gy-raw-emerald-700);
+  --gy-status-direct-solid: var(--gy-raw-emerald-700);
+  --gy-status-direct-on-solid: var(--gy-raw-slate-0);
+  --gy-status-direct-text: var(--gy-raw-emerald-700);
+  --gy-status-direct-soft: var(--gy-raw-emerald-50);
+  --gy-status-direct-border: var(--gy-raw-emerald-200);
+  --gy-status-holepunch: var(--gy-raw-indigo-700);
+  --gy-status-holepunch-solid: var(--gy-raw-indigo-700);
+  --gy-status-holepunch-on-solid: var(--gy-raw-slate-0);
+  --gy-status-holepunch-text: var(--gy-raw-indigo-700);
+  --gy-status-holepunch-soft: var(--gy-raw-indigo-50);
+  --gy-status-holepunch-border: var(--gy-raw-indigo-200);
+  --gy-status-relay: var(--gy-raw-amber-650);
+  --gy-status-relay-solid: var(--gy-raw-amber-650);
+  --gy-status-relay-on-solid: var(--gy-raw-slate-0);
+  --gy-status-relay-text: var(--gy-raw-amber-750);
+  --gy-status-relay-soft: var(--gy-raw-amber-50);
+  --gy-status-relay-border: var(--gy-raw-amber-200);
+  --gy-status-server-relay: var(--gy-raw-orange-650);
+  --gy-status-server-relay-solid: var(--gy-raw-orange-650);
+  --gy-status-server-relay-on-solid: var(--gy-raw-slate-0);
+  --gy-status-server-relay-text: var(--gy-raw-orange-750);
+  --gy-status-server-relay-soft: var(--gy-raw-orange-50);
+  --gy-status-server-relay-border: var(--gy-raw-orange-200);
+  --gy-status-success: var(--gy-raw-green-700);
+  --gy-status-success-solid: var(--gy-raw-green-700);
+  --gy-status-success-on-solid: var(--gy-raw-slate-0);
+  --gy-status-success-text: var(--gy-raw-green-700);
+  --gy-status-success-soft: var(--gy-raw-green-50);
+  --gy-status-success-border: var(--gy-raw-green-200);
+  --gy-status-warning: var(--gy-raw-yellow-650);
+  --gy-status-warning-solid: var(--gy-raw-yellow-650);
+  --gy-status-warning-on-solid: var(--gy-raw-slate-0);
+  --gy-status-warning-text: var(--gy-raw-yellow-750);
+  --gy-status-warning-soft: var(--gy-raw-yellow-50);
+  --gy-status-warning-border: var(--gy-raw-yellow-200);
+  --gy-status-danger: var(--gy-raw-red-650);
+  --gy-status-danger-solid: var(--gy-raw-red-650);
+  --gy-status-danger-on-solid: var(--gy-raw-slate-0);
+  --gy-status-danger-text: var(--gy-raw-red-750);
+  --gy-status-danger-soft: var(--gy-raw-red-50);
+  --gy-status-danger-border: var(--gy-raw-red-200);
+  --gy-status-unknown: var(--gy-raw-slate-600);
+  --gy-status-unknown-solid: var(--gy-raw-slate-600);
+  --gy-status-unknown-on-solid: var(--gy-raw-slate-0);
+  --gy-status-unknown-text: var(--gy-raw-slate-650);
+  --gy-status-unknown-soft: var(--gy-raw-slate-50);
+  --gy-status-unknown-border: var(--gy-raw-slate-150);
+  --gy-shadow-xs: 0 1px 2px rgba(17, 20, 24, 0.05);
+  --gy-shadow-sm: 0 2px 6px rgba(17, 20, 24, 0.06), 0 1px 2px rgba(17, 20, 24, 0.04);
+  --gy-shadow-md: 0 8px 20px rgba(17, 20, 24, 0.08), 0 2px 6px rgba(17, 20, 24, 0.05);
+  --gy-shadow-lg: 0 20px 48px rgba(17, 20, 24, 0.14), 0 4px 12px rgba(17, 20, 24, 0.06);
+  --gy-blur-glass: 20px;
+  --gy-blur-glass-strong: 28px;
+  --gy-saturate-glass: 150%;
+  --gy-backdrop-glass: blur(20px) saturate(150%);
+  --gy-backdrop-glass-strong: blur(28px) saturate(150%);
+
+  /* ===== Layer 3: Component Tokens ===== */
+  --gy-btn-primary-bg: var(--gy-accent-primary);
+  --gy-btn-primary-fg: var(--gy-accent-on-primary);
+  --gy-btn-primary-hover: var(--gy-accent-primary-hover);
+  --gy-btn-primary-active: var(--gy-accent-primary-active);
+  --gy-btn-secondary-bg: var(--gy-bg-elevated);
+  --gy-btn-secondary-fg: var(--gy-text-primary);
+  --gy-btn-secondary-border: var(--gy-border-strong);
+  --gy-btn-danger-bg: var(--gy-status-danger-solid);
+  --gy-btn-danger-fg: var(--gy-status-danger-on-solid);
+  --gy-btn-radius: var(--gy-radius-md);
+  --gy-btn-height-desktop: 32px;
+  --gy-btn-height-touch: var(--gy-touch-min);
+  --gy-btn-padding-x: var(--gy-space-4);
+  --gy-card-bg: var(--gy-bg-elevated);
+  --gy-card-border: var(--gy-border-subtle);
+  --gy-card-radius: var(--gy-radius-lg);
+  --gy-card-padding: var(--gy-space-4);
+  --gy-card-shadow: var(--gy-shadow-sm);
+  --gy-badge-radius: var(--gy-radius-pill);
+  --gy-badge-padding-x: var(--gy-space-2);
+  --gy-badge-padding-y: var(--gy-space-0-5);
+  --gy-badge-font-size: var(--gy-text-xs);
+  --gy-badge-weight: var(--gy-weight-semibold);
+  --gy-input-bg: var(--gy-surface-solid);
+  --gy-input-fg: var(--gy-text-primary);
+  --gy-input-border: var(--gy-border-strong);
+  --gy-input-border-focus: var(--gy-border-focus);
+  --gy-input-placeholder: var(--gy-text-tertiary);
+  --gy-input-disabled-bg: var(--gy-surface-muted);
+  --gy-input-disabled-fg: var(--gy-text-disabled);
+  --gy-input-radius: var(--gy-radius-md);
+  --gy-input-height: var(--gy-space-10);
+  --gy-progress-track-bg: var(--gy-surface-muted);
+  --gy-progress-fill-bg: var(--gy-accent-primary);
+  --gy-progress-fill-paused: var(--gy-status-warning-solid);
+  --gy-progress-fill-error: var(--gy-status-danger-solid);
+  --gy-progress-height: 6px;
+  --gy-progress-radius: var(--gy-radius-pill);
+  --gy-pin-cell-width: var(--gy-touch-min);
+  --gy-pin-cell-height: 52px;
+  --gy-pin-cell-bg: var(--gy-surface-solid);
+  --gy-pin-cell-border: var(--gy-border-strong);
+  --gy-pin-cell-border-active: var(--gy-border-focus);
+  --gy-pin-cell-border-error: var(--gy-status-danger-solid);
+  --gy-pin-cell-radius: var(--gy-radius-md);
+  --gy-pin-cell-font-size: var(--gy-text-xl);
+  --gy-fp-bg: var(--gy-surface-muted);
+  --gy-fp-border: var(--gy-border-subtle);
+  --gy-fp-fg: var(--gy-text-primary);
+  --gy-fp-radius: var(--gy-radius-md);
+  --gy-fp-padding: var(--gy-space-3);
+  --gy-fp-font-size: var(--gy-text-sm);
+  --gy-fp-group-gap: var(--gy-space-2);
+  --gy-sheet-bg: var(--gy-surface-glass-strong);
+  --gy-sheet-border: var(--gy-border-glass);
+  --gy-sheet-radius: var(--gy-radius-xl);
+  --gy-sheet-shadow: var(--gy-shadow-lg);
+  --gy-sheet-padding: var(--gy-space-6);
+  --gy-sheet-max-width: 520px;
+  --gy-focus-ring-width: 2px;
+  --gy-focus-ring-offset: 2px;
+}
+
+/* ===== Explicit Dark Theme ===== */
+:root[data-theme="dark"] {
+  --gy-bg-canvas: var(--gy-raw-slate-950);
+  --gy-bg-elevated: var(--gy-raw-slate-850);
+  --gy-bg-sidebar: var(--gy-raw-glass-dark-sidebar);
+  --gy-surface-glass: var(--gy-raw-glass-dark);
+  --gy-surface-glass-strong: var(--gy-raw-glass-dark-strong);
+  --gy-surface-solid: var(--gy-raw-slate-825);
+  --gy-surface-muted: var(--gy-raw-slate-750);
+  --gy-surface-overlay: var(--gy-raw-overlay-dark);
+  --gy-border-subtle: var(--gy-raw-border-dark-subtle);
+  --gy-border-strong: var(--gy-raw-border-dark-strong);
+  --gy-border-glass: var(--gy-raw-border-dark-glass);
+  --gy-border-glass-outer: var(--gy-raw-border-dark-glass-outer);
+  --gy-border-focus: var(--gy-raw-blue-400);
+  --gy-text-primary: var(--gy-raw-slate-10);
+  --gy-text-secondary: var(--gy-raw-slate-200);
+  --gy-text-tertiary: var(--gy-raw-slate-400);
+  --gy-text-inverse: var(--gy-raw-slate-950);
+  --gy-text-disabled: var(--gy-raw-slate-450);
+  --gy-accent-primary: var(--gy-raw-blue-500);
+  --gy-accent-primary-hover: var(--gy-raw-blue-725);
+  --gy-accent-primary-active: var(--gy-raw-blue-825);
+  --gy-accent-primary-soft: var(--gy-raw-blue-950);
+  --gy-accent-text: var(--gy-raw-blue-300);
+  --gy-accent-on-primary: var(--gy-raw-slate-0);
+  --gy-status-direct: var(--gy-raw-emerald-400);
+  --gy-status-direct-solid: var(--gy-raw-emerald-400);
+  --gy-status-direct-on-solid: var(--gy-raw-emerald-950);
+  --gy-status-direct-text: var(--gy-raw-emerald-400);
+  --gy-status-direct-soft: var(--gy-raw-emerald-900);
+  --gy-status-direct-border: var(--gy-raw-emerald-800);
+  --gy-status-holepunch: var(--gy-raw-indigo-300);
+  --gy-status-holepunch-solid: var(--gy-raw-indigo-300);
+  --gy-status-holepunch-on-solid: var(--gy-raw-indigo-950);
+  --gy-status-holepunch-text: var(--gy-raw-indigo-300);
+  --gy-status-holepunch-soft: var(--gy-raw-indigo-900);
+  --gy-status-holepunch-border: var(--gy-raw-indigo-800);
+  --gy-status-relay: var(--gy-raw-amber-400);
+  --gy-status-relay-solid: var(--gy-raw-amber-400);
+  --gy-status-relay-on-solid: var(--gy-raw-amber-950);
+  --gy-status-relay-text: var(--gy-raw-amber-400);
+  --gy-status-relay-soft: var(--gy-raw-amber-900);
+  --gy-status-relay-border: var(--gy-raw-amber-800);
+  --gy-status-server-relay: var(--gy-raw-orange-400);
+  --gy-status-server-relay-solid: var(--gy-raw-orange-400);
+  --gy-status-server-relay-on-solid: var(--gy-raw-orange-950);
+  --gy-status-server-relay-text: var(--gy-raw-orange-400);
+  --gy-status-server-relay-soft: var(--gy-raw-orange-900);
+  --gy-status-server-relay-border: var(--gy-raw-orange-800);
+  --gy-status-success: var(--gy-raw-green-400);
+  --gy-status-success-solid: var(--gy-raw-green-400);
+  --gy-status-success-on-solid: var(--gy-raw-green-950);
+  --gy-status-success-text: var(--gy-raw-green-400);
+  --gy-status-success-soft: var(--gy-raw-green-900);
+  --gy-status-success-border: var(--gy-raw-green-800);
+  --gy-status-warning: var(--gy-raw-yellow-400);
+  --gy-status-warning-solid: var(--gy-raw-yellow-400);
+  --gy-status-warning-on-solid: var(--gy-raw-yellow-950);
+  --gy-status-warning-text: var(--gy-raw-yellow-400);
+  --gy-status-warning-soft: var(--gy-raw-yellow-900);
+  --gy-status-warning-border: var(--gy-raw-yellow-800);
+  --gy-status-danger: var(--gy-raw-red-400);
+  --gy-status-danger-solid: var(--gy-raw-red-400);
+  --gy-status-danger-on-solid: var(--gy-raw-red-950);
+  --gy-status-danger-text: var(--gy-raw-red-400);
+  --gy-status-danger-soft: var(--gy-raw-red-900);
+  --gy-status-danger-border: var(--gy-raw-red-800);
+  --gy-status-unknown: var(--gy-raw-slate-300);
+  --gy-status-unknown-solid: var(--gy-raw-slate-300);
+  --gy-status-unknown-on-solid: var(--gy-raw-slate-975);
+  --gy-status-unknown-text: var(--gy-raw-slate-300);
+  --gy-status-unknown-soft: var(--gy-raw-slate-750);
+  --gy-status-unknown-border: var(--gy-raw-slate-650);
+  --gy-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --gy-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --gy-shadow-md: 0 10px 24px rgba(0, 0, 0, 0.46), 0 2px 8px rgba(0, 0, 0, 0.32);
+  --gy-shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.58), 0 6px 16px rgba(0, 0, 0, 0.36);
+  --gy-blur-glass: 20px;
+  --gy-blur-glass-strong: 28px;
+  --gy-saturate-glass: 150%;
+  --gy-backdrop-glass: blur(20px) saturate(150%);
+  --gy-backdrop-glass-strong: blur(28px) saturate(150%);
+}
+
+/* ===== System Dark Theme (when user has not pinned light) ===== */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --gy-bg-canvas: var(--gy-raw-slate-950);
+    --gy-bg-elevated: var(--gy-raw-slate-850);
+    --gy-bg-sidebar: var(--gy-raw-glass-dark-sidebar);
+    --gy-surface-glass: var(--gy-raw-glass-dark);
+    --gy-surface-glass-strong: var(--gy-raw-glass-dark-strong);
+    --gy-surface-solid: var(--gy-raw-slate-825);
+    --gy-surface-muted: var(--gy-raw-slate-750);
+    --gy-surface-overlay: var(--gy-raw-overlay-dark);
+    --gy-border-subtle: var(--gy-raw-border-dark-subtle);
+    --gy-border-strong: var(--gy-raw-border-dark-strong);
+    --gy-border-glass: var(--gy-raw-border-dark-glass);
+    --gy-border-glass-outer: var(--gy-raw-border-dark-glass-outer);
+    --gy-border-focus: var(--gy-raw-blue-400);
+    --gy-text-primary: var(--gy-raw-slate-10);
+    --gy-text-secondary: var(--gy-raw-slate-200);
+    --gy-text-tertiary: var(--gy-raw-slate-400);
+    --gy-text-inverse: var(--gy-raw-slate-950);
+    --gy-text-disabled: var(--gy-raw-slate-450);
+    --gy-accent-primary: var(--gy-raw-blue-500);
+    --gy-accent-primary-hover: var(--gy-raw-blue-725);
+    --gy-accent-primary-active: var(--gy-raw-blue-825);
+    --gy-accent-primary-soft: var(--gy-raw-blue-950);
+    --gy-accent-text: var(--gy-raw-blue-300);
+    --gy-accent-on-primary: var(--gy-raw-slate-0);
+    --gy-status-direct: var(--gy-raw-emerald-400);
+    --gy-status-direct-solid: var(--gy-raw-emerald-400);
+    --gy-status-direct-on-solid: var(--gy-raw-emerald-950);
+    --gy-status-direct-text: var(--gy-raw-emerald-400);
+    --gy-status-direct-soft: var(--gy-raw-emerald-900);
+    --gy-status-direct-border: var(--gy-raw-emerald-800);
+    --gy-status-holepunch: var(--gy-raw-indigo-300);
+    --gy-status-holepunch-solid: var(--gy-raw-indigo-300);
+    --gy-status-holepunch-on-solid: var(--gy-raw-indigo-950);
+    --gy-status-holepunch-text: var(--gy-raw-indigo-300);
+    --gy-status-holepunch-soft: var(--gy-raw-indigo-900);
+    --gy-status-holepunch-border: var(--gy-raw-indigo-800);
+    --gy-status-relay: var(--gy-raw-amber-400);
+    --gy-status-relay-solid: var(--gy-raw-amber-400);
+    --gy-status-relay-on-solid: var(--gy-raw-amber-950);
+    --gy-status-relay-text: var(--gy-raw-amber-400);
+    --gy-status-relay-soft: var(--gy-raw-amber-900);
+    --gy-status-relay-border: var(--gy-raw-amber-800);
+    --gy-status-server-relay: var(--gy-raw-orange-400);
+    --gy-status-server-relay-solid: var(--gy-raw-orange-400);
+    --gy-status-server-relay-on-solid: var(--gy-raw-orange-950);
+    --gy-status-server-relay-text: var(--gy-raw-orange-400);
+    --gy-status-server-relay-soft: var(--gy-raw-orange-900);
+    --gy-status-server-relay-border: var(--gy-raw-orange-800);
+    --gy-status-success: var(--gy-raw-green-400);
+    --gy-status-success-solid: var(--gy-raw-green-400);
+    --gy-status-success-on-solid: var(--gy-raw-green-950);
+    --gy-status-success-text: var(--gy-raw-green-400);
+    --gy-status-success-soft: var(--gy-raw-green-900);
+    --gy-status-success-border: var(--gy-raw-green-800);
+    --gy-status-warning: var(--gy-raw-yellow-400);
+    --gy-status-warning-solid: var(--gy-raw-yellow-400);
+    --gy-status-warning-on-solid: var(--gy-raw-yellow-950);
+    --gy-status-warning-text: var(--gy-raw-yellow-400);
+    --gy-status-warning-soft: var(--gy-raw-yellow-900);
+    --gy-status-warning-border: var(--gy-raw-yellow-800);
+    --gy-status-danger: var(--gy-raw-red-400);
+    --gy-status-danger-solid: var(--gy-raw-red-400);
+    --gy-status-danger-on-solid: var(--gy-raw-red-950);
+    --gy-status-danger-text: var(--gy-raw-red-400);
+    --gy-status-danger-soft: var(--gy-raw-red-900);
+    --gy-status-danger-border: var(--gy-raw-red-800);
+    --gy-status-unknown: var(--gy-raw-slate-300);
+    --gy-status-unknown-solid: var(--gy-raw-slate-300);
+    --gy-status-unknown-on-solid: var(--gy-raw-slate-975);
+    --gy-status-unknown-text: var(--gy-raw-slate-300);
+    --gy-status-unknown-soft: var(--gy-raw-slate-750);
+    --gy-status-unknown-border: var(--gy-raw-slate-650);
+    --gy-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.32);
+    --gy-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.28);
+    --gy-shadow-md: 0 10px 24px rgba(0, 0, 0, 0.46), 0 2px 8px rgba(0, 0, 0, 0.32);
+    --gy-shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.58), 0 6px 16px rgba(0, 0, 0, 0.36);
+    --gy-blur-glass: 20px;
+    --gy-blur-glass-strong: 28px;
+    --gy-saturate-glass: 150%;
+    --gy-backdrop-glass: blur(20px) saturate(150%);
+    --gy-backdrop-glass-strong: blur(28px) saturate(150%);
+  }
+}
+
+/* ===== Material Tier B: Balanced Blur (Linux GPU / Desktop Browsers) ===== */
+:root[data-material="balanced"] {
+  --gy-bg-sidebar: rgba(244, 245, 247, 0.90);
+  --gy-surface-glass: rgba(255, 255, 255, 0.86);
+  --gy-surface-glass-strong: rgba(255, 255, 255, 0.94);
+  --gy-blur-glass: 12px;
+  --gy-blur-glass-strong: 16px;
+  --gy-saturate-glass: 125%;
+  --gy-backdrop-glass: blur(12px) saturate(125%);
+  --gy-backdrop-glass-strong: blur(16px) saturate(125%);
+}
+:root[data-theme="dark"][data-material="balanced"] {
+  --gy-bg-sidebar: rgba(20, 23, 28, 0.90);
+  --gy-surface-glass: rgba(28, 32, 39, 0.88);
+  --gy-surface-glass-strong: rgba(32, 37, 45, 0.95);
+  --gy-blur-glass: 12px;
+  --gy-blur-glass-strong: 16px;
+  --gy-saturate-glass: 125%;
+  --gy-backdrop-glass: blur(12px) saturate(125%);
+  --gy-backdrop-glass-strong: blur(16px) saturate(125%);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])[data-material="balanced"] {
+    --gy-bg-sidebar: rgba(20, 23, 28, 0.90);
+    --gy-surface-glass: rgba(28, 32, 39, 0.88);
+    --gy-surface-glass-strong: rgba(32, 37, 45, 0.95);
+    --gy-blur-glass: 12px;
+    --gy-blur-glass-strong: 16px;
+    --gy-saturate-glass: 125%;
+    --gy-backdrop-glass: blur(12px) saturate(125%);
+    --gy-backdrop-glass-strong: blur(16px) saturate(125%);
+  }
+}
+
+/* ===== Material Tier C: Solid Fallback (WEBKIT_DISABLE_DMABUF_RENDERER=1 / Low Perf) ===== */
+:root[data-material="solid"] {
+  --gy-bg-sidebar: var(--gy-raw-slate-50);
+  --gy-surface-glass: var(--gy-raw-slate-0);
+  --gy-surface-glass-strong: var(--gy-raw-slate-0);
+  --gy-blur-glass: 0px;
+  --gy-blur-glass-strong: 0px;
+  --gy-saturate-glass: 100%;
+  --gy-backdrop-glass: none;
+  --gy-backdrop-glass-strong: none;
+}
+:root[data-theme="dark"][data-material="solid"] {
+  --gy-bg-sidebar: var(--gy-raw-slate-875);
+  --gy-surface-glass: var(--gy-raw-slate-800);
+  --gy-surface-glass-strong: var(--gy-raw-slate-775);
+  --gy-blur-glass: 0px;
+  --gy-blur-glass-strong: 0px;
+  --gy-saturate-glass: 100%;
+  --gy-backdrop-glass: none;
+  --gy-backdrop-glass-strong: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])[data-material="solid"] {
+    --gy-bg-sidebar: var(--gy-raw-slate-875);
+    --gy-surface-glass: var(--gy-raw-slate-800);
+    --gy-surface-glass-strong: var(--gy-raw-slate-775);
+    --gy-blur-glass: 0px;
+    --gy-blur-glass-strong: 0px;
+    --gy-saturate-glass: 100%;
+    --gy-backdrop-glass: none;
+    --gy-backdrop-glass-strong: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --gy-bg-sidebar: var(--gy-raw-slate-50);
+    --gy-surface-glass: var(--gy-raw-slate-0);
+    --gy-surface-glass-strong: var(--gy-raw-slate-0);
+    --gy-blur-glass: 0px;
+    --gy-blur-glass-strong: 0px;
+    --gy-saturate-glass: 100%;
+    --gy-backdrop-glass: none;
+    --gy-backdrop-glass-strong: none;
+  }
+  :root[data-theme="dark"] {
+    --gy-bg-sidebar: var(--gy-raw-slate-875);
+    --gy-surface-glass: var(--gy-raw-slate-800);
+    --gy-surface-glass-strong: var(--gy-raw-slate-775);
+    --gy-blur-glass: 0px;
+    --gy-blur-glass-strong: 0px;
+    --gy-saturate-glass: 100%;
+    --gy-backdrop-glass: none;
+    --gy-backdrop-glass-strong: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --gy-bg-sidebar: var(--gy-raw-slate-875);
+    --gy-surface-glass: var(--gy-raw-slate-800);
+    --gy-surface-glass-strong: var(--gy-raw-slate-775);
+    --gy-blur-glass: 0px;
+    --gy-blur-glass-strong: 0px;
+    --gy-saturate-glass: 100%;
+    --gy-backdrop-glass: none;
+    --gy-backdrop-glass-strong: none;
+  }
+}
+
+/* ===== Increased Contrast ===== */
+:root[data-contrast="more"] {
+  --gy-bg-sidebar: var(--gy-raw-slate-50);
+  --gy-surface-glass: var(--gy-raw-slate-0);
+  --gy-surface-glass-strong: var(--gy-raw-slate-0);
+  --gy-border-subtle: rgba(17, 20, 24, 0.30);
+  --gy-border-strong: rgba(17, 20, 24, 0.68);
+  --gy-border-glass: rgba(17, 20, 24, 0.38);
+  --gy-backdrop-glass: none;
+  --gy-backdrop-glass-strong: none;
+}
+:root[data-theme="dark"][data-contrast="more"] {
+  --gy-bg-sidebar: var(--gy-raw-slate-875);
+  --gy-surface-glass: var(--gy-raw-slate-800);
+  --gy-surface-glass-strong: var(--gy-raw-slate-775);
+  --gy-border-subtle: rgba(243, 245, 248, 0.30);
+  --gy-border-strong: rgba(243, 245, 248, 0.66);
+  --gy-border-glass: rgba(243, 245, 248, 0.38);
+  --gy-backdrop-glass: none;
+  --gy-backdrop-glass-strong: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])[data-contrast="more"] {
+    --gy-bg-sidebar: var(--gy-raw-slate-875);
+    --gy-surface-glass: var(--gy-raw-slate-800);
+    --gy-surface-glass-strong: var(--gy-raw-slate-775);
+    --gy-border-subtle: rgba(243, 245, 248, 0.30);
+    --gy-border-strong: rgba(243, 245, 248, 0.66);
+    --gy-border-glass: rgba(243, 245, 248, 0.38);
+    --gy-backdrop-glass: none;
+    --gy-backdrop-glass-strong: none;
+  }
+}
+@media (prefers-contrast: more) {
+  :root {
+    --gy-bg-sidebar: var(--gy-raw-slate-50);
+    --gy-surface-glass: var(--gy-raw-slate-0);
+    --gy-surface-glass-strong: var(--gy-raw-slate-0);
+    --gy-border-subtle: rgba(17, 20, 24, 0.30);
+    --gy-border-strong: rgba(17, 20, 24, 0.68);
+    --gy-border-glass: rgba(17, 20, 24, 0.38);
+    --gy-backdrop-glass: none;
+    --gy-backdrop-glass-strong: none;
+  }
+  :root[data-theme="dark"] {
+    --gy-bg-sidebar: var(--gy-raw-slate-875);
+    --gy-surface-glass: var(--gy-raw-slate-800);
+    --gy-surface-glass-strong: var(--gy-raw-slate-775);
+    --gy-border-subtle: rgba(243, 245, 248, 0.30);
+    --gy-border-strong: rgba(243, 245, 248, 0.66);
+    --gy-border-glass: rgba(243, 245, 248, 0.38);
+    --gy-backdrop-glass: none;
+    --gy-backdrop-glass-strong: none;
+  }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --gy-bg-sidebar: var(--gy-raw-slate-875);
+    --gy-surface-glass: var(--gy-raw-slate-800);
+    --gy-surface-glass-strong: var(--gy-raw-slate-775);
+    --gy-border-subtle: rgba(243, 245, 248, 0.30);
+    --gy-border-strong: rgba(243, 245, 248, 0.66);
+    --gy-border-glass: rgba(243, 245, 248, 0.38);
+    --gy-backdrop-glass: none;
+    --gy-backdrop-glass-strong: none;
+  }
+}
+
+/* ===== Reduced Motion (preserves --gy-dur-countdown security timer) ===== */
+:root[data-reduced-motion="true"] {
+  --gy-dur-instant: 0.01ms;
+  --gy-dur-fast: 0.01ms;
+  --gy-dur-normal: 0.01ms;
+  --gy-dur-slow: 0.01ms;
+  --gy-dur-sheet: 0.01ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --gy-dur-instant: 0.01ms;
+    --gy-dur-fast: 0.01ms;
+    --gy-dur-normal: 0.01ms;
+    --gy-dur-slow: 0.01ms;
+    --gy-dur-sheet: 0.01ms;
+  }
+}
