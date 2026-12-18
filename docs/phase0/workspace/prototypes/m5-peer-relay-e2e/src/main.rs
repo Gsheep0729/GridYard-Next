@@ -6,14 +6,17 @@ mod relay;
 mod tls;
 
 use std::{
-    fs::{self, File},
-    io::Write,
+    fs::{self, DirBuilder, File, OpenOptions},
+    io::{self, Write},
     net::Shutdown,
-    path::PathBuf,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
     time::{Duration, Instant},
 };
+
+use ring::rand::{SecureRandom, SystemRandom};
 
 use rustls::pki_types::ServerName;
 use serde_json::{Value, json};
@@ -228,6 +231,77 @@ struct ReceiverArgs {
     out_file: PathBuf,
 }
 
+fn sync_dir(path: &Path) -> Res<()> {
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+
+fn random_hex_16() -> Res<String> {
+    let mut bytes = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "rng failed for staging path")?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[derive(Clone)]
+struct StagingPaths {
+    parent: PathBuf,
+    dir: PathBuf,
+    file: PathBuf,
+}
+
+impl StagingPaths {
+    fn new(out_file: &Path) -> Res<Self> {
+        let parent = out_file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let dir_nonce = random_hex_16()?;
+        let file_nonce = random_hex_16()?;
+        let dir = parent.join(format!(".gy-stage-{}-{dir_nonce}", std::process::id()));
+        let file = dir.join(format!("{file_nonce}.part"));
+        Ok(Self { parent, dir, file })
+    }
+
+    fn create_temp_file(&self) -> Res<File> {
+        fs::create_dir_all(&self.parent)?;
+        DirBuilder::new().mode(0o700).create(&self.dir)?;
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&self.file)?;
+        Ok(file)
+    }
+
+    fn publish_staged(&self, file: File, out_file: &Path) -> Res<()> {
+        file.sync_all()?;
+        drop(file);
+        sync_dir(&self.dir)?;
+        let mut trace = fs_atomic::Trace::default();
+        fs_atomic::publish_once(&self.file, out_file, fs_atomic::Mode::Kernel, &mut trace)
+            .map_err(|e| format!("fs-atomic publish_once failed: {e}"))?;
+        sync_dir(&self.parent)?;
+        self.cleanup();
+        Ok(())
+    }
+
+    fn cleanup(&self) {
+        let _ = fs::remove_file(&self.file);
+        let _ = fs::remove_dir(&self.dir);
+    }
+}
+
+fn ignore_not_found(err: io::Error) -> io::Result<()> {
+    if err.kind() == io::ErrorKind::NotFound {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
+
 async fn run_receiver(args: ReceiverArgs) -> Res<Value> {
     let cancel = CancellationToken::new();
     let tracker = TaskTracker::new();
@@ -241,8 +315,8 @@ async fn run_receiver(args: ReceiverArgs) -> Res<Value> {
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let cancel_task = cancel.clone();
     let out_file = args.out_file;
-    let part_cleanup_path = out_file.with_extension("part");
-    let part_file = part_cleanup_path.clone();
+    let staging_cleanup = StagingPaths::new(&out_file)?;
+    let staging = staging_cleanup.clone();
     let work_sock = close_sock.clone();
 
     let handle = tracker.spawn(async move {
@@ -268,10 +342,7 @@ async fn run_receiver(args: ReceiverArgs) -> Res<Value> {
                         }
                         FRAME_DATA => {
                             if file.is_none() {
-                                if part_file.exists() {
-                                    let _ = fs::remove_file(&part_file);
-                                }
-                                file = Some(File::create_new(&part_file)?);
+                                file = Some(staging.create_temp_file()?);
                             }
                             if let Some(f) = file.as_mut() {
                                 f.write_all(&body)?;
@@ -290,10 +361,7 @@ async fn run_receiver(args: ReceiverArgs) -> Res<Value> {
                                 return Err("blake3 mismatch".into());
                             }
                             if let Some(f) = file.take() {
-                                f.sync_all()?;
-                                drop(f);
-                                fs::hard_link(&part_file, &out_file)?;
-                                fs::remove_file(&part_file)?;
+                                staging.publish_staged(f, &out_file)?;
                             }
                             write_frame(&mut tls, FRAME_DONE, b"ok").await?;
                             return Ok(json!({
@@ -312,7 +380,7 @@ async fn run_receiver(args: ReceiverArgs) -> Res<Value> {
             .await;
             if result.is_err() {
                 drop(file);
-                let _ = fs::remove_file(&part_file);
+                staging.cleanup();
             }
             result
         };
@@ -320,7 +388,7 @@ async fn run_receiver(args: ReceiverArgs) -> Res<Value> {
             biased;
             _ = cancel_task.cancelled() => {
                 let _ = work_sock.shutdown(Shutdown::Both);
-                let _ = fs::remove_file(&part_file);
+                staging.cleanup();
                 Ok(json!({"event": "cancelled", "role": "receiver"}))
             }
             res = work => res,
@@ -345,7 +413,8 @@ async fn run_receiver(args: ReceiverArgs) -> Res<Value> {
         .is_ok();
     let drain_ms = drain_t0.elapsed().as_secs_f64() * 1000.0;
     if cancelled {
-        let _ = fs::remove_file(&part_cleanup_path);
+        let _ = fs::remove_file(&staging_cleanup.file).or_else(ignore_not_found);
+        let _ = fs::remove_dir(&staging_cleanup.dir).or_else(ignore_not_found);
         return Ok(json!({
             "event": "shutdown",
             "role": "receiver",
@@ -479,5 +548,46 @@ async fn main() -> ExitCode {
             );
             ExitCode::from(20)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn staging_uses_private_random_paths_and_refuses_overwrite() -> Res<()> {
+        let nonce = random_hex_16()?;
+        let base = std::env::temp_dir().join(format!("gy-m5-stage-test-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&base)?;
+        let dst = base.join("payload.bin");
+
+        let s1 = StagingPaths::new(&dst)?;
+        let s2 = StagingPaths::new(&dst)?;
+        assert_ne!(s1.dir, s2.dir);
+        assert_ne!(s1.file, s2.file);
+
+        let mut f1 = s1.create_temp_file()?;
+        let dir_mode = fs::metadata(&s1.dir)?.permissions().mode() & 0o777;
+        let file_mode = fs::metadata(&s1.file)?.permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
+        f1.write_all(b"first-content")?;
+        s1.publish_staged(f1, &dst)?;
+        assert!(!s1.dir.exists());
+        assert_eq!(fs::read(&dst)?, b"first-content");
+
+        let mut f2 = s2.create_temp_file()?;
+        f2.write_all(b"must-not-overwrite")?;
+        let collision = s2.publish_staged(f2, &dst);
+        s2.cleanup();
+        assert!(collision.is_err());
+        assert!(collision.err().is_some_and(|e| e.to_string().contains("Collision")));
+        assert!(!s2.dir.exists());
+        assert_eq!(fs::read(&dst)?, b"first-content");
+
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
     }
 }

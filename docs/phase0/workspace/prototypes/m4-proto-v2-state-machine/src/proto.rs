@@ -463,8 +463,12 @@ impl SessionStateMachine {
             (SessionState::Accepted, MsgType::SessionAccept) => {
                 self.state = SessionState::Accepted;
             }
-            (SessionState::Accepted, MsgType::FileOffer | MsgType::EmptyDirOffer) => {
+            (SessionState::Accepted, MsgType::FileOffer) => {
                 self.state = SessionState::Receiving;
+            }
+            (SessionState::Accepted, MsgType::EmptyDirOffer) => {
+                // Empty directories transfer zero chunks and enter Syncing directly before PeerSaved.
+                self.state = SessionState::Syncing;
             }
             (SessionState::Receiving, MsgType::FileChunk) => {
                 self.accepted_data_bytes += frame.payload.len() as u64;
@@ -472,7 +476,7 @@ impl SessionStateMachine {
             (SessionState::Receiving, MsgType::FileEnd) => {
                 self.state = SessionState::Syncing;
             }
-            (SessionState::Syncing | SessionState::Receiving, MsgType::TransferDoneAck) => {
+            (SessionState::Syncing, MsgType::TransferDoneAck) => {
                 self.state = SessionState::PeerSaved;
             }
             (SessionState::Accepted | SessionState::Receiving | SessionState::Syncing, MsgType::Cancel) => {
@@ -527,4 +531,49 @@ pub struct ErrorPayload {
 pub struct ChatPayload {
     pub message_id: String,
     pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receiving_rejects_direct_transfer_done_ack() {
+        let mut sm = SessionStateMachine::new(TransportMode::Direct);
+        assert!(sm.open_session(1).is_ok());
+        assert_eq!(
+            sm.apply_frame(&WireFrame::new(1, MsgType::FileOffer, Vec::new())),
+            Ok(SessionState::Receiving)
+        );
+        assert_eq!(
+            sm.apply_frame(&WireFrame::new(1, MsgType::TransferDoneAck, Vec::new())),
+            Err(ProtoError::InvalidTransition {
+                from: SessionState::Receiving,
+                msg: MsgType::TransferDoneAck,
+            })
+        );
+        assert_eq!(sm.state(), SessionState::Receiving);
+        assert_eq!(
+            sm.apply_frame(&WireFrame::new(1, MsgType::FileEnd, Vec::new())),
+            Ok(SessionState::Syncing)
+        );
+        assert_eq!(
+            sm.apply_frame(&WireFrame::new(1, MsgType::TransferDoneAck, Vec::new())),
+            Ok(SessionState::PeerSaved)
+        );
+    }
+
+    #[test]
+    fn empty_dir_offer_transitions_through_syncing() {
+        let mut sm = SessionStateMachine::new(TransportMode::Direct);
+        assert!(sm.open_session(2).is_ok());
+        assert_eq!(
+            sm.apply_frame(&WireFrame::new(2, MsgType::EmptyDirOffer, Vec::new())),
+            Ok(SessionState::Syncing)
+        );
+        assert_eq!(
+            sm.apply_frame(&WireFrame::new(2, MsgType::TransferDoneAck, Vec::new())),
+            Ok(SessionState::PeerSaved)
+        );
+    }
 }

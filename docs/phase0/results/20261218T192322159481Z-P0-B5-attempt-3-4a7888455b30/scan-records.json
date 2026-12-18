@@ -1,0 +1,228 @@
+[
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+      "--config",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "--manifest-path",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m1-rpk-yamux/Cargo.toml",
+      "--locked",
+      "--offline",
+      "check",
+      "licenses"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m1-rpk-yamux",
+    "durationSeconds": 0.129974,
+    "endedAt": "2026-12-18T19:23:22.785880+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:22.655917+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m1-rpk-yamux.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m1-rpk-yamux.stdout.log"
+  },
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+      "--config",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "--manifest-path",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic/Cargo.toml",
+      "--locked",
+      "--offline",
+      "check",
+      "licenses"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m2-fs-atomic",
+    "durationSeconds": 0.118977,
+    "endedAt": "2026-12-18T19:23:22.906516+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:22.787549+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m2-fs-atomic.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m2-fs-atomic.stdout.log"
+  },
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+      "--config",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "--manifest-path",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m3a-https/Cargo.toml",
+      "--locked",
+      "--offline",
+      "check",
+      "licenses"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m3a-https",
+    "durationSeconds": 0.155697,
+    "endedAt": "2026-12-18T19:23:23.068686+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:22.913004+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m3a-https.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m3a-https.stdout.log"
+  },
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+      "--config",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "--manifest-path",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m3b-resume/Cargo.toml",
+      "--locked",
+      "--offline",
+      "check",
+      "licenses"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m3b-resume",
+    "durationSeconds": 0.124154,
+    "endedAt": "2026-12-18T19:23:23.199709+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:23.075576+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m3b-resume.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m3b-resume.stdout.log"
+  },
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+      "--config",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "--manifest-path",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b1-tauri-linux/src-tauri/Cargo.toml",
+      "--locked",
+      "--offline",
+      "check",
+      "licenses"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b1-tauri-linux/src-tauri",
+    "durationSeconds": 0.544161,
+    "endedAt": "2026-12-18T19:23:23.751029+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:23.206870+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-b1-tauri-linux.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-b1-tauri-linux.stdout.log"
+  },
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+      "--config",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "--manifest-path",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/p0-a-net-probe/Cargo.toml",
+      "--locked",
+      "--offline",
+      "check",
+      "licenses"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/p0-a-net-probe",
+    "durationSeconds": 0.117101,
+    "endedAt": "2026-12-18T19:23:23.875282+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:23.758176+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-p0-a-net-probe.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-p0-a-net-probe.stdout.log"
+  },
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+      "--config",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "--manifest-path",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m4-proto-v2-state-machine/Cargo.toml",
+      "--locked",
+      "--offline",
+      "check",
+      "licenses"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m4-proto-v2-state-machine",
+    "durationSeconds": 0.139757,
+    "endedAt": "2026-12-18T19:23:24.021549+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:23.881801+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m4-proto-v2-state-machine.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m4-proto-v2-state-machine.stdout.log"
+  },
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+      "--config",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "--manifest-path",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m5-peer-relay-e2e/Cargo.toml",
+      "--locked",
+      "--offline",
+      "check",
+      "licenses"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m5-peer-relay-e2e",
+    "durationSeconds": 0.109587,
+    "endedAt": "2026-12-18T19:23:24.137692+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:24.028121+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m5-peer-relay-e2e.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m5-peer-relay-e2e.stdout.log"
+  },
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+      "--config",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "--manifest-path",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m6-trust-pins-and-storage-resilience/Cargo.toml",
+      "--locked",
+      "--offline",
+      "check",
+      "licenses"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m6-trust-pins-and-storage-resilience",
+    "durationSeconds": 0.123992,
+    "endedAt": "2026-12-18T19:23:24.268643+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:24.144653+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m6-trust-pins-and-storage-resilience.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m6-trust-pins-and-storage-resilience.stdout.log"
+  },
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+      "--config",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "--manifest-path",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m8-five-tier-conn-engine/Cargo.toml",
+      "--locked",
+      "--offline",
+      "check",
+      "licenses"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/m8-five-tier-conn-engine",
+    "durationSeconds": 0.123157,
+    "endedAt": "2026-12-18T19:23:24.398137+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:24.274995+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m8-five-tier-conn-engine.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/cargo-deny-m8-five-tier-conn-engine.stdout.log"
+  },
+  {
+    "argv": [
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/license-checker",
+      "--json",
+      "--start",
+      "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/frontend"
+    ],
+    "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/frontend",
+    "durationSeconds": 0.084805,
+    "endedAt": "2026-12-18T19:23:24.489527+00:00",
+    "exitCode": 0,
+    "launchError": null,
+    "startedAt": "2026-12-18T19:23:24.404730+00:00",
+    "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/npm-license-scan.stderr.log",
+    "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30/npm-license-scan.stdout.log"
+  }
+]

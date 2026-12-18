@@ -33,7 +33,10 @@ use tokio_util::{
 use yamux::{Connection, Mode};
 
 use crate::{
-    trust::{Res, TrustState, TrustStore, sha256_file_hex, sync_dir},
+    trust::{
+        Res, TrustAuthError, TrustCmd, TrustState, TrustStore, constant_time_eq, sha256_file_hex,
+        spawn_trust_actor, sync_dir,
+    },
     wal::{HistoryRecord, HistoryWal, StorageCmd, read_wal_records, spawn_fifo_actor},
 };
 
@@ -65,8 +68,8 @@ fn run_trust_four_states_zero_privilege(work: &Path) -> Res<Value> {
                      peer_id: &str,
                      spki: &str,
                      kind: &str|
-     -> std::result::Result<(), &'static str> {
-        store.authorize(peer_id, spki)?;
+     -> std::result::Result<(), String> {
+        store.authorize(peer_id, spki).map_err(|e| e.to_string())?;
         *seq_n += 1;
         *delivered += 1;
         *notifs += 1;
@@ -134,34 +137,88 @@ async fn run_trust_pins_atomic_and_fail_closed(work: &Path) -> Res<Value> {
     let pins_path = dir.join("trust_pins.json");
     let _ = TrustStore::load_or_init(pins_path.clone())?;
 
-    // Serialize 20 concurrent producer updates through single-writer FIFO channel (zero torn JSON).
-    let (tx, mut rx) = mpsc::channel::<(String, String)>(32);
-    let writer_path = pins_path.clone();
-    let writer = tokio::spawn(async move {
-        let mut store = TrustStore::load_strict(writer_path)?;
-        while let Some((pid, spki)) = rx.recv().await {
-            store.set_pin(&pid, &spki, TrustState::Trusted)?;
-        }
-        Ok::<usize, trust::DynErr>(store.pin_count())
-    });
+    // Serialize 20 concurrent producer updates through single-writer FIFO TrustActor (zero torn JSON).
+    let (tx, rx) = mpsc::channel::<TrustCmd>(32);
+    let writer = spawn_trust_actor(pins_path.clone(), rx);
 
     let mut producers = Vec::new();
     for i in 0..20usize {
         let txc = tx.clone();
         producers.push(tokio::spawn(async move {
-            txc.send((format!("peer-{i:02}"), format!("spki-{i:02}")))
+            let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+            txc.send(TrustCmd::SetPin {
+                peer_id: format!("peer-{i:02}"),
+                spki_hex: format!("spki-{i:02}"),
+                state: TrustState::Trusted,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            reply_rx
                 .await
+                .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())
         }));
     }
-    drop(tx);
     for p in producers {
         p.await??;
     }
+    let (auth_tx, auth_rx) = tokio::sync::oneshot::channel();
+    tx.send(TrustCmd::Authorize {
+        peer_id: "peer-00".to_string(),
+        presented_spki_hex: "spki-00".to_string(),
+        reply: auth_tx,
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    auth_rx
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    drop(tx);
     let final_count = writer.await??;
     require(final_count == 20, "expected 20 pinned peers")?;
     let mode = fs::metadata(&pins_path)?.permissions().mode() & 0o777;
     require(mode == 0o600, "trust_pins.json mode is not 0600")?;
+    let leftover_temps = fs::read_dir(&dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".trust_pins.tmp."))
+        .count();
+    require(leftover_temps == 0, "leftover temp files after atomic pin writes")?;
+
+    // Constant-time SPKI byte compare sanity check.
+    let ct_ok = constant_time_eq(b"spki-0123456789abcdef", b"spki-0123456789abcdef")
+        && !constant_time_eq(b"Xpki-0123456789abcdef", b"spki-0123456789abcdef")
+        && !constant_time_eq(b"spki-0123456789abcdeX", b"spki-0123456789abcdef")
+        && !constant_time_eq(b"spki-short", b"spki-longer");
+    require(ct_ok, "constant_time_eq verification failed")?;
+
+    // Negative test: read-only directory must propagate mismatch persistence error AND keep memory lock.
+    let ro_dir = dir.join("ro_mismatch");
+    fs::create_dir_all(&ro_dir)?;
+    let ro_pins = ro_dir.join("trust_pins.json");
+    let mut ro_store = TrustStore::load_or_init(ro_pins)?;
+    ro_store.set_pin("peer-ro", "spki-ro-real", TrustState::Trusted)?;
+    let mut ro_perms = fs::metadata(&ro_dir)?.permissions();
+    ro_perms.set_mode(0o555);
+    fs::set_permissions(&ro_dir, ro_perms)?;
+    let persist_res = ro_store.authorize("peer-ro", "spki-ro-rogue");
+    let locked_res = ro_store.authorize("peer-ro", "spki-ro-real");
+    let mut restore_perms = fs::metadata(&ro_dir)?.permissions();
+    restore_perms.set_mode(0o700);
+    fs::set_permissions(&ro_dir, restore_perms)?;
+    let ro_leftovers = fs::read_dir(&ro_dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".trust_pins.tmp."))
+        .count();
+    let persist_err_propagated = matches!(
+        persist_res,
+        Err(TrustAuthError::MismatchPersistFailed { .. })
+    );
+    let memory_lock_preserved = matches!(locked_res, Err(TrustAuthError::Mismatch));
+    require(persist_err_propagated, "mismatch persist error was swallowed")?;
+    require(memory_lock_preserved, "in-memory mismatch lock was not preserved")?;
+    require(ro_leftovers == 0, "leftover temp files after read-only mismatch")?;
 
     // Truncate mid-JSON -> fail-closed!
     let full = fs::read(&pins_path)?;
@@ -186,6 +243,11 @@ async fn run_trust_pins_atomic_and_fail_closed(work: &Path) -> Res<Value> {
         "concurrentWrites": 20,
         "finalPinCount": final_count,
         "fileModeOctal": format!("{mode:04o}"),
+        "singleWriterActorUsed": true,
+        "leftoverTempFiles": leftover_temps + ro_leftovers,
+        "constantTimeCompareVerified": ct_ok,
+        "mismatchPersistErrorPropagated": persist_err_propagated,
+        "mismatchMemoryLockPreserved": memory_lock_preserved,
         "truncatedError": trunc_err,
         "garbageError": garbage_err,
     }))
@@ -236,8 +298,29 @@ fn run_corrupt_history_recovery_and_isolation(work: &Path) -> Res<Value> {
     )?;
     require(recovered.records().is_empty(), "recovered WAL not clean empty")?;
 
-    // Confirm rebuilt WAL is writable and readable.
+    // Confirm rebuilt WAL is writable and readable, then corrupt a SECOND time immediately (same second).
     recovered.append_sync(&HistoryRecord {
+        seq: 1,
+        peer_id: "peer-safe".to_string(),
+        kind: "FileSaved".to_string(),
+        summary: "after_recovery.bin".to_string(),
+        bytes: 1024,
+    })?;
+    drop(recovered);
+    let second_corrupt = b"GYW1_SECOND_CORRUPT_PAYLOAD".to_vec();
+    fs::write(&wal_path, &second_corrupt)?;
+    let mut recovered_second = HistoryWal::open_or_recover(wal_path.clone())?;
+    let backup2 = recovered_second
+        .recovered_backup()
+        .ok_or("expected second corrupt backup file")?
+        .to_path_buf();
+    let distinct_backups = backup != backup2;
+    let first_preserved = fs::read(&backup)? == raw;
+    let second_preserved = fs::read(&backup2)? == second_corrupt;
+    require(distinct_backups, "same-second corrupt recovery collided")?;
+    require(first_preserved && second_preserved, "corrupt WAL backups lost bytes")?;
+
+    recovered_second.append_sync(&HistoryRecord {
         seq: 1,
         peer_id: "peer-safe".to_string(),
         kind: "FileSaved".to_string(),
@@ -256,6 +339,10 @@ fn run_corrupt_history_recovery_and_isolation(work: &Path) -> Res<Value> {
         "scenario": "corrupt_history_recovery_and_isolation",
         "state": "Pass",
         "backupPath": backup.to_string_lossy(),
+        "secondBackupPath": backup2.to_string_lossy(),
+        "distinctBackups": distinct_backups,
+        "firstBackupPreserved": first_preserved,
+        "secondBackupPreserved": second_preserved,
         "pinsSha256Before": pins_sha_before,
         "pinsSha256After": pins_sha_after,
         "pinsModeOctal": format!("{pins_mode_after:04o}"),

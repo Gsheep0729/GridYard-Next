@@ -3,7 +3,7 @@
 //! Blind Tier 2 Peer Relay OS process: HMAC tickets, zero disk, optional 1-bit tamper, bounded wire sample.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     net::Shutdown,
     sync::{
         Arc,
@@ -22,6 +22,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
     sync::Mutex,
+    time::MissedTickBehavior,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -31,6 +32,8 @@ const MAX_LINE: usize = 4096;
 const RELAY_BUF: usize = 64 * 1024;
 const MAX_WIRE_SAMPLE: usize = 256 * 1024;
 const TAMPER_AFTER_BYTES: u64 = 16 * 1024;
+const PENDING_IDLE_TIMEOUT_MS: u64 = 30_000;
+const SWEEP_INTERVAL_MS: u64 = 200;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RelayTicket {
@@ -123,26 +126,54 @@ struct PendingPeer {
     role: String,
     stream: TcpStream,
     close_handle: Arc<std::net::TcpStream>,
+    socket_id: u64,
+    expires_at_ms: u64,
 }
 
 struct RelayState {
     hmac_key: hmac::Key,
     next_ticket_seq: AtomicU64,
-    used_tickets: Mutex<HashSet<String>>,
+    next_socket_id: AtomicU64,
+    used_tickets: Mutex<HashMap<String, u64>>,
     pending: Mutex<HashMap<String, PendingPeer>>,
-    tamper_sessions: Mutex<HashSet<String>>,
+    tamper_sessions: Mutex<HashMap<String, u64>>,
     wire_sample: Mutex<Vec<u8>>,
     relayed_s2r_bytes: AtomicU64,
     relayed_r2s_bytes: AtomicU64,
+    evicted_used_tickets: AtomicU64,
+    evicted_pending_peers: AtomicU64,
+    evicted_tamper_sessions: AtomicU64,
     tampered_bit: AtomicBool,
-    active_sockets: Mutex<Vec<Arc<std::net::TcpStream>>>,
+    active_sockets: Mutex<HashMap<u64, Arc<std::net::TcpStream>>>,
     tracker: TaskTracker,
     cancel: CancellationToken,
     baseline_rss_kib: u64,
 }
 
 impl RelayState {
-    fn issue_pair(&self, session_id: &str, ttl_ms: u64) -> Res<(RelayTicket, RelayTicket)> {
+    fn new(hmac_key: hmac::Key, baseline_rss_kib: u64) -> Self {
+        Self {
+            hmac_key,
+            next_ticket_seq: AtomicU64::new(1),
+            next_socket_id: AtomicU64::new(1),
+            used_tickets: Mutex::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
+            tamper_sessions: Mutex::new(HashMap::new()),
+            wire_sample: Mutex::new(Vec::new()),
+            relayed_s2r_bytes: AtomicU64::new(0),
+            relayed_r2s_bytes: AtomicU64::new(0),
+            evicted_used_tickets: AtomicU64::new(0),
+            evicted_pending_peers: AtomicU64::new(0),
+            evicted_tamper_sessions: AtomicU64::new(0),
+            tampered_bit: AtomicBool::new(false),
+            active_sockets: Mutex::new(HashMap::new()),
+            tracker: TaskTracker::new(),
+            cancel: CancellationToken::new(),
+            baseline_rss_kib,
+        }
+    }
+
+    fn issue_pair(&self, session_id: &str, ttl_ms: u64) -> Res<(RelayTicket, RelayTicket, u64)> {
         let seq1 = self.next_ticket_seq.fetch_add(2, Ordering::Relaxed);
         let rng = SystemRandom::new();
         let mut nonce_a = [0u8; 8];
@@ -154,16 +185,95 @@ impl RelayState {
         let tid_r = format!("t-{}-{}", seq1 + 1, hex_encode(&nonce_b));
         let s_ticket = sign_ticket(&self.hmac_key, session_id, &tid_s, "sender", exp);
         let r_ticket = sign_ticket(&self.hmac_key, session_id, &tid_r, "receiver", exp);
-        Ok((s_ticket, r_ticket))
+        Ok((s_ticket, r_ticket, exp))
     }
 
-    async fn register_socket(&self, sock: &Arc<std::net::TcpStream>) {
-        self.active_sockets.lock().await.push(sock.clone());
+    async fn register_socket(&self, sock: &Arc<std::net::TcpStream>) -> u64 {
+        let id = self.next_socket_id.fetch_add(1, Ordering::Relaxed);
+        self.active_sockets.lock().await.insert(id, sock.clone());
+        id
+    }
+
+    async fn unregister_socket(&self, id: u64) {
+        self.active_sockets.lock().await.remove(&id);
+    }
+
+    /// Acquire one lock at a time to prevent lock-order inversions and drop locks before OS shutdown.
+    async fn prune_expired(&self, now: u64) {
+        let used_removed = {
+            let mut used = self.used_tickets.lock().await;
+            let before = used.len();
+            used.retain(|_, exp_ms| *exp_ms > now);
+            before.saturating_sub(used.len()) as u64
+        };
+        if used_removed > 0 {
+            self.evicted_used_tickets
+                .fetch_add(used_removed, Ordering::Relaxed);
+        }
+
+        let tamper_removed = {
+            let mut tamper = self.tamper_sessions.lock().await;
+            let before = tamper.len();
+            tamper.retain(|_, exp_ms| *exp_ms > now);
+            before.saturating_sub(tamper.len()) as u64
+        };
+        if tamper_removed > 0 {
+            self.evicted_tamper_sessions
+                .fetch_add(tamper_removed, Ordering::Relaxed);
+        }
+
+        let evicted_peers = {
+            let mut pending = self.pending.lock().await;
+            let expired_keys: Vec<String> = pending
+                .iter()
+                .filter(|(_, peer)| peer.expires_at_ms <= now)
+                .map(|(k, _)| k.clone())
+                .collect();
+            let mut evicted = Vec::with_capacity(expired_keys.len());
+            for key in expired_keys {
+                if let Some(peer) = pending.remove(&key) {
+                    evicted.push(peer);
+                }
+            }
+            evicted
+        };
+        if !evicted_peers.is_empty() {
+            self.evicted_pending_peers
+                .fetch_add(evicted_peers.len() as u64, Ordering::Relaxed);
+            for peer in evicted_peers {
+                let _ = peer.close_handle.shutdown(Shutdown::Both);
+                self.unregister_socket(peer.socket_id).await;
+            }
+        }
     }
 
     async fn shutdown_all_sockets(&self) {
-        let list = self.active_sockets.lock().await.clone();
+        let list: Vec<Arc<std::net::TcpStream>> = self
+            .active_sockets
+            .lock()
+            .await
+            .values()
+            .cloned()
+            .collect();
         for sock in list {
+            let _ = sock.shutdown(Shutdown::Both);
+        }
+    }
+
+    async fn drain_pending_and_shutdown(&self) {
+        let pending_peers: Vec<PendingPeer> = {
+            let mut pending = self.pending.lock().await;
+            pending.drain().map(|(_, p)| p).collect()
+        };
+        for peer in pending_peers {
+            let _ = peer.close_handle.shutdown(Shutdown::Both);
+            self.unregister_socket(peer.socket_id).await;
+        }
+        let remaining: Vec<(u64, Arc<std::net::TcpStream>)> = {
+            let mut sockets = self.active_sockets.lock().await;
+            sockets.drain().collect()
+        };
+        for (_, sock) in remaining {
             let _ = sock.shutdown(Shutdown::Both);
         }
     }
@@ -262,16 +372,19 @@ async fn handle_relay_conn(mut stream: TcpStream, state: Arc<RelayState>) {
         let _ = send_json_line(&mut stream, &json!({"status": "Rejected", "code": "TicketRoleMismatch"})).await;
         return;
     }
-    if now_ms() >= hello.ticket.expires_at_ms {
+    let now = now_ms();
+    state.prune_expired(now).await;
+    if now >= hello.ticket.expires_at_ms {
         let _ = send_json_line(&mut stream, &json!({"status": "Rejected", "code": "TicketExpired"})).await;
         return;
     }
     {
         let mut used = state.used_tickets.lock().await;
-        if !used.insert(hello.ticket.ticket_id.clone()) {
+        if used.contains_key(&hello.ticket.ticket_id) {
             let _ = send_json_line(&mut stream, &json!({"status": "Rejected", "code": "TicketReplayed"})).await;
             return;
         }
+        used.insert(hello.ticket.ticket_id.clone(), hello.ticket.expires_at_ms);
     }
 
     let std_sock = match stream.into_std() {
@@ -282,24 +395,45 @@ async fn handle_relay_conn(mut stream: TcpStream, state: Arc<RelayState>) {
         Ok(h) => Arc::new(h),
         Err(_) => return,
     };
-    let mut stream = match TcpStream::from_std(std_sock) {
+    let stream = match TcpStream::from_std(std_sock) {
         Ok(s) => s,
         Err(_) => return,
     };
-    state.register_socket(&handle).await;
+    let sock_id = state.register_socket(&handle).await;
 
     let session_id = hello.ticket.session_id.clone();
     let role = hello.ticket.role.clone();
-    let peer = {
+    let pending_deadline_ms = hello
+        .ticket
+        .expires_at_ms
+        .min(now.saturating_add(PENDING_IDLE_TIMEOUT_MS));
+    enum PendingOutcome {
+        Stored(Option<PendingPeer>),
+        DuplicateRole(TcpStream, Arc<std::net::TcpStream>),
+        Paired(PendingPeer, TcpStream, Arc<std::net::TcpStream>),
+    }
+    let outcome = {
         let mut pending = state.pending.lock().await;
         if let Some(existing) = pending.get(&session_id) {
-            if existing.role == role {
-                let _ = send_json_line(&mut stream, &json!({"status": "Rejected", "code": "DuplicateRole"})).await;
-                return;
-            }
-            match pending.remove(&session_id) {
-                Some(p) => p,
-                None => return,
+            if existing.expires_at_ms <= now {
+                let expired_old = pending.remove(&session_id);
+                pending.insert(
+                    session_id.clone(),
+                    PendingPeer {
+                        role,
+                        stream,
+                        close_handle: handle,
+                        socket_id: sock_id,
+                        expires_at_ms: pending_deadline_ms,
+                    },
+                );
+                PendingOutcome::Stored(expired_old)
+            } else if existing.role == role {
+                PendingOutcome::DuplicateRole(stream, handle)
+            } else if let Some(peer) = pending.remove(&session_id) {
+                PendingOutcome::Paired(peer, stream, handle)
+            } else {
+                PendingOutcome::DuplicateRole(stream, handle)
             }
         } else {
             pending.insert(
@@ -308,13 +442,36 @@ async fn handle_relay_conn(mut stream: TcpStream, state: Arc<RelayState>) {
                     role,
                     stream,
                     close_handle: handle,
+                    socket_id: sock_id,
+                    expires_at_ms: pending_deadline_ms,
                 },
             );
-            return;
+            PendingOutcome::Stored(None)
         }
     };
+    let (peer, stream, handle) = match outcome {
+        PendingOutcome::Stored(old_opt) => {
+            if let Some(old_peer) = old_opt {
+                state.evicted_pending_peers.fetch_add(1, Ordering::Relaxed);
+                let _ = old_peer.close_handle.shutdown(Shutdown::Both);
+                state.unregister_socket(old_peer.socket_id).await;
+            }
+            return;
+        }
+        PendingOutcome::DuplicateRole(mut dup_stream, dup_handle) => {
+            let _ = send_json_line(
+                &mut dup_stream,
+                &json!({"status": "Rejected", "code": "DuplicateRole"}),
+            )
+            .await;
+            let _ = dup_handle.shutdown(Shutdown::Both);
+            state.unregister_socket(sock_id).await;
+            return;
+        }
+        PendingOutcome::Paired(peer, stream, handle) => (peer, stream, handle),
+    };
 
-    let (mut sender_sock, mut receiver_sock) = if role == "sender" {
+    let (mut sender_sock, mut receiver_sock) = if hello.ticket.role == "sender" {
         (stream, peer.stream)
     } else {
         (peer.stream, stream)
@@ -323,10 +480,19 @@ async fn handle_relay_conn(mut stream: TcpStream, state: Arc<RelayState>) {
     if send_json_line(&mut sender_sock, &ready_msg).await.is_err()
         || send_json_line(&mut receiver_sock, &ready_msg).await.is_err()
     {
+        let _ = peer.close_handle.shutdown(Shutdown::Both);
+        let _ = handle.shutdown(Shutdown::Both);
+        state.unregister_socket(peer.socket_id).await;
+        state.unregister_socket(sock_id).await;
         return;
     }
 
-    let tamper_once = state.tamper_sessions.lock().await.remove(&session_id);
+    let tamper_once = state
+        .tamper_sessions
+        .lock()
+        .await
+        .remove(&session_id)
+        .is_some_and(|exp_ms| exp_ms > now_ms());
     let (s_read, s_write) = sender_sock.into_split();
     let (r_read, r_write) = receiver_sock.into_split();
     let st_a = state.clone();
@@ -340,6 +506,8 @@ async fn handle_relay_conn(mut stream: TcpStream, state: Arc<RelayState>) {
     let _ = tokio::join!(s2r, r2s);
     let _ = peer.close_handle.shutdown(Shutdown::Both);
     let _ = handle.shutdown(Shutdown::Both);
+    state.unregister_socket(peer.socket_id).await;
+    state.unregister_socket(sock_id).await;
 }
 
 async fn handle_control_conn(mut stream: TcpStream, state: Arc<RelayState>) {
@@ -354,14 +522,19 @@ async fn handle_control_conn(mut stream: TcpStream, state: Arc<RelayState>) {
     };
     match req.get("cmd").and_then(Value::as_str) {
         Some("issue") => {
+            state.prune_expired(now_ms()).await;
             let sid = req.get("session_id").and_then(Value::as_str).unwrap_or("default");
             let ttl_ms = req.get("ttl_ms").and_then(Value::as_u64).unwrap_or(10_000);
             let tamper = req.get("tamper_once").and_then(Value::as_bool).unwrap_or(false);
-            if tamper {
-                state.tamper_sessions.lock().await.insert(sid.to_string());
-            }
             match state.issue_pair(sid, ttl_ms) {
-                Ok((st, rt)) => {
+                Ok((st, rt, exp_ms)) => {
+                    if tamper {
+                        state
+                            .tamper_sessions
+                            .lock()
+                            .await
+                            .insert(sid.to_string(), exp_ms);
+                    }
                     let _ = send_json_line(&mut stream, &json!({"sender_ticket": st, "receiver_ticket": rt})).await;
                 }
                 Err(e) => {
@@ -370,7 +543,12 @@ async fn handle_control_conn(mut stream: TcpStream, state: Arc<RelayState>) {
             }
         }
         Some("stats") => {
+            state.prune_expired(now_ms()).await;
             let sample_len = state.wire_sample.lock().await.len();
+            let active_sockets = state.active_sockets.lock().await.len();
+            let used_tickets = state.used_tickets.lock().await.len();
+            let pending_count = state.pending.lock().await.len();
+            let tamper_sessions = state.tamper_sessions.lock().await.len();
             let hwm = read_proc_status_kib("VmHWM:").unwrap_or(0);
             let rss = read_proc_status_kib("VmRSS:").unwrap_or(0);
             let _ = send_json_line(
@@ -385,6 +563,13 @@ async fn handle_control_conn(mut stream: TcpStream, state: Arc<RelayState>) {
                     "relayedR2sBytes": state.relayed_r2s_bytes.load(Ordering::Relaxed),
                     "tamperedBit": state.tampered_bit.load(Ordering::Relaxed),
                     "wireSampleBytes": sample_len,
+                    "activeSockets": active_sockets,
+                    "usedTicketsCount": used_tickets,
+                    "pendingCount": pending_count,
+                    "tamperSessionsCount": tamper_sessions,
+                    "evictedUsedTickets": state.evicted_used_tickets.load(Ordering::Relaxed),
+                    "evictedPendingPeers": state.evicted_pending_peers.load(Ordering::Relaxed),
+                    "evictedTamperSessions": state.evicted_tamper_sessions.load(Ordering::Relaxed),
                 }),
             )
             .await;
@@ -417,21 +602,10 @@ pub async fn run_relay() -> Res<Value> {
     let ctrl_listener = TcpListener::bind("127.0.0.1:0").await?;
     let relay_addr = data_listener.local_addr()?.to_string();
     let control_addr = ctrl_listener.local_addr()?.to_string();
-    let state = Arc::new(RelayState {
-        hmac_key: hmac::Key::new(hmac::HMAC_SHA256, &secret),
-        next_ticket_seq: AtomicU64::new(1),
-        used_tickets: Mutex::new(HashSet::new()),
-        pending: Mutex::new(HashMap::new()),
-        tamper_sessions: Mutex::new(HashSet::new()),
-        wire_sample: Mutex::new(Vec::new()),
-        relayed_s2r_bytes: AtomicU64::new(0),
-        relayed_r2s_bytes: AtomicU64::new(0),
-        tampered_bit: AtomicBool::new(false),
-        active_sockets: Mutex::new(Vec::new()),
-        tracker: TaskTracker::new(),
-        cancel: CancellationToken::new(),
+    let state = Arc::new(RelayState::new(
+        hmac::Key::new(hmac::HMAC_SHA256, &secret),
         baseline_rss_kib,
-    });
+    ));
 
     println!(
         "{}",
@@ -446,6 +620,8 @@ pub async fn run_relay() -> Res<Value> {
     );
 
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut sweep_interval = tokio::time::interval(Duration::from_millis(SWEEP_INTERVAL_MS));
+    sweep_interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             biased;
@@ -457,6 +633,9 @@ pub async fn run_relay() -> Res<Value> {
             _ = state.cancel.cancelled() => {
                 state.shutdown_all_sockets().await;
                 break;
+            }
+            _ = sweep_interval.tick() => {
+                state.prune_expired(now_ms()).await;
             }
             accepted = data_listener.accept() => {
                 if let Ok((sock, _)) = accepted {
@@ -474,11 +653,15 @@ pub async fn run_relay() -> Res<Value> {
     }
 
     let drain_t0 = Instant::now();
-    state.shutdown_all_sockets().await;
+    state.drain_pending_and_shutdown().await;
     state.tracker.close();
     let within_500ms = tokio::time::timeout(Duration::from_millis(500), state.tracker.wait())
         .await
         .is_ok();
+    let active_sockets = state.active_sockets.lock().await.len();
+    let used_tickets = state.used_tickets.lock().await.len();
+    let pending_count = state.pending.lock().await.len();
+    let tamper_sessions = state.tamper_sessions.lock().await.len();
     let drain_ms = drain_t0.elapsed().as_secs_f64() * 1000.0;
     let hwm = read_proc_status_kib("VmHWM:").unwrap_or(0);
     Ok(json!({
@@ -491,8 +674,67 @@ pub async fn run_relay() -> Res<Value> {
         "relayedS2rBytes": state.relayed_s2r_bytes.load(Ordering::Relaxed),
         "relayedR2sBytes": state.relayed_r2s_bytes.load(Ordering::Relaxed),
         "tamperedBit": state.tampered_bit.load(Ordering::Relaxed),
+        "activeSockets": active_sockets,
+        "usedTicketsCount": used_tickets,
+        "pendingCount": pending_count,
+        "tamperSessionsCount": tamper_sessions,
+        "evictedUsedTickets": state.evicted_used_tickets.load(Ordering::Relaxed),
+        "evictedPendingPeers": state.evicted_pending_peers.load(Ordering::Relaxed),
+        "evictedTamperSessions": state.evicted_tamper_sessions.load(Ordering::Relaxed),
         "drainMs": drain_ms,
         "within500ms": within_500ms,
         "orphanTasks": state.tracker.len(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn active_sockets_and_ttl_eviction_cleanup() -> Res<()> {
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &[7u8; 32]);
+        let state = RelayState::new(key, 0);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let client = TcpStream::connect(addr).await?;
+        let (server, _) = listener.accept().await?;
+        let std_sock = server.into_std()?;
+        let close_handle = Arc::new(std_sock.try_clone()?);
+        let server_stream = TcpStream::from_std(std_sock)?;
+        let sock_id = state.register_socket(&close_handle).await;
+        assert_eq!(state.active_sockets.lock().await.len(), 1);
+
+        state.used_tickets.lock().await.insert("t-expired".to_string(), 100);
+        state.used_tickets.lock().await.insert("t-live".to_string(), 500);
+        state.tamper_sessions.lock().await.insert("s-expired".to_string(), 100);
+        state.tamper_sessions.lock().await.insert("s-live".to_string(), 500);
+        state.pending.lock().await.insert(
+            "p-expired".to_string(),
+            PendingPeer {
+                role: "sender".to_string(),
+                stream: server_stream,
+                close_handle,
+                socket_id: sock_id,
+                expires_at_ms: 100,
+            },
+        );
+
+        state.prune_expired(150).await;
+        assert_eq!(state.active_sockets.lock().await.len(), 0);
+        assert_eq!(state.pending.lock().await.len(), 0);
+        assert_eq!(state.used_tickets.lock().await.len(), 1);
+        assert_eq!(state.tamper_sessions.lock().await.len(), 1);
+        assert_eq!(state.evicted_used_tickets.load(Ordering::Relaxed), 1);
+        assert_eq!(state.evicted_pending_peers.load(Ordering::Relaxed), 1);
+        assert_eq!(state.evicted_tamper_sessions.load(Ordering::Relaxed), 1);
+
+        // Confirm live entries remain until their TTL elapses.
+        state.prune_expired(600).await;
+        assert_eq!(state.used_tickets.lock().await.len(), 0);
+        assert_eq!(state.tamper_sessions.lock().await.len(), 0);
+        drop(client);
+        Ok(())
+    }
 }

@@ -534,12 +534,18 @@ pub async fn run_ack_4_stages_and_empty_dir(work_dir: &Path) -> Res<Value> {
         )?;
         offer.write_to(&mut tx_stream).await?;
         sm.apply_frame(&offer)?;
+        let empty_mid_state = sm.state();
+        require(empty_mid_state == SessionState::Syncing, "empty dir must enter Syncing before ACK")?;
         let ack = WireFrame::read_from(&mut tx_stream).await?;
         require(ack.msg_type == MsgType::TransferDoneAck, "empty dir missing TransferDoneAck")?;
         let body: TransferDoneAckPayload = serde_json::from_slice(&ack.payload)?;
         require(body.status == "PeerSaved" && body.bytes == 0 && body.entry_count == 1, "bad empty dir ack")?;
         sm.apply_frame(&ack)?;
-        Ok::<(String, TransferDoneAckPayload), DynErr>((sm.state().as_str().to_string(), body))
+        Ok::<(String, String, TransferDoneAckPayload), DynErr>((
+            empty_mid_state.as_str().to_string(),
+            sm.state().as_str().to_string(),
+            body,
+        ))
     });
     let recv_empty = tokio::spawn(async move {
         let mut rx_stream = rx_in.await?.compat();
@@ -570,18 +576,35 @@ pub async fn run_ack_4_stages_and_empty_dir(work_dir: &Path) -> Res<Value> {
         .await?;
         Ok::<(), DynErr>(())
     });
-    let (empty_state, empty_ack) = send_empty.await??;
+    let (empty_mid_state, empty_state, empty_ack) = send_empty.await??;
     recv_empty.await??;
     drivers.shutdown().await;
     let created_dir = empty_base.join("empty_folder");
     let child_count = fs::read_dir(&created_dir)?.count();
     require(empty_state == "PeerSaved" && created_dir.is_dir() && child_count == 0, "empty dir check failed")?;
 
+    // Negative assertion: Receiving must reject TransferDoneAck directly (only Syncing -> PeerSaved).
+    let mut neg_sm = SessionStateMachine::new(TransportMode::Direct);
+    neg_sm.open_session(6)?;
+    let mid = neg_sm.apply_frame(&WireFrame::new(6, MsgType::FileOffer, Vec::new()))?;
+    require(mid == SessionState::Receiving, "expected Receiving after FileOffer")?;
+    let neg_res = neg_sm.apply_frame(&WireFrame::new(6, MsgType::TransferDoneAck, Vec::new()));
+    let receiving_direct_ack_rejected = matches!(
+        neg_res,
+        Err(ProtoError::InvalidTransition {
+            from: SessionState::Receiving,
+            msg: MsgType::TransferDoneAck,
+        })
+    ) && neg_sm.state() == SessionState::Receiving;
+    require(receiving_direct_ack_rejected, "Receiving accepted TransferDoneAck directly")?;
+
     Ok(json!({
         "scenario": "ack_4_stages_and_empty_dir",
         "state": "Pass",
         "stages": stage_results,
+        "receivingDirectAckRejected": receiving_direct_ack_rejected,
         "emptyDir": {
+            "intermediateState": empty_mid_state,
             "senderTerminalState": empty_state,
             "ackStatus": empty_ack.status,
             "bytes": empty_ack.bytes,

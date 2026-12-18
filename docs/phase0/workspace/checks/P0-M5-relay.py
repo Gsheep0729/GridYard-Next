@@ -163,6 +163,25 @@ def read_last_json(text: str) -> dict[str, Any]:
     return json.loads(lines[-1]) if lines else {}
 
 
+def wait_active_sockets_zero(ctrl_addr: str, timeout_s: float = 2.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_s
+    last: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        last = ctrl_cmd(ctrl_addr, {"cmd": "stats"})
+        if last.get("activeSockets") == 0:
+            return last
+        time.sleep(0.02)
+    return last
+
+
+def find_staging_leftovers(work: Path) -> list[str]:
+    leftovers: list[str] = []
+    for p in work.rglob("*"):
+        if p.name.startswith(".gy-stage-") or p.name.endswith(".part"):
+            leftovers.append(str(p))
+    return leftovers
+
+
 def run(root: Path, out: Path) -> dict[str, Any]:
     out.mkdir(parents=True, exist_ok=True)
     env = isolated_env(root)
@@ -257,6 +276,10 @@ def run(root: Path, out: Path) -> dict[str, Any]:
         need(not relay_cwd_files, f"relay created files in cwd: {relay_cwd_files}")
         need(not regular_fds_seen, f"relay opened regular files: {regular_fds_seen}")
         need(len(wire_sample) >= 64 * 1024, "wire sample too small")
+        after_stats = wait_active_sockets_zero(r_ready["controlAddr"])
+        need(after_stats.get("activeSockets") == 0, f"active_sockets leaked after sentinel transfer: {after_stats}")
+        leftovers = find_staging_leftovers(work)
+        need(not leftovers, f"staging leftovers after sentinel transfer: {leftovers}")
         scenarios["relay_zero_disk_and_zero_plaintext"] = {
             "state": "Pass",
             "relayPid": r_ready["pid"],
@@ -266,9 +289,12 @@ def run(root: Path, out: Path) -> dict[str, Any]:
             "relayCwdFiles": relay_cwd_files,
             "relayRegularFdsObserved": regular_fds_seen,
             "relayFdSnapshotSample": last_fd_snapshot,
+            "activeSocketsAfter": after_stats["activeSockets"],
+            "stagingLeftovers": leftovers,
         }
     finally:
-        stop_relay_clean(r_proc, r_ready["controlAddr"])
+        sentinel_shutdown = stop_relay_clean(r_proc, r_ready["controlAddr"])
+    need(sentinel_shutdown.get("activeSockets") == 0, f"active_sockets non-zero at shutdown: {sentinel_shutdown}")
 
     # 3. relay_tamper_abort: flip 1 bit in-flight after RelayReady -> AEAD aborts, 0 committed bytes.
     r_proc, r_ready = start_relay(binary, env, relay_cwd)
@@ -295,6 +321,10 @@ def run(root: Path, out: Path) -> dict[str, Any]:
         need(not dst.exists() and not dst.with_suffix(".part").exists(), "receiver retained corrupted data")
         r_err_json = read_last_json(r_err)
         need(r_err_json.get("appBytesCommitted") == 0, "receiver committed corrupted bytes")
+        after_stats = wait_active_sockets_zero(r_ready["controlAddr"])
+        need(after_stats.get("activeSockets") == 0, f"active_sockets leaked after tamper abort: {after_stats}")
+        leftovers = find_staging_leftovers(work)
+        need(not leftovers, f"staging leftovers after tamper abort: {leftovers}")
         scenarios["relay_tamper_abort"] = {
             "state": "Pass",
             "tamperedBitInjected": stats["tamperedBit"],
@@ -304,9 +334,12 @@ def run(root: Path, out: Path) -> dict[str, Any]:
             "senderError": read_last_json(s_err).get("error"),
             "finalFileExists": dst.exists(),
             "partFileExists": dst.with_suffix(".part").exists(),
+            "activeSocketsAfter": after_stats["activeSockets"],
+            "stagingLeftovers": leftovers,
         }
     finally:
-        stop_relay_clean(r_proc, r_ready["controlAddr"])
+        tamper_shutdown = stop_relay_clean(r_proc, r_ready["controlAddr"])
+    need(tamper_shutdown.get("activeSockets") == 0, f"active_sockets non-zero after tamper shutdown: {tamper_shutdown}")
 
     # 4a. transfer_200mib: full 200 MiB end-to-end encrypted transfer + RSS <= 32 MiB delta.
     r_proc, r_ready = start_relay(binary, env, relay_cwd)
@@ -330,15 +363,18 @@ def run(root: Path, out: Path) -> dict[str, Any]:
         need(send_p.returncode == 0 and recv_p.returncode == 0, f"200MiB failed: {s_err} | {r_err}")
         s_json = read_last_json(s_out)
         r_json = read_last_json(r_out)
-        stats = ctrl_cmd(r_ready["controlAddr"], {"cmd": "stats"})
+        stats = wait_active_sockets_zero(r_ready["controlAddr"])
+        need(stats.get("activeSockets") == 0, f"active_sockets leaked after 200MiB transfer: {stats}")
         need(s_json["bytesSent"] == BYTES_200MIB and r_json["bytesReceived"] == BYTES_200MIB, "200MiB size mismatch")
         need(s_json["blake3"] == r_json["blake3"], "200MiB blake3 mismatch")
         need(dst.stat().st_size == BYTES_200MIB, "200MiB disk size mismatch")
         delta_hwm_mib = stats["deltaHwmKib"] / 1024.0
         need(delta_hwm_mib <= 32.0, f"relay RSS delta {delta_hwm_mib:.2f} MiB > 32 MiB")
+        need(not find_staging_leftovers(work), "staging leftovers after 200MiB transfer")
         dst.unlink()
     finally:
         relay_shutdown_big = stop_relay_clean(r_proc, r_ready["controlAddr"])
+    need(relay_shutdown_big.get("activeSockets") == 0, f"active_sockets non-zero at 200MiB shutdown: {relay_shutdown_big}")
 
     # 4b. cancel_drain: SIGTERM all 3 active processes mid-transfer -> <=500ms exit & 0 orphans.
     r_proc, r_ready = start_relay(binary, env, relay_cwd)
@@ -376,6 +412,8 @@ def run(root: Path, out: Path) -> dict[str, Any]:
             need(node_j.get("event") == "shutdown" and node_j.get("within500ms") is True and node_j.get("orphanTasks") == 0,
                  f"bad shutdown report: {node_j}")
         need(not dst_c.exists() and not dst_c.with_suffix(".part").exists(), "cancel left partial file")
+        need(relj.get("activeSockets") == 0 and relj.get("pendingCount") == 0, f"cancel shutdown leaked maps: {relj}")
+        need(not find_staging_leftovers(work), "staging leftovers after cancel drain")
     finally:
         if r_proc.poll() is None:
             r_proc.kill()
@@ -390,6 +428,7 @@ def run(root: Path, out: Path) -> dict[str, Any]:
         "relayBaselineRssKib": stats["baselineRssKib"],
         "relayPeakHwmKib": stats["peakHwmKib"],
         "relayDeltaHwmMib": delta_hwm_mib,
+        "relayActiveSocketsAfter": stats["activeSockets"],
         "relayShutdown": relay_shutdown_big,
         "cancelDrainWallMs": wall_drain_ms,
         "cancelNodes": {"sender": sj, "receiver": rj, "relay": relj},
@@ -421,13 +460,136 @@ def run(root: Path, out: Path) -> dict[str, Any]:
              f"DEC-016 mismatch: sender={sc} receiver={rc_j}")
         need(rc_j.get("deliveredChatCount") == 0 and rc_j.get("deliveredChatBytes") == 0 and not dst_chat.exists(),
              "DEC-016 delivered chat or file bytes over relay")
+        chat_after = wait_active_sockets_zero(r_ready["controlAddr"])
+        need(chat_after.get("activeSockets") == 0, f"active_sockets leaked after chat reject: {chat_after}")
         scenarios["dec016_relay_chat_rejected"] = {
             "state": "Pass",
             "sender": sc,
             "receiver": rc_j,
+            "activeSocketsAfter": chat_after["activeSockets"],
         }
     finally:
-        stop_relay_clean(r_proc, r_ready["controlAddr"])
+        chat_shutdown = stop_relay_clean(r_proc, r_ready["controlAddr"])
+    need(chat_shutdown.get("activeSockets") == 0, f"active_sockets non-zero after chat shutdown: {chat_shutdown}")
+
+    # 6. ttl_eviction_and_socket_cleanup: unpaired pending peer, used_tickets, tamper_sessions all expire cleanly.
+    r_proc, r_ready = start_relay(binary, env, relay_cwd)
+    try:
+        ttl_pair = ctrl_cmd(
+            r_ready["controlAddr"],
+            {"cmd": "issue", "session_id": "ttl-1", "ttl_ms": 300, "tamper_once": True},
+        )
+        host, port_s = r_ready["relayAddr"].rsplit(":", 1)
+        lonely_sock = socket.create_connection((host, int(port_s)), timeout=5)
+        try:
+            lonely_sock.sendall(
+                (json.dumps({"ticket": ttl_pair["sender_ticket"], "claimed_role": "sender"}) + "\n").encode()
+            )
+            before_exp: dict[str, Any] = {}
+            deadline = time.monotonic() + 0.2
+            while time.monotonic() < deadline:
+                before_exp = ctrl_cmd(r_ready["controlAddr"], {"cmd": "stats"})
+                if before_exp.get("pendingCount") == 1:
+                    break
+                time.sleep(0.01)
+            need(
+                before_exp.get("usedTicketsCount") == 1
+                and before_exp.get("pendingCount") == 1
+                and before_exp.get("activeSockets") == 1
+                and before_exp.get("tamperSessionsCount") == 1,
+                f"expected active TTL entries before expiry: {before_exp}",
+            )
+            time.sleep(0.65)
+            after_exp: dict[str, Any] = {}
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                after_exp = ctrl_cmd(r_ready["controlAddr"], {"cmd": "stats"})
+                if (
+                    after_exp.get("usedTicketsCount") == 0
+                    and after_exp.get("pendingCount") == 0
+                    and after_exp.get("activeSockets") == 0
+                    and after_exp.get("tamperSessionsCount") == 0
+                ):
+                    break
+                time.sleep(0.02)
+            need(
+                after_exp.get("usedTicketsCount") == 0
+                and after_exp.get("pendingCount") == 0
+                and after_exp.get("activeSockets") == 0
+                and after_exp.get("tamperSessionsCount") == 0
+                and after_exp.get("evictedUsedTickets", 0) >= 1
+                and after_exp.get("evictedPendingPeers", 0) >= 1
+                and after_exp.get("evictedTamperSessions", 0) >= 1,
+                f"TTL eviction incomplete: {after_exp}",
+            )
+            lonely_sock.settimeout(1.0)
+            eof = lonely_sock.recv(16)
+            need(eof == b"", f"expired pending socket was not closed by relay: {eof!r}")
+            scenarios["ttl_eviction_and_socket_cleanup"] = {
+                "state": "Pass",
+                "beforeExpiry": {
+                    "usedTicketsCount": before_exp["usedTicketsCount"],
+                    "pendingCount": before_exp["pendingCount"],
+                    "activeSockets": before_exp["activeSockets"],
+                    "tamperSessionsCount": before_exp["tamperSessionsCount"],
+                },
+                "afterExpiry": {
+                    "usedTicketsCount": after_exp["usedTicketsCount"],
+                    "pendingCount": after_exp["pendingCount"],
+                    "activeSockets": after_exp["activeSockets"],
+                    "tamperSessionsCount": after_exp["tamperSessionsCount"],
+                    "evictedUsedTickets": after_exp["evictedUsedTickets"],
+                    "evictedPendingPeers": after_exp["evictedPendingPeers"],
+                    "evictedTamperSessions": after_exp["evictedTamperSessions"],
+                },
+                "pendingSocketClosedEof": eof == b"",
+            }
+        finally:
+            lonely_sock.close()
+    finally:
+        ttl_shutdown = stop_relay_clean(r_proc, r_ready["controlAddr"])
+    need(ttl_shutdown.get("activeSockets") == 0, f"active_sockets non-zero after TTL shutdown: {ttl_shutdown}")
+
+    # 7. receiver_collision_no_overwrite: fs-atomic publish_once refuses overwrite and leaves 0 staging dirs.
+    r_proc, r_ready = start_relay(binary, env, relay_cwd)
+    try:
+        pair = ctrl_cmd(r_ready["controlAddr"], {"cmd": "issue", "session_id": "coll-1", "ttl_ms": 10000})
+        col_dst = work / "collision.bin"
+        original = b"ORIGINAL_KEEP_INTACT"
+        col_dst.write_bytes(original)
+        recv_p = subprocess.Popen(
+            [str(binary), "--role", "receiver", "--relay-addr", r_ready["relayAddr"],
+             "--ticket", json.dumps(pair["receiver_ticket"]), "--key", str(r_key),
+             "--peer-spki", str(s_spki), "--out-file", str(col_dst)],
+            cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        send_p = subprocess.Popen(
+            [str(binary), "--role", "sender", "--relay-addr", r_ready["relayAddr"],
+             "--ticket", json.dumps(pair["sender_ticket"]), "--key", str(s_key),
+             "--peer-spki", str(r_spki), "--bytes", str(64 * 1024)],
+            cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        _, _s_err_col = send_p.communicate(timeout=15)
+        _, r_err_col = recv_p.communicate(timeout=15)
+        r_err_json = read_last_json(r_err_col)
+        need(recv_p.returncode != 0 and "Collision" in str(r_err_json.get("error", "")),
+             f"receiver did not fail with Collision: rc={recv_p.returncode} err={r_err_json}")
+        need(col_dst.read_bytes() == original, "existing destination file was overwritten")
+        leftovers = find_staging_leftovers(work)
+        need(not leftovers, f"staging leftovers after collision: {leftovers}")
+        col_after = wait_active_sockets_zero(r_ready["controlAddr"])
+        need(col_after.get("activeSockets") == 0, f"active_sockets leaked after collision: {col_after}")
+        scenarios["receiver_collision_no_overwrite"] = {
+            "state": "Pass",
+            "receiverExitCode": recv_p.returncode,
+            "receiverError": r_err_json.get("error"),
+            "originalPreserved": True,
+            "stagingLeftovers": leftovers,
+            "activeSocketsAfter": col_after["activeSockets"],
+        }
+    finally:
+        col_shutdown = stop_relay_clean(r_proc, r_ready["controlAddr"])
+    need(col_shutdown.get("activeSockets") == 0, f"active_sockets non-zero after collision shutdown: {col_shutdown}")
 
     return {
         "item": "P0-M5",

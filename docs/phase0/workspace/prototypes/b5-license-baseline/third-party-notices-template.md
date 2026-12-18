@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Phase 0 third-party notices template (auto-generated)
 
-This file is a Phase 0 `P0-B5` template generated from offline `cargo metadata --offline --locked`, all 9 Cargo prototype `Cargo.lock` files, `frontend/package-lock.json`, `license-checker`, and `deny.toml`. Root `THIRD_PARTY_NOTICES.md` is intentionally untouched by this generator.
+This file is a Phase 0 `P0-B5` template generated from offline `cargo metadata --offline --locked`, all 10 Cargo prototype `Cargo.lock` files, `frontend/package-lock.json`, `license-checker`, and `deny.toml`. Root `THIRD_PARTY_NOTICES.md` is intentionally untouched by this generator.
 
 ## Scope
 
-- **9 Cargo prototypes**: `m1-rpk-yamux`, `m2-fs-atomic`, `m3a-https`, `m3b-resume`, `b1-tauri-linux/src-tauri`, `p0-a-net-probe`, `m4-proto-v2-state-machine`, `m5-peer-relay-e2e`, `m6-trust-pins-and-storage-resilience`
+- **10 Cargo prototypes**: `m1-rpk-yamux`, `m2-fs-atomic`, `m3a-https`, `m3b-resume`, `b1-tauri-linux/src-tauri`, `p0-a-net-probe`, `m4-proto-v2-state-machine`, `m5-peer-relay-e2e`, `m6-trust-pins-and-storage-resilience`, `m8-five-tier-conn-engine`
 - **Frontend**: `docs/phase0/workspace/frontend` (private placeholder, `0` external locked npm dependencies)
 - **Machine-readable SBOM** (gitignored): `target/phase0/b5-sbom/phase0-sbom.json`
 - **Policy baseline**: `deny.toml` (SHA-256 `8d717c12ba9eda68cea81a7191e5779327b13ef02c79a5ca30e19a358e99a002`)
@@ -35,13 +35,14 @@ Explicitly approved upstream licenses beyond permissive MIT/Apache-2.0/BSD/ISC/U
 | `b1-tauri-linux` | `docs/phase0/workspace/prototypes/b1-tauri-linux/src-tauri` | 384 | 383 | 1 | `2dba98266d31bde4` |
 | `p0-a-net-probe` | `docs/phase0/workspace/prototypes/p0-a-net-probe` | 5 | 4 | 1 | `d3e76240cd860dcf` |
 | `m4-proto-v2-state-machine` | `docs/phase0/workspace/prototypes/m4-proto-v2-state-machine` | 74 | 72 | 2 | `498130a06ef84c7d` |
-| `m5-peer-relay-e2e` | `docs/phase0/workspace/prototypes/m5-peer-relay-e2e` | 59 | 58 | 1 | `9cf3718b4f616c16` |
+| `m5-peer-relay-e2e` | `docs/phase0/workspace/prototypes/m5-peer-relay-e2e` | 60 | 58 | 2 | `153f7c66cc308b9e` |
 | `m6-trust-pins-and-storage-resilience` | `docs/phase0/workspace/prototypes/m6-trust-pins-and-storage-resilience` | 84 | 82 | 2 | `0b494d0be1c12039` |
+| `m8-five-tier-conn-engine` | `docs/phase0/workspace/prototypes/m8-five-tier-conn-engine` | 50 | 49 | 1 | `4e36ca1c0cee7c0c` |
 | `frontend` | `docs/phase0/workspace/frontend` | 1 | 0 | 1 (private root) | `6f00160086f04254` |
 
 ## External Cargo SPDX license distribution
 
-Deduplicated across all **9 Cargo prototypes**: **449** external registry crates (+ **10** local workspace packages).
+Deduplicated across all **10 Cargo prototypes**: **449** external registry crates (+ **11** local workspace packages).
 
 | SPDX expression | Unique external crate count |
 | --- | ---: |
@@ -83,10 +84,10 @@ Deduplicated across all **9 Cargo prototypes**: **449** external registry crates
 
 ## Review record
 
-- **LIC-01 state**: `Pass` (for all 9 Phase 0 Cargo prototypes + frontend placeholder; full Phase 1 graph deferred)
+- **LIC-01 state**: `Pass` (for all 10 Phase 0 Cargo prototypes + frontend placeholder; full Phase 1 graph deferred)
 - **Cargo policy audit**: `unapproved=0`, `gplFamilyRequired=0`, `gplFamilyDualMentionedOnly=2`, `unknownLicense=0`, `dec014Mpl20=5/5`
 - **npm scanner**: `license-checker-rseidelsohn@4.4.2` (`target/phase0/tools/bin/license-checker`, exit `0`); root package `gridyard-phase0-frontend-placeholder@0.0.0` is `private: true` (declared `MIT OR Apache-2.0`, scanner prints `UNLICENSED` due to `private: true`), external locked npm packages = `0`
-- **cargo-deny**: `0.22.3` (`target/phase0/tools/bin/cargo-deny`, 9/9 Cargo prototypes verified via `P0-B5.py`)
+- **cargo-deny**: `0.22.3` (`target/phase0/tools/bin/cargo-deny`, 10/10 Cargo prototypes verified via `P0-B5.py`)
 - **Generator / verifier**: `python3 -I docs/phase0/workspace/prototypes/b5-license-baseline/generate_notices_and_sbom.py --check`
 - **SBOM output**: `target/phase0/b5-sbom/phase0-sbom.json` (contains full per-crate name, version, SPDX license, repository, authors, checksum, and prototype mapping)
 - **Not covered**: full Phase 1 production crate/npm dependency graph; root `THIRD_PARTY_NOTICES.md` remains untouched until Phase 1 freeze.

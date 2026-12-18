@@ -6,6 +6,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -15,6 +16,8 @@ use tokio::sync::mpsc;
 use crate::trust::{Res, sync_dir};
 
 const WAL_MAGIC: [u8; 4] = *b"GYW1";
+const MAX_CORRUPT_BACKUP_ATTEMPTS: u64 = 1024;
+static CORRUPT_BACKUP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HistoryRecord {
@@ -82,6 +85,25 @@ fn append_record_raw(file: &mut File, rec: &HistoryRecord) -> Res<()> {
     Ok(())
 }
 
+pub fn quarantine_corrupt_wal(path: &Path, parent: &Path, ts_ms: u128) -> Res<PathBuf> {
+    let base_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("history.wal");
+    let start_seq = CORRUPT_BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
+    for offset in 0..MAX_CORRUPT_BACKUP_ATTEMPTS {
+        let seq = start_seq.wrapping_add(offset);
+        let backup = parent.join(format!("{base_name}.corrupt.{ts_ms}.{seq}"));
+        let mut trace = fs_atomic::Trace::default();
+        match fs_atomic::publish_once(path, &backup, fs_atomic::Mode::Kernel, &mut trace) {
+            Ok(()) => return Ok(backup),
+            Err(fs_atomic::PublishError::Collision) => continue,
+            Err(err) => return Err(format!("corrupt WAL backup failed: {err}").into()),
+        }
+    }
+    Err("corrupt WAL backup exhausted sequence retries".into())
+}
+
 impl HistoryWal {
     pub fn open_or_recover(path: PathBuf) -> Res<Self> {
         let parent = path.parent().ok_or("WAL missing parent")?;
@@ -103,18 +125,11 @@ impl HistoryWal {
                 recovered_backup: None,
             }),
             Err(_) => {
-                let ts = SystemTime::now()
+                let ts_ms = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs())
+                    .map(|d| d.as_millis())
                     .unwrap_or(0);
-                let base_name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("history.wal");
-                let backup = parent.join(format!("{base_name}.corrupt.{ts}"));
-                let mut trace = fs_atomic::Trace::default();
-                fs_atomic::publish_once(&path, &backup, fs_atomic::Mode::Kernel, &mut trace)
-                    .map_err(|e| format!("corrupt WAL backup failed: {e}"))?;
+                let backup = quarantine_corrupt_wal(&path, parent, ts_ms)?;
                 let fresh = File::create_new(&path)?;
                 fresh.sync_all()?;
                 sync_dir(parent)?;
@@ -179,4 +194,36 @@ pub fn spawn_fifo_actor(
         }
         Ok(count)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quarantine_same_millisecond_does_not_collide() -> Res<()> {
+        let dir = std::env::temp_dir().join(format!("gy-m6-wal-test-{}", std::process::id()));
+        if dir.exists() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+        fs::create_dir_all(&dir)?;
+        let wal_path = dir.join("history.wal");
+        let fixed_ts_ms = 1_700_000_000_123u128;
+
+        fs::write(&wal_path, b"corrupt-first")?;
+        let b1 = quarantine_corrupt_wal(&wal_path, &dir, fixed_ts_ms)?;
+        fs::write(&wal_path, b"corrupt-second")?;
+        let b2 = quarantine_corrupt_wal(&wal_path, &dir, fixed_ts_ms)?;
+
+        let n1 = b1.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let n2 = b2.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        assert_ne!(b1, b2);
+        assert!(n1.starts_with("history.wal.corrupt.1700000000123."));
+        assert!(n2.starts_with("history.wal.corrupt.1700000000123."));
+        assert_eq!(fs::read(&b1)?, b"corrupt-first");
+        assert_eq!(fs::read(&b2)?, b"corrupt-second");
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
 }

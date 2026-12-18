@@ -155,3 +155,15 @@
 1. `docs/handoffs/T-004-handoff.md`（≤120 行）：分支名、`/teamwork` 各阶段/角色产出与审计结论、全部命令与退出码、`M8` 6 场景、`M9` 6 项对抗、`M4–M6` 7 项固化证据、`M10` 联合演练、`P0-B5` 10 原型清单、`batch2-pre-readiness-brief.md` 索引与诚实未覆盖项。
 2. 仅更新 `docs/STATUS.md` 顶部时间/写入者（`空闲`）、§1.3 交接索引及 §2 `P0-B5` 行；严禁改 §3 SHA 表。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**，等待总架构师早晨独立查收。
+
+---
+
+## 8. 总架构师验收评语与综合决策（2026-12-19）
+
+- **验收结论**：**`Accepted & Merged`**（合入 `main` 并归档；完整证据见 [T-004-handoff.md](../../handoffs/T-004-handoff.md)）。
+- **多智能体与代码核验**：全员 `Model: "inherit"`（Coordinator + 4 并行 Worker + 独立只读 Auditor）；6 份核心基线 SHA-256 零变动；`M4/M5/M6/M8` 全源码扫描零 `unsafe`/`unwrap`/`expect`/`panic`；`M8`（6/6 `Pass`、真 `[::1]` 双栈与 5 条回环套接字零公网）、`M4/M5/M6`（7 项审阅提示全部带单测/回归闭环）、`M10`（5/5 `Pass`）、`P0-B5`（10/10 原型、`449` 外部去重零新增、本地 `11`、`unapproved=0`）与 `P0-SETUP --safety-only`（18/18）全部实证通过；`M9` 未篡改 `m3a-https` 而是诚实检出真实缺陷 **`M3A-HTTP-TE-CL-001`**，严格守住 `DEC-010` 诚实五态纪律。
+- **综合架构决策（已交 `T-005` 闭环）**：
+  1. **`M3A-HTTP-TE-CL-001`：裁决在 Phase 0 原型期立即修补 `m3a-https`**（而非留债至 Phase 1）——拒绝 `Transfer-Encoding + Content-Length` 组合（`400`）、非 `/upload` 路由拒绝 `Transfer-Encoding`（`400`）、非 `/upload` 请求体增加有界读超时（`408`），并同步复验 `P0-M3a`、`P0-B4`（保留 `androidChrome=Pass`）、`P0-M9` 与 `P0-M10`，确保参考原型与 `verify_phase0_prototypes.py` 达成零软件缺陷（`exit 0`）。
+  2. **`verify_phase0_prototypes.py` 观察项**：裁决修补一致性检查逻辑，仅在父子状态冲突（如父 `Pass` 子 `Fail`）或非法状态时记 `consistencyErrorItems`。
+  3. **`batch2-pre-readiness-brief.md` 同步更新**：在 `T-005` 中刷新为 `10` Cargo 原型 / `11` 本地包 / `M9 Pass` 并附 `docs/specs/` 草案目录大纲与 Phase 1 依赖预审清单（`docs/specs/` 仍锁定）。
+  4. **离线 `clippy` 缺失与 `constant_time_eq` 观察项**：Phase 0 维持 `RUSTFLAGS="-D warnings"` + 静态扫描，将补齐离线 `clippy`/`rustfmt` 与 `rusqlite` bundled 许可审查列为 Batch 2/Phase 1 CI 前置项；`m6/src/trust.rs:70` 维持现状（定长 SPKI hex 可接受，Phase 1 改用 `ring::constant_time::verify_slices_are_equal`）。

@@ -47,6 +47,7 @@ CARGO_PROTOTYPES = (
     ("m4-proto-v2-state-machine", WORKSPACE / "prototypes/m4-proto-v2-state-machine"),
     ("m5-peer-relay-e2e", WORKSPACE / "prototypes/m5-peer-relay-e2e"),
     ("m6-trust-pins-and-storage-resilience", WORKSPACE / "prototypes/m6-trust-pins-and-storage-resilience"),
+    ("m8-five-tier-conn-engine", WORKSPACE / "prototypes/m8-five-tier-conn-engine"),
 )
 FRONTEND = WORKSPACE / "frontend"
 KNOWN_NPM_SCANNER_NAMES = (

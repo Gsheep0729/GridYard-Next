@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import select
 import shutil
 import signal
@@ -138,12 +139,24 @@ def run(root: Path, out: Path) -> dict[str, Any]:
                  "post-approval delivery mismatch")
         elif name == "trust_pins_atomic_and_fail_closed":
             need(data["finalPinCount"] == 20 and data["fileModeOctal"] == "0600", "atomic pins mismatch")
+            need(data.get("singleWriterActorUsed") is True, "single-writer actor not used")
+            need(data.get("leftoverTempFiles") == 0, "leftover temp files found")
+            need(data.get("constantTimeCompareVerified") is True, "constant-time compare check failed")
+            need(data.get("mismatchPersistErrorPropagated") is True, "mismatch persist error swallowed")
+            need(data.get("mismatchMemoryLockPreserved") is True, "mismatch memory lock lost")
             need("TrustPinsCorrupted" in data["truncatedError"] and "TrustPinsCorrupted" in data["garbageError"],
                  "corrupt pins did not fail-closed")
         elif name == "corrupt_history_recovery_and_isolation":
             need(data["pinsSha256Before"] == data["pinsSha256After"], "trust_pins SHA-256 drifted")
             need(data["pinsModeOctal"] == "0600", "trust_pins mode drifted")
-            need(Path(data["backupPath"]).is_file(), "corrupt WAL backup missing")
+            b1 = Path(data["backupPath"])
+            b2 = Path(data["secondBackupPath"])
+            pat = re.compile(r"^history\.wal\.corrupt\.\d{13,}\.\d+$")
+            need(b1.is_file() and b2.is_file(), "corrupt WAL backup missing")
+            need(b1 != b2 and data.get("distinctBackups") is True, "same-second WAL backups collided")
+            need(pat.match(b1.name) and pat.match(b2.name), f"bad WAL backup naming: {b1.name}, {b2.name}")
+            need(data.get("firstBackupPreserved") is True and data.get("secondBackupPreserved") is True,
+                 "corrupt WAL backup content not preserved")
         elif name == "backup_export_isolation":
             data["independentAudit"] = audit_backup_export(data)
         scenarios[name] = data

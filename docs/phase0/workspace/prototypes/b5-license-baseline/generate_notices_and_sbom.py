@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Offline Phase 0 SBOM & THIRD_PARTY_NOTICES template generator and checker.
 
-Pure Python 3 standard library (safe under `python3 -I`). Parses all 9 Cargo
+Pure Python 3 standard library (safe under `python3 -I`). Parses all 10 Cargo
 prototypes via `Cargo.lock` + `cargo metadata --offline --locked`, parses
 `docs/phase0/workspace/frontend/package.json` + `package-lock.json` + isolated
 `license-checker`, validates against `deny.toml` and DEC-014 MPL-2.0 policy,
@@ -36,6 +36,7 @@ CARGO_PROTOTYPES: tuple[tuple[str, str], ...] = (
     ("m4-proto-v2-state-machine", "docs/phase0/workspace/prototypes/m4-proto-v2-state-machine"),
     ("m5-peer-relay-e2e", "docs/phase0/workspace/prototypes/m5-peer-relay-e2e"),
     ("m6-trust-pins-and-storage-resilience", "docs/phase0/workspace/prototypes/m6-trust-pins-and-storage-resilience"),
+    ("m8-five-tier-conn-engine", "docs/phase0/workspace/prototypes/m8-five-tier-conn-engine"),
 )
 
 DEC014_MPL20_CRATES: tuple[tuple[str, str], ...] = (
@@ -626,7 +627,7 @@ def check_outputs(root: Path, sbom_path: Path, template_path: Path) -> tuple[boo
     cargo = sbom.get("cargo", {})
     npm = sbom.get("npm", {})
 
-    # 1. Verify all 9 prototypes and lock/deny hashes match current repository inputs.
+    # 1. Verify all 10 prototypes and lock/deny hashes match current repository inputs.
     expected_ids = [pid for pid, _ in CARGO_PROTOTYPES]
     actual_protos = {p.get("id"): p for p in cargo.get("prototypes", []) if isinstance(p, dict)}
     for pid, rel_dir in CARGO_PROTOTYPES:
@@ -675,7 +676,18 @@ def check_outputs(root: Path, sbom_path: Path, template_path: Path) -> tuple[boo
             errors.append(f"template missing DEC-014 crate {name}@{ver}")
 
     # 4. Template freshness & placeholder removal checks.
-    for forbidden in ("<package>", "<version>", "<SPDX expression>", "all 5 Phase 0 prototypes", "5 原型", "all 6 Cargo prototypes", "6/6 Cargo prototypes"):
+    for forbidden in (
+        "<package>",
+        "<version>",
+        "<SPDX expression>",
+        "all 5 Phase 0 prototypes",
+        "5 原型",
+        "all 6 Cargo prototypes",
+        "6/6 Cargo prototypes",
+        "all 9 Cargo prototypes",
+        "9/9 Cargo prototypes",
+        "**9 Cargo prototypes**",
+    ):
         if forbidden in template_text:
             errors.append(f"template still contains stale/placeholder marker: {forbidden}")
     for pid in expected_ids:
@@ -718,12 +730,21 @@ def run_self_test() -> int:
             print("FAIL self-test: run generator first so target/phase0/b5-sbom/phase0-sbom.json exists", file=sys.stderr)
             return 20
         bad_tpl = tmp / "bad-notices.md"
-        bad_tpl.write_text("| cargo/npm | `<package>` | all 5 Phase 0 prototypes | all 6 Cargo prototypes |\n", encoding="utf-8")
+        bad_tpl.write_text(
+            "| cargo/npm | `<package>` | all 5 Phase 0 prototypes | all 6 Cargo prototypes | all 9 Cargo prototypes | 9/9 Cargo prototypes |\n",
+            encoding="utf-8",
+        )
         ok, errs = check_outputs(repo_root, sbom_path, bad_tpl)
-        if ok or not any("<package>" in e for e in errs) or not any("all 6 Cargo prototypes" in e for e in errs):
-            print(f"FAIL self-test: placeholder template was not rejected: ok={ok}, errs={errs}", file=sys.stderr)
+        if (
+            ok
+            or not any("<package>" in e for e in errs)
+            or not any("all 6 Cargo prototypes" in e for e in errs)
+            or not any("all 9 Cargo prototypes" in e for e in errs)
+            or not any("9/9 Cargo prototypes" in e for e in errs)
+        ):
+            print(f"FAIL self-test: placeholder/stale template was not rejected: ok={ok}, errs={errs}", file=sys.stderr)
             return 20
-        print(json.dumps({"selfTest": "Pass", "cargoPrototypeCount": len(CARGO_PROTOTYPES), "spdxCases": len(cases), "negativeTemplateRejected": True}))
+        print(json.dumps({"selfTest": "Pass", "cargoPrototypeCount": len(CARGO_PROTOTYPES), "spdxCases": len(cases), "negativeTemplateRejected": True, "stale9PrototypeRejected": True}))
         return 0
 
 

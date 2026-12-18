@@ -207,7 +207,11 @@ def run(root: Path, out: Path) -> dict[str, Any]:
                 for st in data["stages"]:
                     need(st["senderTerminalState"] != "PeerSaved", f"false PeerSaved at {st['stage']}")
                     need(st["partFileExists"] is False, f"dangling part at {st['stage']}")
+                need(data.get("receivingDirectAckRejected") is True,
+                     "Receiving direct TransferDoneAck negative check missing or failed")
                 ed = data["emptyDir"]
+                need(ed.get("intermediateState") == "Syncing",
+                     "EmptyDirOffer did not explicitly transition through Syncing")
                 need(ed["senderTerminalState"] == "PeerSaved" and ed["bytes"] == 0 and ed["entryCount"] == 1
                      and ed["dirExists"] is True and ed["childCount"] == 0, "empty dir check failed")
             elif name == "partial_failure_preserve":
