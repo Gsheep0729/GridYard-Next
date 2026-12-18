@@ -4,9 +4,9 @@
 
 ## 每次新会话启动顺序（Startup Protocol）
 
-1. **先读状态仪表盘**：读取 [docs/STATUS.md](docs/STATUS.md)，确认当前阶段、最新实测进度、各门禁状态、单写入者占用情况及本轮有效授权边界。
-2. **按需加载上下文**：仅按下方路由读取与当前任务相关的规范文档，不把无关长文档全文背入上下文。
-3. **收尾交接规则**：会话结束、切换或压缩前，先将详细交接与验证证据写入 `docs/handoffs/`，再更新 [docs/STATUS.md](docs/STATUS.md)。
+1. **先读状态仪表盘**：读取 [docs/STATUS.md](docs/STATUS.md)，确认当前阶段、最新实测进度、各门禁状态、单写入者占用情况、本轮有效授权边界及**当前活跃任务卡指针**（`docs/tasks/active/T-NNN-*.md`）。
+2. **按需加载上下文**：若存在对应活跃任务卡，先通读该任务卡并严格受其白名单与验收标准约束；仅按下方路由读取与当前任务相关的规范文档，不把无关长文档全文背入上下文。
+3. **收尾交接规则**：会话结束、切换或压缩前，先将详细交接与验证证据写入 `docs/handoffs/`（任务卡模式固定写入 `docs/handoffs/T-NNN-handoff.md`），再更新 [docs/STATUS.md](docs/STATUS.md)。
 
 ---
 
@@ -15,6 +15,7 @@
 保持上下文精简：不要把长文档全文背入每轮对话，仅按当前任务分支精确加载对应权威入口：
 
 - **仓库实时阶段、门禁状态、单写入者与核心文档指纹** → 读 [docs/STATUS.md](docs/STATUS.md)
+- **当前活跃任务卡、派单模板与归档记录** → 读 [docs/tasks/README.md](docs/tasks/README.md) 与 `docs/tasks/active/`
 - **全部已锁定决策总表与待裁决事项** → 读 [docs/decisions/DECISION-REGISTER.md](docs/decisions/DECISION-REGISTER.md)
 - **需求分析基线与全校园演进差额** → 读 [docs/decisions/01-requirements-baseline-and-delta.md](docs/decisions/01-requirements-baseline-and-delta.md)
 - **全语言技术选型与 AP 穿透决策全历程** → 读 [docs/decisions/02-tech-stack-and-ap-traversal-decision-log.md](docs/decisions/02-tech-stack-and-ap-traversal-decision-log.md)
@@ -69,3 +70,4 @@
 5. **Git 提交与推送经 SSH 进行**：由用户通过 SSH 远程 `origin`（`git@github.com:Gsheep0729/GridYard-Next.git`）完成提交与推送。
 6. **决策变更先登记后实施**：需求口径、技术选型、协议或门禁阈值变更必须先在 [docs/decisions/DECISION-REGISTER.md](docs/decisions/DECISION-REGISTER.md) 登记并获用户确认，再更新对应 ADR 或规格文件，保留历史演进可追溯性。
 7. **仓库卫生、看板精简与分支纪律**：[docs/STATUS.md](docs/STATUS.md) 保持精简实时仪表盘（结论与交接索引），长过程日志归档至 `docs/handoffs/`；禁止将海量中间预检/重试原始目录批量提交入 Git（仅保留里程碑正式验收摘要与索引）；禁止将无法构建的 WIP 半成品直接提交至 `main` 分支。
+8. **任务卡驱动与只读派单契约（DEC-015）**：执行代理仅依 `docs/tasks/active/T-NNN-*.md` 在特性分支施工并交接至 `docs/handoffs/T-NNN-handoff.md`，**严禁修改任务卡正文**以防篡改验收口径；中断续跑只需沿同一任务卡核查并接续；验收合并入 `main` 后由总架构师附评语归档至 `docs/tasks/archive/`。

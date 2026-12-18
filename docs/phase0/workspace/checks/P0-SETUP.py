@@ -37,7 +37,7 @@ SELF = WORKSPACE / "checks/P0-SETUP.py"
 PYTHON = "/usr/bin/python3"
 CODES = {"Pass": 0, "Blocked": 10, "Fail": 20}
 BASELINES = {
-    "AGENTS.md": "d58bad11be2cd7c85c2e588dbd0efac5a4317844898e997f1515ea7f822f8d98",
+    "AGENTS.md": "9c6dff6943a88e0d251aa13382ee32227717625d005ff486b3554478daa493e8",
     "docs/adr/ADR-001-architecture.md": "79239c438d7aa5525b7895d2ba5c8ff7ae46270f6531f6c6f4d71decacecf146",
     "docs/phase0/phase0-verification-and-survey.md": "03ef264b4d1e39e90ce11a3c93c541ddfdf9fd27f5fa1e6d5dcc828bccd7a024",
     "docs/reviews/B1-B6-closure-matrix.md": "218e638aad5b33cd716684cf79d582856ad57100c7c18b54a4460bd8694a0996",

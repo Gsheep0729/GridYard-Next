@@ -1,6 +1,6 @@
 # GridYard-Next 决策登记总表（Decision Register）
 
-- **文档版本**：v1.2
+- **文档版本**：v1.3
 - **最后更新**：2026-12-18
 - **维护边界**：所有需求口径、技术栈、安全配置、协议骨架或治理规则的变更，必须先在本表追加或修订编号并取得用户确认，再更新对应 ADR/规格文件；历史已决项通过 `Superseded by DEC-xxx` 保留追溯链，不静默覆盖历史结论。
 
@@ -24,6 +24,7 @@
 | **DEC-012** | 本地决策分层与仓库卫生 | 宪章 `AGENTS.md` 保持精简路由，`docs/STATUS.md` 保持精简看板；全历程分析/选型/路线归档至 `docs/decisions/` 与 `docs/plan/ROADMAP.md`；**禁止海量中间预检收据或不可构建 WIP 直接提交到 `main`** | 避免新会话上下文爆炸与仓库体积膨胀 | [AGENTS.md](../../AGENTS.md) §1, §3.6–3.7 |
 | **DEC-013** | 仓库历史瘦身、收据白名单与检查器去死锁 | 基于 `32c8b54` 交互式重写 `main` 历史，剥离 `86174f0` 的 150 个中间过程目录与 `0c04dd0` 不可构建 WIP；`.gitignore` 默认屏蔽 `docs/phase0/results/*`，仅显式追踪各门禁最终里程碑摘要 JSON 与交接引用日志；瘦身 `STATUS.md` 第 1 节；同步 `P0-SETUP.py` 至 `AGENTS.md` v1.4 SHA 并改为运行期 `HEAD`/分支不变校验 | 落实 `DEC-012` 仓库卫生纪律，恢复 `main` 全可构建基线，避免后续正常提交/建分支触发 `P0-SETUP.py` 误报 | [.gitignore](../../.gitignore) / [STATUS.md](../STATUS.md) |
 | **DEC-014** | 上游 MPL-2.0 文件级弱传染依赖准入规则 | 批准未修改的上游 `MPL-2.0` 传递依赖 crate（当前为 Tauri 2 引入的 `cssparser`、`cssparser-macros`、`dtoa-short`、`option-ext`、`selectors`）纳入 `deny.toml` 允许清单；严禁修改其源码（若修改须按 MPL-2.0 公开对应文件），发行时在 `THIRD_PARTY_NOTICES.md` 与 SBOM 中完整保留版权与 MPL-2.0 声明；继续严禁 GPL/AGPL/LGPL 等强传染或未审许可 | `MPL-2.0` §3.3 允许未修改文件与 `MIT OR Apache-2.0` 作品组合分发而不传染自有代码，符合 `DEC-009`（B4）第三方合规基线 | [deny.toml](../phase0/workspace/prototypes/b5-license-baseline/deny.toml) / [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) |
+| **DEC-015** | 任务卡驱动的多 Agent 闭环研发协议与 `docs/tasks/` 分层 | 新增 `docs/tasks/{README.md,active/,archive/}` 作为总架构师向执行代理派单的唯一权威源；每张活跃卡 `T-NNN-<slug>.md` 与 `docs/handoffs/T-NNN-handoff.md` 1:1 绑定；执行代理严禁修改任务卡正文且支持按卡断点续跑；总架构师制卡必附进度/作用简报与一句话启动口令，验收后归档至 `archive/` | 告别手工复制长提示词，实现派单边界可追溯、防改标准凑绿与长任务无缝接力 | [docs/tasks/README.md](../tasks/README.md) / [AGENTS.md](../../AGENTS.md) §3.8 |
 
 ---
 
