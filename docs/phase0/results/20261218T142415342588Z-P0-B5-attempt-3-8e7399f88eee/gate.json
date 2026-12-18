@@ -1,0 +1,98 @@
+{
+  "item": "P0-B5",
+  "state": "Pass",
+  "platform": "linux/x86_64",
+  "metrics": {
+    "baseline": {
+      "denyConfig": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+      "denyConfigSha256": "8d717c12ba9eda68cea81a7191e5779327b13ef02c79a5ca30e19a358e99a002",
+      "offlineInstallGuide": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/offline-install-guide.md",
+      "offlineInstallGuideSha256": "98e16aaaf4c8688b5d5ec449e50d4416387675347724206f63ea332aaf2ecf50",
+      "thirdPartyNoticesTemplate": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/third-party-notices-template.md",
+      "thirdPartyNoticesTemplateSha256": "d09136e3eba85007b166bf92cb558a589a9f069f23a7678939056ce64af65397"
+    },
+    "dependencyInventoryPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/dependency-inventory.json",
+    "gitInvariance": {
+      "branchAfter": "feat/p0-overnight-crossplatform-and-netprobe",
+      "branchBefore": "feat/p0-overnight-crossplatform-and-netprobe",
+      "branchUnchanged": true,
+      "headAfter": "90fd39006eeb354de886190b44c6934da45d929e",
+      "headBefore": "90fd39006eeb354de886190b44c6934da45d929e",
+      "headUnchanged": true
+    },
+    "lic01": {
+      "cargoDeny": {
+        "available": true,
+        "configuredPath": null,
+        "discoveredFrom": "target/phase0/tools/bin",
+        "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/cargo-deny",
+        "pendingLicenseDecisions": [],
+        "scanExecuted": true,
+        "scanExitCodes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "scanState": "Pass"
+      },
+      "cargoPrototypeCount": 6,
+      "missingTools": [],
+      "npmLicenseScanner": {
+        "available": true,
+        "configuredPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/tools/bin/license-checker",
+        "scanExecuted": true,
+        "scanExitCodes": [
+          0
+        ],
+        "scanState": "Pass"
+      },
+      "npmProjectCount": 1,
+      "pendingLicenseDecisions": [],
+      "pendingTargetCount": 676,
+      "state": "Pass"
+    },
+    "pendingScanPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/pending-scan.json",
+    "toolInventoryPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/tool-inventory.json"
+  },
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/git-before.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/git-after.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/tool-inventory.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/dependency-inventory.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/pending-scan.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/scan-records.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/deny.toml",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/third-party-notices-template.md",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/b5-license-baseline/offline-install-guide.md",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-m1-rpk-yamux.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-m2-fs-atomic.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-m3a-https.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-m3b-resume.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-b1-tauri-linux.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-p0-a-net-probe.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/npm-license-scan.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-m1-rpk-yamux.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-m2-fs-atomic.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-m3a-https.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-m3b-resume.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-b1-tauri-linux.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/cargo-deny-p0-a-net-probe.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/npm-license-scan.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/invocation.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/20261218T142415349800Z-independent-check-1ac8c14a34be/command.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/20261218T142415349800Z-independent-check-1ac8c14a34be/exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/20261218T142415349800Z-independent-check-1ac8c14a34be/stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/20261218T142415349800Z-independent-check-1ac8c14a34be/stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/gate.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/wrapper-exit.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/wrapper-stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee/wrapper-stderr.log"
+  ],
+  "notCovered": [
+    "full Phase 1 dependency graph",
+    "root THIRD_PARTY_NOTICES.md was not modified; only the isolated template was prepared"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "project": "p0-a-net-probe",
+  "cargoGraph": {
+    "registryPackages": [
+      {"name": "libc", "version": "0.2.191", "licenseSpdxDeclared": "MIT OR Apache-2.0", "source": "crates.io; cached", "linuxX8664Reachable": true, "relationship": "transitive", "dependencyNamesLocked": []},
+      {"name": "socket2", "version": "0.6.7", "licenseSpdxDeclared": "MIT OR Apache-2.0", "source": "crates.io; cached", "linuxX8664Reachable": true, "relationship": "direct", "dependencyNamesLocked": ["libc 0.2.191", "windows-sys 0.61.2"]},
+      {"name": "windows-link", "version": "0.2.1", "licenseSpdxDeclared": "MIT OR Apache-2.0", "source": "crates.io; cached", "linuxX8664Reachable": false, "relationship": "transitive target-specific", "dependencyNamesLocked": []},
+      {"name": "windows-sys", "version": "0.61.2", "licenseSpdxDeclared": "MIT OR Apache-2.0", "source": "crates.io; cached", "linuxX8664Reachable": false, "relationship": "transitive target-specific", "dependencyNamesLocked": ["windows-link 0.2.1"]}
+    ],
+    "directDependencies": ["socket2 = 0.6.7"],
+    "evidence": "Cargo.lock; offline build command in P0-A receipt"
+  },
+  "note": "Only socket2 is a direct dependency. All locked versions are cache-resident; lock generation and build used CARGO_NET_OFFLINE=true and --offline --locked."
+}

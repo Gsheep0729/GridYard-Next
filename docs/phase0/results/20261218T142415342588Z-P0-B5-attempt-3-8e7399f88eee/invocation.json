@@ -3,7 +3,7 @@
   "argv": [
     "/usr/bin/python3",
     "-I",
-    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/tools/run_gate.py",
+    "docs/phase0/workspace/tools/run_gate.py",
     "--root",
     "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
     "--item",
@@ -68,7 +68,6 @@
     "NVM_CD_FLAGS": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]",
     "NVM_DIR": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]",
     "NVM_INC": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]",
-    "OLDPWD": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]",
     "P9K_SSH": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]",
     "PAGER": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]",
     "PATH": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]",
@@ -99,9 +98,9 @@
     "_": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]",
     "_P9K_SSH_TTY": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]"
   },
-  "startedAt": "2026-12-17T16:12:37.570300+00:00",
+  "startedAt": "2026-12-18T14:24:15.342674+00:00",
   "item": "P0-B5",
   "attempt": 3,
   "checkPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/checks/P0-B5.py",
-  "outputDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261217T161237570186Z-P0-B5-attempt-3-5fc4bc795483"
+  "outputDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142415342588Z-P0-B5-attempt-3-8e7399f88eee"
 }

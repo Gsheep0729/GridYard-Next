@@ -1,0 +1,11 @@
+{
+  "echoedPackets": 32,
+  "minimumReplyGapMs": 69.976,
+  "minimumRequiredGapMs": 62.5,
+  "responderEchoPps": 14.27,
+  "scope": "127.0.0.1 only",
+  "sendElapsedSeconds": 0.000161,
+  "senderBurstPps": 396872.15,
+  "sentPackets": 64,
+  "totalElapsedSeconds": 2.242731
+}

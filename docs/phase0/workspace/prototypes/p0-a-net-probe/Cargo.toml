@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "p0-a-net-probe"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+socket2 = { version = "=0.6.7", default-features = false, features = ["all"] }
+
+[workspace]
+resolver = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[[bin]]
+name = "responder"
+path = "src/bin/responder.rs"
+
+[[bin]]
+name = "prober"
+path = "src/bin/prober.rs"
+
+[lints]
+workspace = true

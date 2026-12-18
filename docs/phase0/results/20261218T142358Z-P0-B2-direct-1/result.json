@@ -1,0 +1,89 @@
+{
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/tools/tool-paths.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/typescript-strict.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/typescript-strict.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/git-before-head.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/git-before-branch.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/git-after-head.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/git-after-branch.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/git-before-head.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/git-before-branch.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/git-after-head.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/git-after-branch.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B2-direct-1/result.json"
+  ],
+  "item": "P0-B2",
+  "metrics": {
+    "automatic": {
+      "distGenerated": true,
+      "gitInvariance": {
+        "branchAfter": "feat/p0-overnight-crossplatform-and-netprobe",
+        "branchBefore": "feat/p0-overnight-crossplatform-and-netprobe",
+        "branchUnchanged": true,
+        "headAfter": "90fd39006eeb354de886190b44c6934da45d929e",
+        "headBefore": "90fd39006eeb354de886190b44c6934da45d929e",
+        "headUnchanged": true
+      },
+      "staticContract": "Pass",
+      "typescriptStrict": "Pass",
+      "windowsHostExecution": "NotRun: Linux host"
+    },
+    "coldStartMs": null,
+    "failures": [],
+    "idleRssMiB": null,
+    "manualCases": [
+      {
+        "id": "W-WEB-01",
+        "reason": "Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+        "status": "NotRun"
+      },
+      {
+        "id": "W-IME-01",
+        "reason": "Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+        "status": "NotRun"
+      },
+      {
+        "id": "W-TRAY-01",
+        "reason": "Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+        "status": "NotRun"
+      },
+      {
+        "id": "W-DND-01",
+        "reason": "Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+        "status": "NotRun"
+      },
+      {
+        "id": "W-FW-01",
+        "reason": "Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+        "status": "NotRun"
+      },
+      {
+        "id": "W-PKG-01",
+        "reason": "Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+        "status": "NotRun"
+      }
+    ],
+    "manualReport": null,
+    "sourceFingerprints": {
+      "frontend/app.ts": "1500485113c2f37e06ef7e55a48dacd8e366768e8ac88351f5bc0bea6e761e3e",
+      "frontend/index.html": "c616e73e0bd488a716c48892d31422d23ea03dd0bb74bda1cb4f4cea6da1d824",
+      "platform/windows-p0-b2-contract.json": "59c006b412e41e11b9791ae9ac1b1464332e5386b7c71721608799576e79e71c",
+      "src-tauri/src/main.rs": "1ff5bb0b89c5a21ac14900b956681893ce9f4c9b7b8642f51bf5bec7f27f0a90",
+      "src-tauri/tauri.windows.conf.json": "fc64c7fc588bde1e3da045ab9bd6fbebec8d1fad431c652909a12a836a6309ba",
+      "tsconfig.json": "08e40d2d2db957674187aa516fcbf0d5ce3fe32423600841004bce1eed10846a"
+    }
+  },
+  "notCovered": [
+    "Current host is Linux; Windows 10/11 real-device execution (WebView2/IME/tray/DnD/firewall/NSIS/portable .zip) is not run",
+    "W-WEB-01: Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+    "W-IME-01: Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+    "W-TRAY-01: Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+    "W-DND-01: Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+    "W-FW-01: Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+    "W-PKG-01: Windows 实机报告缺失，需在 Windows 10/11 真机执行。",
+    "Windows coldStartMs and idleRssMiB measurements"
+  ],
+  "platform": "linux/x86_64",
+  "state": "Blocked"
+}

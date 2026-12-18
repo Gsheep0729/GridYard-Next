@@ -1,0 +1,9 @@
+{
+  "configuredCapPps": 32,
+  "elapsedSeconds": 1.759109,
+  "reportedRateCap": 32,
+  "rxPacketDelta": 26,
+  "rxTxAdjustedPacketsPerSecond": 14.78,
+  "scope": "local lo interface only, no responder",
+  "txPacketDelta": 26
+}

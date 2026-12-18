@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>GridYard 需要在局域网内发现同校或同网段同伴并建立点对点传输连接，不使用公网中继或遥测。</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_gridyard._tcp</string>
+  </array>
+</dict>
+</plist>

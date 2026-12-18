@@ -43,6 +43,7 @@ CARGO_PROTOTYPES = (
     ("m3a-https", WORKSPACE / "prototypes/m3a-https"),
     ("m3b-resume", WORKSPACE / "prototypes/m3b-resume"),
     ("b1-tauri-linux", WORKSPACE / "prototypes/b1-tauri-linux/src-tauri"),
+    ("p0-a-net-probe", WORKSPACE / "prototypes/p0-a-net-probe"),
 )
 FRONTEND = WORKSPACE / "frontend"
 KNOWN_NPM_SCANNER_NAMES = (
@@ -398,6 +399,8 @@ def dependency_declarations(path: Path) -> dict[tuple[str, str], dict[str, Any]]
         records = value["dependencies"]
     elif isinstance(value.get("cargoGraph"), dict) and isinstance(value["cargoGraph"].get("packages"), list):
         records = value["cargoGraph"]["packages"]
+    elif isinstance(value.get("cargoGraph"), dict) and isinstance(value["cargoGraph"].get("registryPackages"), list):
+        records = value["cargoGraph"]["registryPackages"]
     elif isinstance(value.get("packages"), list):
         records = value["packages"]
     declarations: dict[tuple[str, str], dict[str, Any]] = {}

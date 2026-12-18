@@ -80,11 +80,14 @@ fn setup_tray(app: &mut tauri::App) -> Result<(), String> {
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))
         .map_err(|error| error.to_string())?;
 
-    TrayIconBuilder::new()
+    let builder = TrayIconBuilder::new()
         .icon(icon)
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .tooltip("GridYard P0-B1 Linux Probe")
+        .tooltip("GridYard P0-B1/B2/B3 Probe");
+    #[cfg(target_os = "macos")]
+    let builder = builder.icon_as_template(true);
+    builder
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main_window(app),
             "quit" => app.exit(0),
@@ -179,12 +182,12 @@ fn main() {
     let context = tauri::generate_context!();
     let result = tauri::Builder::default()
         .setup(|app| {
-            let dbus_available = session_dbus_available();
-            let watcher_available = status_notifier_watcher_available();
-            let (tray_available, tray_message) = if !dbus_available {
+            let dbus_available = if cfg!(target_os = "linux") { session_dbus_available() } else { true };
+            let watcher_available = if cfg!(target_os = "linux") { status_notifier_watcher_available() } else { true };
+            let (tray_available, tray_message) = if cfg!(target_os = "linux") && !dbus_available {
                 eprintln!("P0-B1 DBUS_SESSION_BUS_ADDRESS is missing; tray disabled");
                 (false, "未发现会话 DBus，托盘已禁用；关闭窗口将退出。".to_owned())
-            } else if !watcher_available {
+            } else if cfg!(target_os = "linux") && !watcher_available {
                 eprintln!("P0-B1 StatusNotifierWatcher is unavailable; tray disabled");
                 (false, "未发现托盘 watcher，托盘已禁用；关闭窗口将退出。".to_owned())
             } else {

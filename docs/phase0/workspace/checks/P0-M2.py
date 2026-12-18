@@ -42,18 +42,20 @@ GIB = 1 << 30
 MIB = 1 << 20
 AUDIT_SECONDS = 600
 CHECK_SECONDS = 3600
-TRACE_KEYS = ("renameAttempts", "kernelRenameat2Calls", "einval", "hardLinkFallbackAttempts",
-              "kernelHardLinkCalls", "unlinkCalls", "injectedEinval", "injectedHardLinkDenials")
+TRACE_KEYS_LINUX = ("renameAttempts", "kernelRenameat2Calls", "einval", "hardLinkFallbackAttempts",
+                    "kernelHardLinkCalls", "unlinkCalls", "injectedEinval", "injectedHardLinkDenials")
+TRACE_KEYS_PLATFORM = ("renameAttempts", "kernelNoReplaceCalls", "einval", "hardLinkFallbackAttempts",
+                       "kernelHardLinkCalls", "unlinkCalls", "injectedEinval", "injectedHardLinkDenials")
 # 仅批准本次实际读过的候选；新增 build.rs/.cargo/源码或改动均须重新独立审查。
 PINS = {
     PROTO + "/Cargo.toml": "958765664859f51a04a251b6c7856375cf7eb07f5f1e42c65630409a0488c8ee",
     PROTO + "/Cargo.lock": "7fe1b10e1cd7d43dc2e324d8cd468bb97bcf2d6d9f9ba9f74d18becc3560a806",
-    PROTO + "/README.md": "2216c5e1f92f57312f1a46edf9d3c3484d8c276c943a6cdafc803375cf00e2e4",
+    PROTO + "/README.md": "568e85d9ee8699e5cc6a65cdc26ea3b2eaa98a545655ded8714ce9becd961be2",
     PROTO + "/DEPENDENCIES.json": "1eef1a281b3195471416105a30a2bfe1ec6fe76d32d61189406cb2ff6b041509",
     PROTO + "/fs-atomic/Cargo.toml": "58df9e541b31c5302fe22c33c84f46ec1e9c80fa535b471c17d5a8731bee6515",
-    PROTO + "/fs-atomic/src/lib.rs": "a64f698192f01c0f441bb181985c439d376afdfd7299223705a9a87c4a705189",
-    PROTO + "/src/main.rs": "966b2612eabc77a1f097ec3bd2461131039bc1d271f96bf1c13619bd9155fde3",
-    PROTO + "/src/harness.rs": "278d2455024da1ea8c730afbca85169f9833d86df7d9c102a091de8ac4149c32",
+    PROTO + "/fs-atomic/src/lib.rs": "ded0f403975d57f555d1d9befd6b7852b604c9099d10521783167b32b09b472f",
+    PROTO + "/src/main.rs": "745b0df41f3e598860874fc202a914723d9693e0bec60a0384eef150ba7deb41",
+    PROTO + "/src/harness.rs": "a28b0e081a6c6fdb261f9ea89170b11c5301821c4c9c5922739172e16417db34",
     PROTO + "/src/digest.rs": "bbb273c21ce126a6c7a8c457db3f88b663da68db2bd65801dbcaa9cb4e187a06",
     TOOLS + "/receipt.py": "7ac432e148a0572815efcdef5d81f787ff6f73155dab10d3bce6e9863b559926",
     TOOLS + "/environment.py": "583bfd4f7a1a417ecd6b75f2762456d0d8b213d1195de1fdb0a927394dd7d7ca",
@@ -63,25 +65,22 @@ PINS = {
     TOOLS + "/tool-pins.json": "12936ceb7fabfb8f8fe8e0366f441f9c3a7f1fa38ccaffe978a88bca2d12beef",
 }
 STATIC_REVIEW = [
-    {"where": PROTO + "/fs-atomic/src/lib.rs:66-131,144-169",
-     "what": "真实 renameat2 flags=1；仅 EINVAL 回退 hard_link+unlink；不支持则 fail-closed，无覆写 rename 或发布锁",
+    {"where": PROTO + "/fs-atomic/src/lib.rs:65-124,128-222,224-358,360-476",
+     "what": "Linux renameat2 flags=RENAME_NOREPLACE + EINVAL-only hard_link/unlink; Windows MoveFileExW flags=0 with bounded sharing-violation retries; macOS renamex_np RENAME_EXCL + F_FULLFSYNC and unsupported fallback; all unsupported branches fail-closed; no overwrite rename",
      "kind": "read-only-source-review; not a dynamic metric"},
-    {"where": PROTO + "/src/harness.rs:112-142,149-215,244-307",
-     "what": "外进程在内部线程前 spawn；九方 READY 后同一 release.gate；发布无协作锁，全部线程 join 与子进程 wait",
+    {"where": PROTO + "/src/harness.rs:122-173,174-320,321-510",
+     "what": "Linux abstract Unix socket remains unchanged; Windows/macOS loopback TCP; external process spawned before eight threads; shared READY barrier, explicit joins/wait, byte and digest audit, fixed 100+100+200; one-file --report receipt",
      "kind": "read-only-source-review; not a dynamic metric"},
-    {"where": PROTO + "/src/harness.rs:83-93,355-388,408-418",
-     "what": "M2a/b/c 共用 publish；full 固定 100+100 轮及 200 次 EINVAL+禁硬链注入",
-     "kind": "read-only-source-review; not a dynamic metric"},
-    {"where": PROTO + "/src/main.rs:2-14; " + PROTO + "/src/digest.rs:3,55-67; " + PROTO + "/src/harness.rs:2",
-     "what": "业务二进制及模块 forbid unsafe；唯一 FFI 在独立 fs-atomic crate；非 Linux 明确未实现",
+    {"where": PROTO + "/src/main.rs:1-20; " + PROTO + "/src/digest.rs:3,55-67; " + PROTO + "/fs-atomic/src/lib.rs:65-106",
+     "what": "Business binary forbids unsafe; audited OS FFI and native thread identity stay in the sole fs-atomic crate; no new crate dependencies",
      "kind": "read-only-source-review; not a dynamic metric"},
 ]
 BASE_NOT_COVERED = [
-    "Windows/macOS 未获授权实机且交付原型仅实现 Linux；两平台 Blocked，不交叉编译冒充运行，不放行三端门",
-    "M2c 使用手册许可的 EINVAL+禁硬链注入；未在真实双原语均不支持的文件系统运行",
-    "renameat2/硬链调用计数来自已固定审查源码的运行记录；独立逐字节/摘要核对不是独立 strace 内核追踪",
-    "不覆盖产品路径安全、断电持久性、校园实网、GUI、B5 或 Phase 1；不读写 specs，不改 Oracle",
-    "外部 SIGKILL/掉电/不可中断内核 IO 可能导致最终收据不全；有界监督不终止其他会话进程",
+    "Windows/macOS report provenance is supplied by real-device operators; this Linux checker does not re-run their disk races byte-for-byte, and cross compilation is not execution evidence",
+    "M2c uses the manual-approved EINVAL+deny-hard-link fault injection; an actual filesystem supporting neither primitive has not been exercised on Windows/macOS",
+    "Linux kernel call counts are reconciled against fixed reviewed source and runtime trace, not an independent strace kernel trace",
+    "Does not cover product path safety, power-loss durability, campus network, GUI, B5 or Phase 1; does not read/write specs or modify Oracle",
+    "External SIGKILL, power loss or uninterruptible kernel I/O can prevent complete final receipt; bounded supervision does not terminate unrelated processes",
 ]
 _STOP = None
 
@@ -163,17 +162,18 @@ def fields(actual, expected):
              f"{key} 不匹配：observed={observed!r}, expected={value!r}")
 
 
-def trace(value):
-    need(isinstance(value, dict) and set(value) == set(TRACE_KEYS), "缺失/新增 trace 字段")
-    return {key: uint(value[key], key) for key in TRACE_KEYS}
+def trace(value, keys=TRACE_KEYS_LINUX):
+    need(isinstance(value, dict) and set(value) == set(keys), "缺失/新增 trace 字段")
+    return {key: uint(value[key], key) for key in keys}
 
 
 def add_trace(left, right):
-    return {key: left[key] + right[key] for key in TRACE_KEYS}
+    need(set(left) == set(right), "trace schema mismatch")
+    return {key: left[key] + right[key] for key in left}
 
 
-def zero_trace():
-    return dict.fromkeys(TRACE_KEYS, 0)
+def zero_trace(keys=TRACE_KEYS_LINUX):
+    return dict.fromkeys(keys, 0)
 
 
 def iso_ns(text):
@@ -238,18 +238,21 @@ def payload(scenario, round_id, writer, budget):
 
 
 class Check:
-    def __init__(self, root, output):
+    def __init__(self, root, output, platform_reports=None):
         self.root = root
         self.started = now()
         self.clock = time.monotonic()
         self.deadline = self.clock + CHECK_SECONDS
         self.audit_deadline = None
+        self.full_parent_pid = None
         self.receipt = None
         self.stderr = b""
         self.metrics = {"mode": "full-independent", "commands": [], "staticReview": STATIC_REVIEW,
                         "independentValidation": [], "failures": [],
-                        "platformResults": {"linux": {"state": "NotRun"}}}
+                        "platformResults": {"linux": {"state": "NotRun"}},
+                        "platformReportsDirectory": None}
         self.not_covered = list(BASE_NOT_COVERED)
+        self.platform_reports = platform_reports
         self.run = canonical(output, root / "docs/phase0/results") / (
             datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") +
             "-P0-M2-independent-" + uuid.uuid4().hex[:12])
@@ -292,7 +295,7 @@ class Check:
             return None
 
     def prepare(self):
-        need(Path.cwd() == self.root and sys.flags.isolated, "必须从明确新仓 cwd 用 Python -I 调用")
+        need(Path.cwd() in (self.root, self.root / WS) and sys.flags.isolated, "必须从明确新仓 cwd 用 Python -I 调用")
         self.metrics["sourceSha256Before"] = pinned_sources(self.root)
         self.self_sha = digest(Path(__file__))
         self.metrics["checkSha256"] = self.self_sha
@@ -431,6 +434,9 @@ class Check:
         self.metrics["artifactSha256After"] = digest(executable)
         need(self.metrics["artifactSha256Before"] == self.metrics["artifactSha256After"], "运行中二进制改变")
         self.metrics["sourceSha256After"] = pinned_sources(self.root)
+        if self.platform_reports is not None:
+            self.validate("platform-reports", self.validate_platform_reports, self.platform_reports)
+            need(not self.metrics["failures"], "invalid platform report is Fail, not Blocked")
         self.good(self.invoke("git-status-after", ["/usr/bin/git", "status", "--short", "--branch"], 15))
         for label, argv, before in (
             ("git-head-after", ["/usr/bin/git", "rev-parse", "HEAD"], head),
@@ -445,11 +451,163 @@ class Check:
         self.metrics["platformResults"]["linux"] = {"state": linux_state,
             "scope": "full 100 M2a + 100 M2b + 200 M2c; independently checked retained bytes and all runtime records"}
         # 仅在本机完整实测/审计之后登记其他平台；缺平台不得提前跳过 Linux。
-        self.metrics["platformResults"].update({
-            "windows": {"state": "Blocked", "reason": "no authorized physical device; implementation Linux-only"},
-            "macos": {"state": "Blocked", "reason": "no authorized physical device; implementation Linux-only"}})
+        if self.platform_reports is None:
+            self.metrics["platformResults"].update({
+                "windows": {"state": "Blocked", "reason": "missing real-device report"},
+                "macos": {"state": "Blocked", "reason": "missing real-device report"}})
         self.metrics["threePlatformGate"] = "Fail" if self.metrics["failures"] else "Blocked"
         no_cancel()
+
+    def validate_platform_report_provenance(self, report, directory, filename, platform_name):
+        evidence = report.get("evidence")
+        need(isinstance(evidence, dict) and set(evidence) == {"events", "files"}, "evidence schema mismatch")
+        events = evidence["events"]
+        need(isinstance(events, dict) and set(events) == {"counts", "sequenceSha256", "jsonlSha256", "jsonlBytes", "rawJsonl"},
+             "event evidence schema mismatch")
+        need(isinstance(events["counts"], dict) and events["counts"], "event counts evidence is empty")
+        need(len(events["sequenceSha256"]) == 64 and len(events["jsonlSha256"]) == 64
+             and all(character in "0123456789abcdef" for character in events["sequenceSha256"] + events["jsonlSha256"]),
+             "event evidence hashes must be lowercase SHA-256")
+        uint(events["jsonlBytes"], "event JSONL bytes", positive=True)
+        raw_jsonl = events.get("rawJsonl")
+        need(isinstance(raw_jsonl, str) and len(raw_jsonl.encode("utf-8")) == events["jsonlBytes"],
+             "raw event JSONL must be present and byte-counted")
+        raw_lines = raw_jsonl.splitlines()
+        need(len(raw_lines) == 4802 and all(line.strip() for line in raw_lines),
+             "raw event JSONL must contain the complete 4802-line full receipt")
+        raw_hash = hashlib.sha256(raw_jsonl.encode("utf-8")).hexdigest()
+        need(raw_hash == events["jsonlSha256"], "raw event JSONL hash mismatch")
+        raw_sequence = "\n".join(json.loads(line).get("event", "") for line in raw_lines) + "\n"
+        need(hashlib.sha256(raw_sequence.encode()).hexdigest() == events["sequenceSha256"],
+             "raw event sequence hash mismatch")
+        need(events["jsonlBytes"] > 0, "event JSONL evidence is empty")
+        need(isinstance(evidence["files"], list) and evidence["files"], "file evidence manifest is empty")
+        paths = set()
+        for entry in evidence["files"]:
+            need(isinstance(entry, dict) and set(entry) == {"path", "bytes", "sha256", "regularExclusive"},
+                 "file evidence entry schema mismatch")
+            need(isinstance(entry["path"], str) and entry["path"] not in paths
+                 and not Path(entry["path"]).is_absolute()
+                 and ".." not in Path(entry["path"]).parts, "unsafe/duplicate evidence path")
+            paths.add(entry["path"])
+            uint(entry["bytes"], "evidence file bytes")
+            need(entry["bytes"] >= 0, "evidence file byte count is negative")
+            need(entry["regularExclusive"] is True,
+                 "evidence file is not declared regular and exclusive")
+            need(isinstance(entry["sha256"], str) and len(entry["sha256"]) == 64
+                 and all(character in "0123456789abcdef" for character in entry["sha256"]),
+                 "evidence file hash must be lowercase SHA-256")
+        provenance = report.get("provenance")
+        need(isinstance(provenance, dict)
+             and set(provenance) == {"deviceId", "command", "startedAtUnixNs", "endedAtUnixNs", "cryptographicBinding"},
+             "provenance schema mismatch")
+        need(isinstance(provenance["command"], str)
+             and provenance["command"] == "full --work-dir <new> --report <new>", "provenance command mismatch")
+        need(provenance["cryptographicBinding"] == "unavailable-no-trusted-key", "unexpected cryptographic binding claim")
+        uint(provenance["startedAtUnixNs"], "platform start timestamp")
+        uint(provenance["endedAtUnixNs"], "platform end timestamp")
+        need(provenance["endedAtUnixNs"] >= provenance["startedAtUnixNs"], "platform timestamps are reversed")
+        need(isinstance(provenance["deviceId"], str) and provenance["deviceId"],
+             "operator must record a non-empty device identity")
+        operator_statement = report.get("operatorStatement")
+        need(isinstance(operator_statement, str)
+             and "real device" in operator_statement
+             and "cross compilation" in operator_statement
+             and "self-asserted" in operator_statement
+             and "no cryptographic" in operator_statement,
+             "self-asserted provenance boundary statement missing")
+        raw_jsonl = events["rawJsonl"]
+        raw_events = [parse(line.encode("utf-8")) for line in raw_jsonl.splitlines()]
+        counts = {}
+        for event in raw_events:
+            counts[event["event"]] = counts.get(event["event"], 0) + 1
+        need(counts == events["counts"], "raw JSONL event counts differ from evidence counts")
+        expected = ["config"]
+        expected += (["worker-command"] + ["ready"] * 9 + ["release", "worker-wait", "worker-output"]
+                     + ["artifact"] * 9 + ["round"]) * (2 * ROUNDS)
+        expected += ["negative"] * (2 * ROUNDS) + ["summary"]
+        need([event.get("event") for event in raw_events] == expected,
+             "platform raw JSONL event sequence is incomplete or reordered")
+        fields(raw_events[0], {"event": "config", "item": ITEM, "mode": "full",
+                               "scope": "real-device-candidate", "roundsPerRace": ROUNDS,
+                               "threads": 8, "externalProcesses": 1, "payloadBytes": PAYLOAD,
+                               "sha256KnownAnswers": 3, "retention": "all rounds",
+                               "workDir": report["workDir"]})
+        need(raw_events[-1] == report["summary"], "raw JSONL final summary differs from report summary")
+        need(raw_events[-1].get("platform") == platform_name, "raw JSONL summary platform mismatch")
+
+    def validate_platform_reports(self, directory):
+        directory = canonical(Path(directory), self.root / "target/phase0")
+        need(not directory.is_symlink(), "platform report directory must not be a symlink")
+        expected = {"windows.json": "windows", "macos.json": "macos"}
+        if not directory.exists():
+            for platform_name in expected.values():
+                self.metrics["platformResults"][platform_name] = {"state": "Blocked", "reason": "missing real-device report"}
+            self.metrics["platformReportsDirectory"] = str(directory)
+            return
+        need(directory.is_dir(), "platform report path is not a directory")
+        actual = {path.name for path in directory.iterdir()}
+        need(actual <= set(expected), "platform report directory contains unexpected entries")
+        for filename, platform_name in expected.items():
+            report_path = directory / filename
+            if filename not in actual:
+                self.metrics["platformResults"][platform_name] = {"state": "Blocked", "reason": "missing real-device report"}
+                continue
+            need(report_path.is_file() and not report_path.is_symlink() and report_path.stat().st_nlink == 1,
+                 "platform report must be an exclusive regular file, not a symlink/hard-link")
+            report = read_json(report_path)
+            self.validate_platform_report_provenance(report, directory, filename, platform_name)
+            fields(report, {"schema": 1, "item": ITEM, "platform": platform_name, "mode": "full"})
+            need(report.get("scope") == "real-device-candidate", "platform report scope must identify a real-device candidate")
+            summary = report.get("summary")
+            fields(summary, {"event": "summary", "item": ITEM, "mode": "full", "platform": platform_name,
+                             "state": "Pass", "m2aRounds": 100, "m2bRounds": 100,
+                             "m2cAttempts": 200, "diskPublishUnsupportedFs": 200})
+            need(summary.get("scope") == "real-device-candidate", "platform summary scope must be real-device candidate")
+            need(summary.get("threePlatformGate") == "Blocked", "platform report cannot self-claim the three-platform gate")
+            need(report.get("workDir") == summary.get("workDir") and isinstance(report.get("workDir"), str),
+                 "report workDir does not match summary")
+            audit = report.get("audit")
+            fields(audit, {"m2aRounds": 100, "m2bRounds": 100, "m2cAttempts": 200,
+                           "originalNameWinners": {"P0-M2a": 0, "P0-M2b": 100},
+                           "retainedWriterArtifacts": 1800, "byteExactArtifacts": 1800,
+                           "distinctDigestArtifacts": 1800, "remainingSources": 0,
+                           "traceLegal": True, "sourceCleanup": True})
+            keys = TRACE_KEYS_PLATFORM
+            audit_a = trace(audit.get("m2aTrace"), keys)
+            audit_b = trace(audit.get("m2bTrace"), keys)
+            audit_c = trace(audit.get("m2cTrace"), keys)
+            summary_a = trace(summary.get("m2aTrace"), keys)
+            summary_b = trace(summary.get("m2bTrace"), keys)
+            summary_c = trace(summary.get("m2cTrace"), keys)
+            need((audit_a, audit_b, audit_c) == (summary_a, summary_b, summary_c),
+                 "audit traces do not match reported summary traces")
+            need(audit_a["renameAttempts"] == 5400 and audit_b["renameAttempts"] == 4500,
+                 "platform trace totals do not match 100-round candidate counts")
+            if platform_name == "windows":
+                need(5400 <= audit_a["kernelNoReplaceCalls"] <= 5400 * 6
+                     and 4500 <= audit_b["kernelNoReplaceCalls"] <= 4500 * 6,
+                     "Windows no-replace calls exceed bounded sharing-violation retries")
+            else:
+                need(audit_a["kernelNoReplaceCalls"] == 5400 and audit_b["kernelNoReplaceCalls"] == 4500,
+                     "macOS no-replace primitive totals do not match")
+            for part in (audit_a, audit_b):
+                need(part["einval"] == part["hardLinkFallbackAttempts"] == part["kernelHardLinkCalls"]
+                     and part["unlinkCalls"] <= part["hardLinkFallbackAttempts"],
+                     "platform fallback trace is internally inconsistent")
+                need(part["injectedEinval"] == part["injectedHardLinkDenials"] == 0,
+                     "platform full report claims fault injection in M2a/b")
+            fields(audit_c, {"renameAttempts": 200, "kernelNoReplaceCalls": 0, "einval": 200,
+                             "hardLinkFallbackAttempts": 200, "kernelHardLinkCalls": 0,
+                             "unlinkCalls": 0, "injectedEinval": 200, "injectedHardLinkDenials": 200})
+            need(audit.get("unsupportedFilesystem") == "not exercised on real unsupported filesystem",
+                 "unsupported filesystem boundary must remain honest")
+            need(isinstance(report.get("operatorStatement"), str)
+                 and "real device" in report["operatorStatement"]
+                 and "cross compilation" in report["operatorStatement"], "report provenance statement missing")
+            self.metrics["platformResults"][platform_name] = {"state": "Pass", "report": str(directory / filename)}
+        self.metrics["platformReportsDirectory"] = str(directory)
+        self.not_covered.append("Windows/macOS summary and trace claims come from operator-supplied real-device JSON; this Linux host did not re-run their disk operations")
 
     def classify_build(self, build, metadata, tools):
         if build.get("exitCode") == 0 and not build.get("launchError"):
@@ -648,10 +806,21 @@ class Check:
         need(gate == b"", "起跑闩不是空常规文件")
         command_bytes, _ = self.data_file(directory / "worker-command.json", 64 * 1024)
         need(parse(command_bytes) == command, "原始先落盘 worker-command 与外层事件不符")
-        parent_pid = uint(self.full["lifecycle"]["group"]["pid"], "full parent pid", True)
+        lifecycle = self.full["lifecycle"]
         endpoint = command["argv"][3]
         match = re.fullmatch(r"p0-m2-(\d+)-(\d+)", endpoint)
-        need(match is not None and int(match.group(1)) == parent_pid, "抽象 socket 端点不属于本轮父进程")
+        need(match is not None, "抽象 socket 端点格式不合法")
+        endpoint_pid = int(match.group(1))
+        if lifecycle.get("depth", 0) == 0:
+            parent_pid = uint(lifecycle["group"]["pid"], "full parent pid", True)
+            need(endpoint_pid == parent_pid, "抽象 socket 端点不属于本轮父进程")
+        else:
+            if self.full_parent_pid is None:
+                disallowed = {os.getpid(), lifecycle.get("ownerPid"), lifecycle.get("group", {}).get("pid")}
+                need(endpoint_pid > 0 and endpoint_pid not in disallowed, "嵌套 run_gate 下无法确认独立 full 父进程 PID")
+                self.full_parent_pid = endpoint_pid
+            parent_pid = self.full_parent_pid
+            need(endpoint_pid == parent_pid, "抽象 socket 端点不属于同一轮 full 父进程")
         fields(command, {"event": "worker-command", "item": scenario, "round": round_id,
             "argv": [str(self.executable), "--worker", str(directory), endpoint, scenario, str(round_id), "8"],
             "cwd": str(self.root), "stdout": "worker.stdout.log", "stderr": "worker.stderr.log",
@@ -726,7 +895,7 @@ class Check:
             need(t["einval"] == t["hardLinkFallbackAttempts"] == t["kernelHardLinkCalls"] <= index + 1
                  and t["unlinkCalls"] <= min(1, t["hardLinkFallbackAttempts"]), "硬链不是明确 EINVAL 分支或 unlink 计数违规")
             done, _ = self.data_file(directory / f"done-{writer}.wire", 4096)
-            expected_done = f"DONE {writer} {index} {started} {stopped} " + " ".join(str(t[key]) for key in TRACE_KEYS)
+            expected_done = f"DONE {writer} {index} {started} {stopped} " + " ".join(str(t[key]) for key in TRACE_KEYS_LINUX)
             need(done == expected_done.encode(), "DONE 原始 wire 与发布时间/trace 不符")
             total = add_trace(total, t)
         original_winners = 1 if scenario == "P0-M2b" else 0
@@ -800,7 +969,7 @@ class Check:
             "error": "DiskPublishUnsupportedFs", "sourceSha256Before": hashed, "sourceSha256After": hashed,
             "targetSha256Before": target_hash, "targetSha256After": target_hash,
             "retainedPublishedEntries": int(existed)})
-        expected_trace = dict(zip(TRACE_KEYS, (1, 0, 1, 1, 0, 0, 1, 1)))
+        expected_trace = dict(zip(TRACE_KEYS_LINUX, (1, 0, 1, 1, 0, 0, 1, 1)))
         need(trace(event["trace"]) == expected_trace, "M2c 未走相同 EINVAL/硬链拒绝 fail-closed 分支或发生 unlink/真实降级")
         return {"item": "P0-M2c", "round": round_id, "originalExisted": existed,
                 "error": "DiskPublishUnsupportedFs", "sourceSha256": hashed, "targetSha256": target_hash,
@@ -820,8 +989,8 @@ class Check:
         fields(totals["P0-M2b"], {"renameAttempts": 4500, "kernelRenameat2Calls": 4500,
                                   "injectedEinval": 0, "injectedHardLinkDenials": 0})
         summary = events[-1]
-        fields(summary, {"event": "summary", "item": ITEM, "mode": "full", "scope": "Linux-only", "state": "Pass",
-            "threePlatformGate": "Blocked", "windows": "Blocked: no authorized device", "macos": "Blocked: no authorized device",
+        fields(summary, {"event": "summary", "item": ITEM, "mode": "full", "scope": "Linux-only", "platform": "linux", "state": "Pass",
+            "threePlatformGate": "Blocked", "windows": "Blocked: real-device report required", "macos": "Blocked: real-device report required",
             "m2aRounds": 100, "m2bRounds": 100, "retainedWritersPerRace": 9, "m2cAttempts": 200,
             "diskPublishUnsupportedFs": 200, "workDir": str(self.work)})
         need(trace(summary["m2aTrace"]) == totals["P0-M2a"] and trace(summary["m2bTrace"]) == totals["P0-M2b"],
@@ -846,8 +1015,11 @@ class Check:
                 "reason": self.metrics.get("blockedReason", "详见真实命令收据")})
         for key in ("windows", "macos"):
             self.metrics["platformResults"].setdefault(key, {"state": "Blocked",
-                "reason": "no authorized physical device; implementation Linux-only"})
-        self.metrics["threePlatformGate"] = "Fail" if state == "Fail" else "Blocked"
+                "reason": "missing real-device platform report"})
+        if self.platform_reports is not None and state != "Fail":
+            reports = self.metrics["platformResults"]
+            state = "Pass" if all(reports[name]["state"] == "Pass" for name in ("linux", "windows", "macos")) else "Blocked"
+        self.metrics["threePlatformGate"] = "Fail" if state == "Fail" else ("Pass" if state == "Pass" else "Blocked")
         write_json(self.run / "validation.json", self.metrics["independentValidation"])
         self.evidence.append(str(self.run / "validation.json"))
         result = {"item": ITEM, "state": state, "platform": PLATFORM, "metrics": self.metrics,
@@ -875,17 +1047,22 @@ def main():
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--root", required=True)
         parser.add_argument("--output-dir", required=True)
+        parser.add_argument("--platform-reports", default=None)
         args = parser.parse_args()
         root = Path(args.root)
         need(root == ROOT and root.resolve(strict=True) == ROOT and (root / ".git").is_dir(), "只允许授权新仓绝对 root")
         output = canonical(Path(args.output_dir), root / "docs/phase0/results")
         need(output.is_dir(), "--output-dir 必须是 results 内已存在真实目录")
         os.umask(0o077)
-        check = Check(root, output)
+        platform_reports = None if args.platform_reports is None else Path(args.platform_reports)
+        if platform_reports is not None:
+            need(platform_reports.is_absolute() and platform_reports.parent == root / "target/phase0",
+                 "--platform-reports must be a direct target/phase0 child directory")
+        check = Check(root, output, platform_reports)
         for signum in (signal.SIGTERM, signal.SIGINT):
             old_handlers[signum] = signal.signal(signum, on_signal)
         check.execute()
-        state = "Blocked"  # 当前明确只有 Linux；不会把本机 Pass 升级总三端 Pass。
+        state = "Blocked"  # 缺平台实机报告时保持 Blocked；提供并验证两份报告才可升级总门。
     except Blocked as error:
         if check is not None:
             check.metrics["blockedReason"] = str(error)

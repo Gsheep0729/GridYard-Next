@@ -1,0 +1,261 @@
+{
+  "blockers": [
+    "no --survey-report supplied; real authorized NET-01..NET-06 campus evidence is absent"
+  ],
+  "commands": [
+    {
+      "argv": [
+        "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+        "build",
+        "--release",
+        "--offline",
+        "--locked",
+        "--bins"
+      ],
+      "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/prototypes/p0-a-net-probe",
+      "durationSeconds": 0.016811,
+      "endedAt": "2026-12-18T14:21:02.971315+00:00",
+      "exitCode": 0,
+      "launchError": null,
+      "startedAt": "2026-12-18T14:21:02.954536+00:00",
+      "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/cargo-build.stderr.log",
+      "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/cargo-build.stdout.log"
+    },
+    {
+      "argv": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/p0-a-cargo-target/release/prober",
+        "--loopback-test",
+        "--rate",
+        "32",
+        "--timeout-ms",
+        "100",
+        "--json-out",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/loopback.json",
+        "--markdown-out",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/loopback.md"
+      ],
+      "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+      "durationSeconds": 2.133774,
+      "endedAt": "2026-12-18T14:21:05.105253+00:00",
+      "exitCode": 0,
+      "launchError": null,
+      "startedAt": "2026-12-18T14:21:02.971492+00:00",
+      "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/loopback.stderr.log",
+      "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/loopback.stdout.log"
+    },
+    {
+      "argv": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/p0-a-cargo-target/release/prober",
+        "--target",
+        "127.0.0.1",
+        "--scenario",
+        "NET-06",
+        "--rate",
+        "99",
+        "--timeout-ms",
+        "40",
+        "--tcp-high-port",
+        "43005",
+        "--tcp-443-port",
+        "43005",
+        "--discovery-port",
+        "43005",
+        "--mdns-port",
+        "43005",
+        "--echo-port",
+        "43005",
+        "--loopback-peer"
+      ],
+      "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+      "durationSeconds": 1.759109,
+      "endedAt": "2026-12-18T14:21:06.865015+00:00",
+      "exitCode": 0,
+      "launchError": null,
+      "startedAt": "2026-12-18T14:21:05.105939+00:00",
+      "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/prober-rate.stderr.log",
+      "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/prober-rate.stdout.log"
+    },
+    {
+      "argv": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/p0-a-cargo-target/release/prober",
+        "--target",
+        "127.0.0.1",
+        "--scenario",
+        "NET-01",
+        "--rate",
+        "99",
+        "--timeout-ms",
+        "1000",
+        "--tcp-high-port",
+        "36065",
+        "--tcp-443-port",
+        "36065",
+        "--discovery-port",
+        "52715",
+        "--mdns-port",
+        "51955",
+        "--echo-port",
+        "34783",
+        "--loopback-peer",
+        "--json-out",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-prober.json",
+        "--markdown-out",
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-prober.md"
+      ],
+      "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+      "durationSeconds": 2.134209,
+      "endedAt": "2026-12-18T14:21:09.023709+00:00",
+      "exitCode": 0,
+      "launchError": null,
+      "startedAt": "2026-12-18T14:21:06.889522+00:00",
+      "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-prober.stderr.log",
+      "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-prober.stdout.log"
+    },
+    {
+      "argv": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/p0-a-cargo-target/release/prober",
+        "--loopback-test",
+        "--rate",
+        "0",
+        "--timeout-ms",
+        "50"
+      ],
+      "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+      "durationSeconds": 0.00213,
+      "endedAt": "2026-12-18T14:21:11.293147+00:00",
+      "exitCode": 2,
+      "launchError": null,
+      "startedAt": "2026-12-18T14:21:11.291035+00:00",
+      "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/rate-rejected.stderr.log",
+      "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/rate-rejected.stdout.log"
+    },
+    {
+      "argv": [
+        "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/p0-a-cargo-target/release/prober",
+        "--target",
+        "127.0.0.1",
+        "--ipv4-target",
+        "127.0.0.1",
+        "--scenario",
+        "NET-06",
+        "--rate",
+        "64",
+        "--timeout-ms",
+        "40",
+        "--tcp-high-port",
+        "39711",
+        "--tcp-443-port",
+        "39711",
+        "--discovery-port",
+        "39711",
+        "--mdns-port",
+        "39711",
+        "--echo-port",
+        "39711",
+        "--loopback-peer"
+      ],
+      "cwd": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+      "durationSeconds": 1.75824,
+      "endedAt": "2026-12-18T14:21:13.051461+00:00",
+      "exitCode": 0,
+      "launchError": null,
+      "startedAt": "2026-12-18T14:21:11.293232+00:00",
+      "stderrPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/negative.stderr.log",
+      "stdoutPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/negative.stdout.log"
+    }
+  ],
+  "endedAt": "2026-12-18T14:21:13.055941+00:00",
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/git-before.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/cargo-build.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/cargo-build.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/loopback.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/loopback.md",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/loopback.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/loopback.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/prober-rate.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/prober-rate.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/prober-loopback-rate.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-live-0.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-live-0.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-live-1.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-live-1.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-prober.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-prober.md",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-prober.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/responder-prober.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/udp-rate-regression.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/rate-rejected.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/rate-rejected.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/negative.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/negative.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/synthetic-complete-survey.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/git-after.json"
+  ],
+  "failures": [],
+  "gitInvariance": {
+    "branchAfter": "feat/p0-overnight-crossplatform-and-netprobe",
+    "branchBefore": "feat/p0-overnight-crossplatform-and-netprobe",
+    "branchUnchanged": true,
+    "headAfter": "90fd39006eeb354de886190b44c6934da45d929e",
+    "headBefore": "90fd39006eeb354de886190b44c6934da45d929e",
+    "headUnchanged": true
+  },
+  "item": "P0-A",
+  "platform": "linux/x86_64",
+  "proberLoopbackRateRegression": {
+    "configuredCapPps": 32,
+    "elapsedSeconds": 1.759109,
+    "reportedRateCap": 32,
+    "rxPacketDelta": 26,
+    "rxTxAdjustedPacketsPerSecond": 14.78,
+    "scope": "local lo interface only, no responder",
+    "txPacketDelta": 26
+  },
+  "responderUdpBurstRegression": {
+    "echoedPackets": 32,
+    "minimumReplyGapMs": 69.976,
+    "minimumRequiredGapMs": 62.5,
+    "responderEchoPps": 14.27,
+    "scope": "127.0.0.1 only",
+    "sendElapsedSeconds": 0.000161,
+    "senderBurstPps": 396872.15,
+    "sentPackets": 64,
+    "totalElapsedSeconds": 2.242731
+  },
+  "sourceFingerprints": {
+    "Cargo.lock": "d3e76240cd860dcf0fd82b4a8797349b0e832e764827072cfb71a85527fafe54",
+    "Cargo.toml": "bf3d3f93b1457a3b2b97b34715533b0a601b9d2ed69a969a9e53766f974f63cf",
+    "DEPENDENCIES.json": "85bbb508a7a8d8f06d150268dba864496d961db473dea8cc39170339d46bc62b",
+    "README.md": "d61b797b892d97770a4735e0efad95d2e46da654acac4076e5a2b5db46e1fc26",
+    "src/bin/prober.rs": "55eb222071f97fa2e3bbdb0ee117ad669ce26a891dcf49002da3293beb24e254",
+    "src/bin/responder.rs": "3ef7c81334e679a604464ae5c94dedeb104117236886d0bb40177ea070c83168",
+    "src/lib.rs": "f32477332dd62e0d1c5209c57fcf53252cbffd280ae28cfaf475bcd1362f3958"
+  },
+  "startedAt": "2026-12-18T14:21:13.055933+00:00",
+  "state": "Blocked",
+  "staticContractFailures": [],
+  "stdoutJsonLastLine": {
+    "/home/gy_ubuntu/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo build": null,
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/p0-a-cargo-target/release/prober --loopback-test": null,
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/target/phase0/p0-a-cargo-target/release/prober --target": "{\"schemaVersion\":1,\"kind\":\"p0a_survey\",\"scenario\":\"NET-06\",\"testedAt\":\"2026-12-18T14:21:13Z\",\"operator\":null,\"evidence\":[],\"target\":\"127.0.0.1\",\"addressType\":\"loopback\",\"rateLimitPacketsPerSecond\":32,\"timeoutMs\":40,\"ipv4Unicast\":{\"candidate\":true,\"reachable\":false,\"addressType\":\"loopback\",\"tcp\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"error\":\"Connection refused (os error 111)\"},\"rttMs\":null},\"ipv6Unicast\":{\"present\":false,\"reachable\":false,\"addressType\":\"none\",\"tcp\":null,\"rttMs\":null},\"udpBroadcastDiscovery\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"sourcePort\":null,\"error\":\"discovery reply: Resource temporarily unavailable (os error 11)\"},\"mdns5353\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"supported\":null,\"error\":\"mDNS response: Resource temporarily unavailable (os error 11)\"},\"tcp35100\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"error\":\"Connection refused (os error 111)\"},\"tcp443\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"error\":\"Connection refused (os error 111)\"},\"udpEchoNat\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"sourcePort\":null,\"natBehavior\":\"unknown\",\"error\":\"receive UDP echo: Connection refused (os error 111)\"},\"ipv4RttMs\":null,\"ipv6RttMs\":null,\"broadcastRttMs\":null,\"mdnsRttMs\":null,\"tcp35100RttMs\":null,\"tcp443RttMs\":null,\"udpEchoRttMs\":null,\"traceroute\":{\"state\":\"not_requested\",\"hops\":[]},\"r3\":{\"classification\":\"unknown_no_reachable_observed\",\"facts\":\"本次获准测试的显式目标/端口未观察到可达回应。\",\"possibleCauses\":\"可能原因包括主机防火墙、入口 ACL、端点服务未监听、链路故障或协议响应差异；证据不足以归因具体网络策略。\",\"unknown\":\"隐藏路径、未测试端口、非对称回程及策略原因未知；未据此推断留域或物理拓扑。\"},\"selfTest\":false}"
+  },
+  "stdoutJsonLastLines": {
+    "loopback": "{\"schemaVersion\":1,\"kind\":\"p0a_survey\",\"scenario\":\"NET-01\",\"testedAt\":\"2026-12-18T14:21:05Z\",\"operator\":null,\"evidence\":[],\"target\":\"127.0.0.1\",\"addressType\":\"loopback\",\"rateLimitPacketsPerSecond\":32,\"timeoutMs\":100,\"ipv4Unicast\":{\"candidate\":true,\"reachable\":true,\"addressType\":\"loopback\",\"tcp\":{\"port\":35349,\"reachable\":true,\"rttMs\":195,\"error\":null},\"rttMs\":195},\"ipv6Unicast\":{\"present\":false,\"reachable\":false,\"addressType\":\"none\",\"tcp\":null,\"rttMs\":null},\"udpBroadcastDiscovery\":{\"port\":48367,\"reachable\":true,\"rttMs\":15,\"sourcePort\":58762,\"error\":null},\"mdns5353\":{\"port\":34782,\"reachable\":true,\"rttMs\":0,\"supported\":true,\"error\":null},\"tcp35100\":{\"port\":35349,\"reachable\":true,\"rttMs\":125,\"error\":null},\"tcp443\":{\"port\":35349,\"reachable\":true,\"rttMs\":125,\"error\":null},\"udpEchoNat\":{\"port\":48367,\"reachable\":true,\"rttMs\":0,\"sourcePort\":44298,\"natBehavior\":\"external mapping not measured; source port is local socket observation\",\"error\":null},\"ipv4RttMs\":195,\"ipv6RttMs\":null,\"broadcastRttMs\":15,\"mdnsRttMs\":0,\"tcp35100RttMs\":125,\"tcp443RttMs\":125,\"udpEchoRttMs\":0,\"traceroute\":{\"state\":\"not_requested\",\"hops\":[]},\"r3\":{\"classification\":\"not_applicable_observed_response\",\"facts\":\"仅记录本次显式目标和端口的探针回应；TCP为固定探针回显成功才计可达。未回应项目仍为观测事实。\",\"possibleCauses\":\"可能原因包括主机防火墙、入口 ACL、端点服务未监听、链路故障或协议响应差异；证据不足以归因具体网络策略。\",\"unknown\":\"隐藏路径、未测试端口、非对称回程及策略原因未知；未据此推断留域或物理拓扑。\"},\"selfTest\":true}",
+    "negative": "{\"schemaVersion\":1,\"kind\":\"p0a_survey\",\"scenario\":\"NET-06\",\"testedAt\":\"2026-12-18T14:21:13Z\",\"operator\":null,\"evidence\":[],\"target\":\"127.0.0.1\",\"addressType\":\"loopback\",\"rateLimitPacketsPerSecond\":32,\"timeoutMs\":40,\"ipv4Unicast\":{\"candidate\":true,\"reachable\":false,\"addressType\":\"loopback\",\"tcp\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"error\":\"Connection refused (os error 111)\"},\"rttMs\":null},\"ipv6Unicast\":{\"present\":false,\"reachable\":false,\"addressType\":\"none\",\"tcp\":null,\"rttMs\":null},\"udpBroadcastDiscovery\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"sourcePort\":null,\"error\":\"discovery reply: Resource temporarily unavailable (os error 11)\"},\"mdns5353\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"supported\":null,\"error\":\"mDNS response: Resource temporarily unavailable (os error 11)\"},\"tcp35100\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"error\":\"Connection refused (os error 111)\"},\"tcp443\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"error\":\"Connection refused (os error 111)\"},\"udpEchoNat\":{\"port\":39711,\"reachable\":false,\"rttMs\":null,\"sourcePort\":null,\"natBehavior\":\"unknown\",\"error\":\"receive UDP echo: Connection refused (os error 111)\"},\"ipv4RttMs\":null,\"ipv6RttMs\":null,\"broadcastRttMs\":null,\"mdnsRttMs\":null,\"tcp35100RttMs\":null,\"tcp443RttMs\":null,\"udpEchoRttMs\":null,\"traceroute\":{\"state\":\"not_requested\",\"hops\":[]},\"r3\":{\"classification\":\"unknown_no_reachable_observed\",\"facts\":\"本次获准测试的显式目标/端口未观察到可达回应。\",\"possibleCauses\":\"可能原因包括主机防火墙、入口 ACL、端点服务未监听、链路故障或协议响应差异；证据不足以归因具体网络策略。\",\"unknown\":\"隐藏路径、未测试端口、非对称回程及策略原因未知；未据此推断留域或物理拓扑。\"},\"selfTest\":false}",
+    "responderProber": "{\"schemaVersion\":1,\"kind\":\"p0a_survey\",\"scenario\":\"NET-01\",\"testedAt\":\"2026-12-18T14:21:09Z\",\"operator\":null,\"evidence\":[],\"target\":\"127.0.0.1\",\"addressType\":\"loopback\",\"rateLimitPacketsPerSecond\":32,\"timeoutMs\":1000,\"ipv4Unicast\":{\"candidate\":true,\"reachable\":true,\"addressType\":\"loopback\",\"tcp\":{\"port\":36065,\"reachable\":true,\"rttMs\":195,\"error\":null},\"rttMs\":195},\"ipv6Unicast\":{\"present\":false,\"reachable\":false,\"addressType\":\"none\",\"tcp\":null,\"rttMs\":null},\"udpBroadcastDiscovery\":{\"port\":52715,\"reachable\":true,\"rttMs\":15,\"sourcePort\":56796,\"error\":null},\"mdns5353\":{\"port\":51955,\"reachable\":true,\"rttMs\":0,\"supported\":true,\"error\":null},\"tcp35100\":{\"port\":36065,\"reachable\":true,\"rttMs\":125,\"error\":null},\"tcp443\":{\"port\":36065,\"reachable\":true,\"rttMs\":125,\"error\":null},\"udpEchoNat\":{\"port\":34783,\"reachable\":true,\"rttMs\":0,\"sourcePort\":33363,\"natBehavior\":\"external mapping not measured; source port is local socket observation\",\"error\":null},\"ipv4RttMs\":195,\"ipv6RttMs\":null,\"broadcastRttMs\":15,\"mdnsRttMs\":0,\"tcp35100RttMs\":125,\"tcp443RttMs\":125,\"udpEchoRttMs\":0,\"traceroute\":{\"state\":\"not_requested\",\"hops\":[]},\"r3\":{\"classification\":\"not_applicable_observed_response\",\"facts\":\"仅记录本次显式目标和端口的探针回应；TCP为固定探针回显成功才计可达。未回应项目仍为观测事实。\",\"possibleCauses\":\"可能原因包括主机防火墙、入口 ACL、端点服务未监听、链路故障或协议响应差异；证据不足以归因具体网络策略。\",\"unknown\":\"隐藏路径、未测试端口、非对称回程及策略原因未知；未据此推断留域或物理拓扑。\"},\"selfTest\":false}"
+  },
+  "survey": {
+    "path": null,
+    "problems": [
+      "no --survey-report supplied; real authorized NET-01..NET-06 campus evidence is absent"
+    ],
+    "state": "Blocked"
+  },
+  "syntheticParserRegression": {
+    "isCampusEvidence": false,
+    "path": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142102Z-P0-A-direct-1/synthetic-complete-survey.json",
+    "problems": [],
+    "state": "Pass"
+  }
+}

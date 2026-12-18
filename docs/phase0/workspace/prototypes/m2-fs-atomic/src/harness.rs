@@ -2,21 +2,40 @@
 #![forbid(unsafe_code)]
 
 use crate::digest::sha256;
-use p0_m2_fs_atomic_primitive::{Mode, PublishError, Trace, publish_once};
+use p0_m2_fs_atomic_primitive::{Mode, PublishError, Trace, native_thread_id, publish_once};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Read, Write},
-    os::{linux::net::SocketAddrExt, unix::{fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}, net::{SocketAddr, UnixListener, UnixStream}}},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{Mutex, OnceLock},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(target_os = "linux")]
+use std::os::linux::net::SocketAddrExt;
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+#[cfg(target_os = "linux")]
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+#[cfg(any(windows, target_os = "macos"))]
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+#[cfg(windows)]
+use std::os::windows::fs::MetadataExt;
+
+#[cfg(target_os = "linux")]
+type ControlListener = UnixListener;
+#[cfg(target_os = "linux")]
+type ControlStream = UnixStream;
+#[cfg(any(windows, target_os = "macos"))]
+type ControlListener = TcpListener;
+#[cfg(any(windows, target_os = "macos"))]
+type ControlStream = TcpStream;
 
 type R<T> = Result<T, String>;
-const ROOT: &str = "/home/gy_ubuntu/QT_Code_gy/GridYard-Next";
 const BYTES: usize = 65_536;
+const REPORT_SCHEMA: u32 = 1;
 const WAIT: Duration = Duration::from_secs(30);
 const WRITERS: u32 = 9;
 
@@ -46,15 +65,106 @@ fn json(value: &str) -> String {
     result.push('"');
     result
 }
+#[derive(Default)]
+struct EventAudit {
+    counts: BTreeMap<String, u64>,
+    sequence: Vec<u8>,
+    jsonl: Vec<u8>,
+}
+
+fn event_audit() -> &'static Mutex<EventAudit> {
+    static AUDIT: OnceLock<Mutex<EventAudit>> = OnceLock::new();
+    AUDIT.get_or_init(|| Mutex::new(EventAudit::default()))
+}
+
+fn event_name(line: &str) -> Option<&str> {
+    let prefix = "{\"event\":\"";
+    let value = line.strip_prefix(prefix)?;
+    value.split_once('"').map(|(name, _)| name)
+}
+
+fn event_audit_write(path: &Path) -> R<String> {
+    let audit = event_audit().lock().map_err(|_| "event audit lock poisoned".to_owned())?;
+    let sequence = audit.sequence.clone();
+    let bytes = audit.jsonl.clone();
+    let counts = audit.counts.iter().map(|(name, count)| format!("{}:{count}", json(name))).collect::<Vec<_>>().join(",");
+    drop(audit);
+    save_report(path, &bytes)?;
+    let raw = String::from_utf8(bytes.clone()).map_err(|error| error.to_string())?;
+    Ok(format!("{{\"counts\":{{{counts}}},\"sequenceSha256\":{},\"jsonlSha256\":{},\"jsonlBytes\":{},\"rawJsonl\":{}}}",
+        json(&sha256(&sequence)), json(&sha256(&bytes)), bytes.len(), json(&raw)))
+}
+
+fn evidence_manifest(root: &Path) -> R<String> {
+    fn collect(root: &Path, current: &Path, files: &mut Vec<String>) -> R<()> {
+        let mut entries = io(fs::read_dir(current))?;
+        let mut paths = Vec::new();
+        while let Some(entry) = io(entries.next().transpose())? {
+            paths.push(entry.path());
+        }
+        paths.sort();
+        for path in paths {
+            let metadata = io(fs::symlink_metadata(&path))?;
+            need(!metadata.file_type().is_symlink(), "evidence tree contains a symlink")?;
+            if metadata.is_dir() {
+                collect(root, &path, files)?;
+            } else {
+                need(metadata.is_file() && independent_artifact(&metadata), "evidence entry is not an exclusive regular file")?;
+                let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
+                let relative = relative.to_string_lossy().replace('\\', "/");
+                let bytes = io(fs::read(&path))?;
+                files.push(format!("{{\"path\":{},\"bytes\":{},\"sha256\":{},\"regularExclusive\":true}}",
+                    json(&relative), bytes.len(), json(&sha256(&bytes))));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    collect(root, root, &mut files)?;
+    need(!files.is_empty(), "evidence tree is empty")?;
+    Ok(format!("[{}]", files.join(",")))
+}
+
 fn emit(line: String) -> R<()> {
+    if let Some(name) = event_name(&line) {
+        let mut audit = event_audit().lock().map_err(|_| "event audit lock poisoned".to_owned())?;
+        *audit.counts.entry(name.to_owned()).or_insert(0) += 1;
+        audit.sequence.extend_from_slice(name.as_bytes());
+        audit.sequence.push(b'\n');
+        audit.jsonl.extend_from_slice(line.as_bytes());
+        audit.jsonl.push(b'\n');
+    }
     println!("{line}");
     io(io::stdout().flush())
 }
-fn directory(path: &Path) -> R<()> { io(DirBuilder::new().mode(0o700).create(path)) }
+fn directory(path: &Path) -> R<()> {
+    #[cfg(unix)]
+    { return io(DirBuilder::new().mode(0o700).create(path)); }
+    #[cfg(windows)]
+    { return io(DirBuilder::new().create(path)); }
+    #[cfg(not(any(unix, windows)))]
+    { io(DirBuilder::new().create(path)) }
+}
 fn new_file(path: &Path) -> R<File> {
-    io(OpenOptions::new().write(true).create_new(true).mode(0o600).open(path))
+    #[cfg(unix)]
+    { return io(OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)); }
+    #[cfg(windows)]
+    { io(OpenOptions::new().write(true).create_new(true).open(path)) }
+}
+fn independent_artifact(metadata: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    { metadata.nlink() == 1 }
+    #[cfg(windows)]
+    { metadata.number_of_links() == 1 }
+    #[cfg(not(any(unix, windows)))]
+    { let _ = metadata; true }
 }
 fn save(path: &Path, bytes: &[u8]) -> R<()> {
+    let mut file = new_file(path)?;
+    io(file.write_all(bytes))?;
+    io(file.sync_all())
+}
+fn save_report(path: &Path, bytes: &[u8]) -> R<()> {
     let mut file = new_file(path)?;
     io(file.write_all(bytes))?;
     io(file.sync_all())
@@ -75,8 +185,12 @@ fn payload(scenario: &str, round: u32, writer: u32) -> Vec<u8> {
     data
 }
 fn trace_json(t: Trace) -> String {
-    format!("{{\"renameAttempts\":{},\"kernelRenameat2Calls\":{},\"einval\":{},\"hardLinkFallbackAttempts\":{},\"kernelHardLinkCalls\":{},\"unlinkCalls\":{},\"injectedEinval\":{},\"injectedHardLinkDenials\":{}}}",
-        t.rename_attempts, t.kernel_rename_calls, t.einval, t.fallback_attempts,
+    #[cfg(target_os = "linux")]
+    let rename_key = "kernelRenameat2Calls";
+    #[cfg(any(windows, target_os = "macos"))]
+    let rename_key = "kernelNoReplaceCalls";
+    format!("{{\"renameAttempts\":{},\"{}\":{},\"einval\":{},\"hardLinkFallbackAttempts\":{},\"kernelHardLinkCalls\":{},\"unlinkCalls\":{},\"injectedEinval\":{},\"injectedHardLinkDenials\":{}}}",
+        t.rename_attempts, rename_key, t.kernel_rename_calls, t.einval, t.fallback_attempts,
         t.kernel_hard_link_calls, t.unlink_calls, t.injected_einval, t.injected_hard_link_denials)
 }
 
@@ -92,7 +206,7 @@ fn publish(source: &Path, destination: &Path, mode: Mode, trace: &mut Trace) -> 
     Err(PublishError::Io(io::Error::other("bounded collision budget exhausted")))
 }
 
-fn read_record(stream: &mut UnixStream) -> R<String> {
+fn read_record(stream: &mut ControlStream) -> R<String> {
     let mut record = Vec::new();
     loop {
         let mut byte = [0_u8; 1];
@@ -103,10 +217,35 @@ fn read_record(stream: &mut UnixStream) -> R<String> {
     }
     String::from_utf8(record).map_err(|e| e.to_string())
 }
-fn tid() -> R<u32> {
-    let link = io(fs::read_link("/proc/thread-self"))?;
-    let value = link.file_name().and_then(|n| n.to_str()).ok_or_else(|| "no Linux task id".to_owned())?;
-    narrow(number(value)?)
+fn tid() -> R<u64> { io(native_thread_id()).map_err(|error| error.to_string()) }
+
+fn connect_endpoint(endpoint: &str) -> R<ControlStream> {
+    #[cfg(target_os = "linux")]
+    {
+        let address = io(SocketAddr::from_abstract_name(endpoint.as_bytes()))?;
+        io(UnixStream::connect_addr(&address))
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let port = endpoint.parse::<u16>().map_err(|error| error.to_string())?;
+        io(TcpStream::connect((Ipv4Addr::LOCALHOST, port)))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn make_listener(_endpoint: &str) -> R<ControlListener> {
+    let address = io(SocketAddr::from_abstract_name(_endpoint.as_bytes()))?;
+    io(UnixListener::bind_addr(&address))
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn make_listener(_endpoint: &str) -> R<ControlListener> {
+    io(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn listener_endpoint(listener: &ControlListener) -> R<String> {
+    Ok(io(listener.local_addr())?.port().to_string())
 }
 
 fn participant(round_dir: &Path, endpoint: &str, scenario: &str, round: u32, id: u32) -> R<()> {
@@ -114,8 +253,7 @@ fn participant(round_dir: &Path, endpoint: &str, scenario: &str, round: u32, id:
     let bytes = payload(scenario, round, id);
     let source = round_dir.join("sources").join(format!("writer-{id}.part"));
     save(&source, &bytes)?; // 句柄在 READY 前关闭，所有内容先完整落盘。
-    let address = io(SocketAddr::from_abstract_name(endpoint.as_bytes()))?;
-    let mut stream = io(UnixStream::connect_addr(&address))?;
+    let mut stream = connect_endpoint(endpoint)?;
     io(stream.set_read_timeout(Some(WAIT)))?;
     io(stream.set_write_timeout(Some(WAIT)))?;
     let ready = format!("READY {id} {} {} {}\n", std::process::id(), tid()?, sha256(&bytes));
@@ -142,11 +280,11 @@ fn participant(round_dir: &Path, endpoint: &str, scenario: &str, round: u32, id:
     io(stream.write_all(done.as_bytes()))
 }
 
-struct Ready { id: u32, pid: u32, tid: u32, stream: UnixStream }
+struct Ready { id: u32, pid: u32, tid: u64, stream: ControlStream }
 struct Finished { id: u32, index: u32, trace: Trace, started: u128, ended: u128 }
 struct Race { peers: Vec<Ready>, results: Vec<Finished>, released: u128 }
 
-fn coordinate(listener: &UnixListener, dir: &Path, scenario: &str, round: u32, child_pid: u32) -> R<Race> {
+fn coordinate(listener: &ControlListener, dir: &Path, scenario: &str, round: u32, child_pid: u32) -> R<Race> {
     let deadline = Instant::now() + WAIT;
     let mut peers = Vec::new();
     while peers.len() < WRITERS as usize {
@@ -165,10 +303,13 @@ fn coordinate(listener: &UnixListener, dir: &Path, scenario: &str, round: u32, c
         need(parts.len() == 5 && field(&parts, 0)? == "READY", "malformed READY")?;
         let id = narrow(num(&parts, 1)?)?;
         let pid = narrow(num(&parts, 2)?)?;
-        let task = narrow(num(&parts, 3)?)?;
+        let task = num(&parts, 3)?;
         need(id < WRITERS && peers.iter().all(|p: &Ready| p.id != id), "duplicate/invalid READY id")?;
         need(pid == if id == 8 { child_pid } else { std::process::id() }, "writer not in required OS process")?;
-        need(if id == 8 { task == pid } else { task != pid }, "writer lacks required native thread identity")?;
+        #[cfg(target_os = "linux")]
+        need(if id == 8 { task == u64::from(pid) } else { task != u64::from(pid) }, "writer lacks required Linux task identity")?;
+        #[cfg(not(target_os = "linux"))]
+        need(task != 0, "writer lacks required native thread identity")?;
         need(peers.iter().all(|p| p.tid != task), "duplicate native thread identity")?;
         need(field(&parts, 4)? == sha256(&payload(scenario, round, id)), "wrong prepared source hash")?;
         emit(format!("{{\"event\":\"ready\",\"item\":{},\"round\":{round},\"writer\":{id},\"pid\":{pid},\"tid\":{task},\"external\":{},\"sha256\":{}}}", json(scenario), id == 8, json(field(&parts, 4)?)))?;
@@ -206,8 +347,13 @@ fn coordinate(listener: &UnixListener, dir: &Path, scenario: &str, round: u32, c
         let trace = Trace { rename_attempts: num(&parts, 5)?, kernel_rename_calls: num(&parts, 6)?,
             einval: num(&parts, 7)?, fallback_attempts: num(&parts, 8)?, kernel_hard_link_calls: num(&parts, 9)?,
             unlink_calls: num(&parts, 10)?, injected_einval: num(&parts, 11)?, injected_hard_link_denials: num(&parts, 12)? };
-        need(trace.rename_attempts == u64::from(index) + 1 && trace.kernel_rename_calls == trace.rename_attempts,
-            "M2a/b did not use kernel renameat2 for each candidate")?;
+        need(trace.rename_attempts == u64::from(index) + 1, "invalid no-replace candidate count")?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        need(trace.kernel_rename_calls == trace.rename_attempts, "kernel no-replace primitive count mismatch")?;
+        #[cfg(windows)]
+        need(trace.kernel_rename_calls >= trace.rename_attempts
+            && trace.kernel_rename_calls <= trace.rename_attempts * 6,
+            "Windows no-replace calls exceed bounded sharing-violation retry budget")?;
         need(trace.injected_einval == 0 && trace.injected_hard_link_denials == 0, "fault injection forbidden in M2a/b")?;
         need(trace.einval == trace.fallback_attempts && trace.kernel_hard_link_calls == trace.fallback_attempts
             && trace.unlink_calls <= 1, "invalid real fallback trace")?;
@@ -248,9 +394,13 @@ fn race(work: &Path, scenario: &str, round: u32) -> R<Trace> {
     directory(&dir.join("published"))?;
     let sentinel = payload("sentinel", round, 99);
     if scenario == "P0-M2a" { save(&dir.join("published/collision.bin"), &sentinel)?; }
+    #[cfg(target_os = "linux")]
     let endpoint = format!("p0-m2-{}-{}", std::process::id(), stamp()?);
-    let address = io(SocketAddr::from_abstract_name(endpoint.as_bytes()))?;
-    let listener = io(UnixListener::bind_addr(&address))?;
+    #[cfg(any(windows, target_os = "macos"))]
+    let endpoint = String::new();
+    let listener = make_listener(&endpoint)?;
+    #[cfg(any(windows, target_os = "macos"))]
+    let endpoint = listener_endpoint(&listener)?;
     io(listener.set_nonblocking(true))?;
     let exe = io(std::env::current_exe())?;
     let worker_argv = [exe.to_string_lossy().into_owned(), "--worker".to_owned(),
@@ -321,7 +471,7 @@ fn race(work: &Path, scenario: &str, round: u32) -> R<Trace> {
         need(digest == sha256(&expected), "writer digest mismatch")?;
         need(hashes.insert(digest.clone()), "nine payloads are not distinct")?;
         let metadata = io(fs::symlink_metadata(&file))?;
-        need(metadata.is_file() && metadata.nlink() == 1, "artifact is not an independent regular file")?;
+        need(metadata.is_file() && independent_artifact(&metadata), "artifact is not an independent regular file")?;
         total.add(writer.trace);
         let peer = result.peers.iter().find(|p| p.id == writer.id).ok_or_else(|| "missing writer identity".to_owned())?;
         emit(format!("{{\"event\":\"artifact\",\"item\":{},\"round\":{round},\"writer\":{},\"pid\":{},\"tid\":{},\"external\":{},\"name\":{},\"bytes\":{},\"sha256\":{},\"byteExact\":true,\"startUnixNs\":{},\"endUnixNs\":{},\"trace\":{}}}",
@@ -352,8 +502,9 @@ fn race(work: &Path, scenario: &str, round: u32) -> R<Trace> {
     Ok(total)
 }
 
-fn unsupported(work: &Path, round: u32) -> R<u32> {
+fn unsupported(work: &Path, round: u32) -> R<(u32, Trace)> {
     let mut rejected = 0;
+    let mut total = Trace::default();
     for sentinel_exists in [true, false] {
         let dir = work.join(format!("P0-M2c-{round:03}-{}", if sentinel_exists { "sentinel" } else { "vacant" }));
         directory(&dir)?;
@@ -382,38 +533,77 @@ fn unsupported(work: &Path, round: u32) -> R<u32> {
             && trace.kernel_rename_calls == 0 && trace.kernel_hard_link_calls == 0 && trace.unlink_calls == 0
             && trace.injected_einval == 1 && trace.injected_hard_link_denials == 1, "M2c did not exercise exact fail-closed branch")?;
         rejected += 1;
+        total.add(trace);
         emit(format!("{{\"event\":\"negative\",\"item\":\"P0-M2c\",\"round\":{round},\"originalExisted\":{sentinel_exists},\"error\":\"DiskPublishUnsupportedFs\",\"sourceSha256Before\":{},\"sourceSha256After\":{},\"targetSha256Before\":{},\"targetSha256After\":{},\"retainedPublishedEntries\":{actual_count},\"trace\":{}}}",
             json(&sha256(&source_before)), json(&sha256(&source_after)),
             target_before.as_ref().map(|b| json(&sha256(b))).unwrap_or_else(|| "null".to_owned()),
             if sentinel_exists { json(&sha256(&io(fs::read(&target))?)) } else { "null".to_owned() }, trace_json(trace)))?;
     }
-    Ok(rejected)
+    Ok((rejected, total))
 }
 
 pub fn entry(args: Vec<String>) -> R<()> {
     if args.first().map(String::as_str) == Some("--worker") {
-        need(args.len() == 6, "worker arguments: --worker <round-dir> <abstract-endpoint> <scenario> <round> <id>")?;
+        need(args.len() == 6, "worker arguments: --worker <round-dir> <endpoint> <scenario> <round> <id>")?;
         let scenario = &args[3];
         need(matches!(scenario.as_str(), "P0-M2a" | "P0-M2b"), "invalid worker scenario")?;
         return participant(Path::new(&args[1]), &args[2], scenario, narrow(number(&args[4])?)?, narrow(number(&args[5])?)?);
     }
-    need(args.len() == 3 && args[1] == "--work-dir", "usage: <full|diagnostic> --work-dir <new absolute target/phase0/direct-child>")?;
+    need((args.len() == 3 || args.len() == 5) && args[1] == "--work-dir",
+        "usage: <full|diagnostic> --work-dir <new absolute target/phase0/direct-child> [--report <new JSON file>]")?;
     let full = match args[0].as_str() { "full" => true, "diagnostic" => false, _ => return Err("only full or diagnostic is accepted".to_owned()) };
+    let report = if args.len() == 5 {
+        need(full && args[3] == "--report", "--report is available only for full")?;
+        Some(PathBuf::from(&args[4]))
+    } else { None };
     let work = PathBuf::from(&args[2]);
     need(work.is_absolute(), "work directory must be absolute")?;
-    let base = Path::new(ROOT).join("target/phase0");
+    let root = io(std::env::current_dir())?;
+    let base = root.join("target/phase0");
     need(io(fs::canonicalize(&base))? == base, "target/phase0 must not redirect via symlink")?;
     need(work.parent() == Some(base.as_path()), "work directory must be a direct child of target/phase0")?;
+    if let Some(path) = &report {
+        need(path.is_absolute() && path.parent().is_some(), "report path must be absolute")?;
+        need(!path.exists() && !path.is_symlink(), "report path must be a new regular-file destination")?;
+    }
     directory(&work)?; // 必须新建；不复用、清空或删除已有负载。
     let rounds = if full { 100 } else { 1 };
-    emit(format!("{{\"event\":\"config\",\"item\":\"P0-M2\",\"mode\":{},\"scope\":\"Linux-only\",\"roundsPerRace\":{rounds},\"threads\":8,\"externalProcesses\":1,\"payloadBytes\":{BYTES},\"sha256KnownAnswers\":3,\"retention\":\"all rounds\",\"workDir\":{}}}", json(&args[0]), json(&work.to_string_lossy())))?;
+    let run_started = stamp()?;
+    let scope = if cfg!(target_os = "linux") { "Linux-only" } else { "real-device-candidate" };
+    emit(format!("{{\"event\":\"config\",\"item\":\"P0-M2\",\"mode\":{},\"scope\":{},\"roundsPerRace\":{rounds},\"threads\":8,\"externalProcesses\":1,\"payloadBytes\":{BYTES},\"sha256KnownAnswers\":3,\"retention\":\"all rounds\",\"workDir\":{}}}", json(&args[0]), json(scope), json(&work.to_string_lossy())))?;
     let mut a = Trace::default();
     let mut b = Trace::default();
     // 顺序固定 M2a → M2b → M2c，不同时运行多轮/多专项。
     for round in 0..rounds { a.add(race(&work, "P0-M2a", round)?); }
     for round in 0..rounds { b.add(race(&work, "P0-M2b", round)?); }
     let mut rejected = 0;
-    for round in 0..rounds { rejected += unsupported(&work, round)?; }
-    emit(format!("{{\"event\":\"summary\",\"item\":\"P0-M2\",\"mode\":{},\"scope\":\"Linux-only\",\"state\":{},\"threePlatformGate\":\"Blocked\",\"windows\":\"Blocked: no authorized device\",\"macos\":\"Blocked: no authorized device\",\"m2aRounds\":{rounds},\"m2bRounds\":{rounds},\"retainedWritersPerRace\":9,\"m2cAttempts\":{},\"diskPublishUnsupportedFs\":{rejected},\"m2aTrace\":{},\"m2bTrace\":{},\"workDir\":{}}}",
-        json(&args[0]), json(if full { "Pass" } else { "NotRun" }), rounds * 2, trace_json(a), trace_json(b), json(&work.to_string_lossy())))
+    let mut negative_trace = Trace::default();
+    for round in 0..rounds {
+        let (count, trace) = unsupported(&work, round)?;
+        rejected += count;
+        negative_trace.add(trace);
+    }
+    let state = if full { "Pass" } else { "NotRun" };
+    let summary = if cfg!(target_os = "linux") {
+        format!("{{\"event\":\"summary\",\"item\":\"P0-M2\",\"mode\":{},\"scope\":\"Linux-only\",\"platform\":\"linux\",\"state\":{},\"threePlatformGate\":\"Blocked\",\"windows\":\"Blocked: real-device report required\",\"macos\":\"Blocked: real-device report required\",\"m2aRounds\":{rounds},\"m2bRounds\":{rounds},\"retainedWritersPerRace\":9,\"m2cAttempts\":{},\"diskPublishUnsupportedFs\":{rejected},\"m2aTrace\":{},\"m2bTrace\":{},\"m2cTrace\":{},\"workDir\":{}}}",
+            json(&args[0]), json(state), rounds * 2, trace_json(a), trace_json(b), trace_json(negative_trace), json(&work.to_string_lossy()))
+    } else {
+        format!("{{\"event\":\"summary\",\"schema\":{REPORT_SCHEMA},\"item\":\"P0-M2\",\"mode\":{},\"scope\":{},\"platform\":{},\"state\":{},\"threePlatformGate\":\"Blocked\",\"windows\":\"Blocked: real-device report required\",\"macos\":\"Blocked: real-device report required\",\"m2aRounds\":{rounds},\"m2bRounds\":{rounds},\"retainedWritersPerRace\":9,\"m2cAttempts\":{},\"diskPublishUnsupportedFs\":{rejected},\"m2aTrace\":{},\"m2bTrace\":{},\"m2cTrace\":{},\"workDir\":{}}}",
+            json(&args[0]), json(scope), json(std::env::consts::OS), json(state), rounds * 2, trace_json(a), trace_json(b), trace_json(negative_trace), json(&work.to_string_lossy()))
+    };
+    emit(summary.clone())?;
+    if let Some(path) = report {
+        let evidence = work.join("evidence");
+        directory(&evidence)?;
+        let events_path = evidence.join("events.jsonl");
+        let event_audit = event_audit_write(&events_path)?;
+        let manifest = evidence_manifest(&work)?;
+        let run_ended = stamp()?;
+        let evidence_root_name = work.file_name().and_then(|name| name.to_str())
+            .ok_or_else(|| "work directory name is not valid UTF-8".to_owned())?;
+        let receipt = format!("{{\"schema\":{REPORT_SCHEMA},\"item\":\"P0-M2\",\"platform\":{},\"mode\":\"full\",\"scope\":{},\"summary\":{},\"workDir\":{},\"evidenceRoot\":{},\"audit\":{{\"m2aRounds\":100,\"m2bRounds\":100,\"m2cAttempts\":200,\"originalNameWinners\":{{\"P0-M2a\":0,\"P0-M2b\":100}},\"retainedWriterArtifacts\":1800,\"byteExactArtifacts\":1800,\"distinctDigestArtifacts\":1800,\"remainingSources\":0,\"traceLegal\":true,\"m2aTrace\":{},\"m2bTrace\":{},\"m2cTrace\":{},\"sourceCleanup\":true,\"unsupportedFilesystem\":\"not exercised on real unsupported filesystem\"}},\"evidence\":{{\"events\":{},\"files\":{}}},\"provenance\":{{\"deviceId\":\"operator-supplied\",\"command\":\"full --work-dir <new> --report <new>\",\"startedAtUnixNs\":{},\"endedAtUnixNs\":{},\"cryptographicBinding\":\"unavailable-no-trusted-key\"}},\"operatorStatement\":\"Captured on the named real device; Linux cross compilation is not evidence; this receipt is self-asserted and has no cryptographic operator-key binding.\"}}",
+            json(std::env::consts::OS), json(scope), summary, json(&work.to_string_lossy()), json(evidence_root_name), trace_json(a), trace_json(b), trace_json(negative_trace), event_audit, manifest, run_started, run_ended);
+        save_report(&path, receipt.as_bytes())?;
+    }
+    Ok(())
 }

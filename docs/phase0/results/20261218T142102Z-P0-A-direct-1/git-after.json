@@ -1,0 +1,24 @@
+{
+  "branch": "feat/p0-overnight-crossplatform-and-netprobe",
+  "branchCommand": [
+    "/usr/bin/git",
+    "--no-optional-locks",
+    "-C",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+    "branch",
+    "--show-current"
+  ],
+  "branchExitCode": 0,
+  "branchStderr": "",
+  "head": "90fd39006eeb354de886190b44c6934da45d929e",
+  "headCommand": [
+    "/usr/bin/git",
+    "--no-optional-locks",
+    "-C",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
+    "rev-parse",
+    "HEAD"
+  ],
+  "headExitCode": 0,
+  "headStderr": ""
+}

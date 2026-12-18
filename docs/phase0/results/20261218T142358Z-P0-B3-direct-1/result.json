@@ -1,0 +1,111 @@
+{
+  "evidencePaths": [
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/tools/tool-paths.json",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/typescript-strict.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/typescript-strict.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/git-before-head.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/git-before-branch.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/git-after-head.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/git-after-branch.stdout.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/git-before-head.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/git-before-branch.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/git-after-head.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/git-after-branch.stderr.log",
+    "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T142358Z-P0-B3-direct-1/result.json"
+  ],
+  "item": "P0-B3",
+  "metrics": {
+    "automatic": {
+      "distGenerated": true,
+      "gitInvariance": {
+        "branchAfter": "feat/p0-overnight-crossplatform-and-netprobe",
+        "branchBefore": "feat/p0-overnight-crossplatform-and-netprobe",
+        "branchUnchanged": true,
+        "headAfter": "90fd39006eeb354de886190b44c6934da45d929e",
+        "headBefore": "90fd39006eeb354de886190b44c6934da45d929e",
+        "headUnchanged": true
+      },
+      "infoPlist": {
+        "NSBonjourServices": [
+          "_gridyard._tcp"
+        ],
+        "NSLocalNetworkUsageDescription": "GridYard 需要在局域网内发现同校或同网段同伴并建立点对点传输连接，不使用公网中继或遥测。"
+      },
+      "macosHostExecution": "NotRun: Linux host",
+      "staticContract": "Pass",
+      "typescriptStrict": "Pass",
+      "universalSelfTest": {
+        "negativeArm64Only": {
+          "arches": [
+            "arm64"
+          ],
+          "ok": false
+        },
+        "negativeX8664Only": {
+          "arches": [
+            "x86_64"
+          ],
+          "ok": false
+        },
+        "passed": true,
+        "positiveFat": {
+          "arches": [
+            "arm64",
+            "x86_64"
+          ],
+          "ok": true
+        }
+      }
+    },
+    "coldStartMs": null,
+    "failures": [],
+    "idleRssMiB": null,
+    "manualCases": [
+      {
+        "id": "M-IME-01",
+        "reason": "macOS 实机报告缺失，需在 Apple Silicon 与 Intel 真机执行。",
+        "status": "NotRun"
+      },
+      {
+        "id": "M-TRAY-01",
+        "reason": "macOS 实机报告缺失，需在 Apple Silicon 与 Intel 真机执行。",
+        "status": "NotRun"
+      },
+      {
+        "id": "M-DND-01",
+        "reason": "macOS 实机报告缺失，需在 Apple Silicon 与 Intel 真机执行。",
+        "status": "NotRun"
+      },
+      {
+        "id": "M-PERM-01",
+        "reason": "macOS 实机报告缺失，需在 Apple Silicon 与 Intel 真机执行。",
+        "status": "NotRun"
+      },
+      {
+        "id": "M-PKG-01",
+        "reason": "macOS 实机报告缺失，需在 Apple Silicon 与 Intel 真机执行。",
+        "status": "NotRun"
+      }
+    ],
+    "manualReport": null,
+    "sourceFingerprints": {
+      "frontend/app.ts": "1500485113c2f37e06ef7e55a48dacd8e366768e8ac88351f5bc0bea6e761e3e",
+      "frontend/index.html": "c616e73e0bd488a716c48892d31422d23ea03dd0bb74bda1cb4f4cea6da1d824",
+      "src-tauri/Info.plist": "b1347ac4f959cb894d6662e170f1b7ae5783a4dd6f0c9087a419d7a7e128f6fb",
+      "src-tauri/src/main.rs": "1ff5bb0b89c5a21ac14900b956681893ce9f4c9b7b8642f51bf5bec7f27f0a90",
+      "src-tauri/tauri.macos.conf.json": "9e379921cd51becbcd17a3144c53dca1950cf8b42a8d78736f3deb7665c0de8f",
+      "tsconfig.json": "08e40d2d2db957674187aa516fcbf0d5ce3fe32423600841004bce1eed10846a"
+    }
+  },
+  "notCovered": [
+    "Current host is Linux; macOS real-device execution (WKWebView/IME/Template tray/Finder DnD/Local Network prompt/Universal DMG) is not run",
+    "M-IME-01: macOS 实机报告缺失，需在 Apple Silicon 与 Intel 真机执行。",
+    "M-TRAY-01: macOS 实机报告缺失，需在 Apple Silicon 与 Intel 真机执行。",
+    "M-DND-01: macOS 实机报告缺失，需在 Apple Silicon 与 Intel 真机执行。",
+    "M-PERM-01: macOS 实机报告缺失，需在 Apple Silicon 与 Intel 真机执行。",
+    "M-PKG-01: macOS 实机报告缺失，需在 Apple Silicon 与 Intel 真机执行。",
+    "macOS coldStartMs and idleRssMiB measurements"
+  ],
+  "platform": "linux/x86_64",
+  "state": "Blocked"
+}

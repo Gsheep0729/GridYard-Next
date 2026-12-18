@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "item": "P0-B2",
+  "platform": "windows",
+  "packaging": {
+    "nsisConfig": "src-tauri/tauri.windows.conf.json",
+    "installMode": "currentUser",
+    "webviewInstallMode": "downloadBootstrapper",
+    "portableZip": {
+      "nonAdminExecutableRun": true,
+      "requiredFiles": [
+        "gridyard-p0-b1-tauri-linux.exe"
+      ],
+      "buildCommand": "Compress-Archive -Path target/phase0/b2-tauri-target/release/gridyard-p0-b1-tauri-linux.exe -DestinationPath target/phase0/gridyard-p0-b2-portable.zip -Force"
+    }
+  },
+  "selfChecks": [
+    {
+      "id": "W-WEB-01",
+      "description": "WebView2 runtime loads frontend without blank screen or script error under Windows 10/11"
+    },
+    {
+      "id": "W-IME-01",
+      "description": "Microsoft Pinyin/IME pre-edit Enter is suppressed via isComposing/keyCode===229; committed Enter sends; Shift+Enter inserts newline"
+    },
+    {
+      "id": "W-TRAY-01",
+      "description": "Tray left-click restores window, right-click menu Show/Quit works, close-to-tray hides window without exiting"
+    },
+    {
+      "id": "W-DND-01",
+      "description": "Explorer multi-file and Chinese/space directory drop blocks WebView navigation and delivers paths via DragDropEvent::Drop"
+    },
+    {
+      "id": "W-FW-01",
+      "description": "Windows Defender Firewall first LAN listen prompt and connectivity under standard user confirmation"
+    },
+    {
+      "id": "W-PKG-01",
+      "description": "NSIS currentUser installer and portable .zip run cleanly in a non-admin Windows account; record coldStartMs and idleRssMiB"
+    }
+  ]
+}
