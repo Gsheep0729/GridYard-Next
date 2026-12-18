@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "p0-m5-peer-relay-e2e"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+blake3 = "=1.8.7"
+ring = "=0.17.14"
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.149"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync", "signal"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"] }
+tokio-util = { version = "=0.7.20", features = ["rt"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+debug = 1

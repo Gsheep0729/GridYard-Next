@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "p0-m4-proto-v2-state-machine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+blake3 = "=1.8.7"
+fs-atomic = { package = "p0-m2-fs-atomic-primitive", path = "../m2-fs-atomic/fs-atomic", version = "=0.1.0" }
+futures = { version = "=0.3.34", default-features = false, features = ["std", "async-await"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.149"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync"] }
+tokio-util = { version = "=0.7.20", features = ["rt", "compat"] }
+yamux = "=0.13.10"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+debug = 1

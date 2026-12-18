@@ -11,9 +11,34 @@ use yamux::{Connection, Mode, Stream};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CHUNK: usize = 1_000_000;
-const HALF: u64 = 1_500_000_000;
 const QUOTA: u64 = 10 << 30;
 const TTL: u64 = 86400;
+
+struct RateLimiter {
+    bytes_per_sec: f64,
+    next_send: tokio::time::Instant,
+}
+
+impl RateLimiter {
+    fn new(mbps: u64) -> Self {
+        Self {
+            bytes_per_sec: (mbps as f64) * 1_000_000.0 / 8.0,
+            next_send: tokio::time::Instant::now(),
+        }
+    }
+
+    async fn acquire(&mut self, bytes: usize) {
+        let step = std::time::Duration::from_secs_f64((bytes as f64) / self.bytes_per_sec);
+        let due = self.next_send + step;
+        let now = tokio::time::Instant::now();
+        if due > now {
+            tokio::time::sleep_until(due).await;
+            self.next_send = due;
+        } else {
+            self.next_send = now;
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct Manifest {
@@ -54,7 +79,7 @@ async fn number(stream: &mut Stream) -> Result<u64> {
     Ok(u64::from_be_bytes(bytes))
 }
 
-async fn send(mut stream: Stream, source: &Path, info: &Manifest) -> Result<()> {
+async fn send(mut stream: Stream, source: &Path, info: &Manifest, rate_limit_mbps: Option<u64>) -> Result<()> {
     let header = serde_json::to_vec(info)?;
     stream.write_all(&(header.len() as u64).to_be_bytes()).await?;
     stream.write_all(&header).await?;
@@ -64,9 +89,13 @@ async fn send(mut stream: Stream, source: &Path, info: &Manifest) -> Result<()> 
     input.seek(io::SeekFrom::Start(offset))?;
     let mut block = vec![0; CHUNK];
     let mut compressor = zstd::bulk::Compressor::new(1)?;
+    let mut limiter = rate_limit_mbps.map(RateLimiter::new);
     while offset < info.file_size {
         let len = (info.file_size - offset).min(CHUNK as u64) as usize;
         input.read_exact(&mut block[..len])?;
+        if let Some(rl) = limiter.as_mut() {
+            rl.acquire(len).await;
+        }
         let compressed = compressor.compress(&block[..len])?;
         stream.write_all(&(compressed.len() as u64).to_be_bytes()).await?;
         stream.write_all(blake3::hash(&block[..len]).as_bytes()).await?;
@@ -112,6 +141,7 @@ async fn receive(mut stream: Stream, dir: &Path, interrupt: bool) -> Result<()> 
     stream.write_all(&offset.to_be_bytes()).await?;
     let mut wire = 0;
     let mut blocks = 0;
+    let half = (info.file_size / 2 / CHUNK as u64) * CHUNK as u64;
     while offset < info.file_size {
         let size = number(&mut stream).await?;
         if size > 2 * CHUNK as u64 { return Err("frame size".into()); }
@@ -126,7 +156,7 @@ async fn receive(mut stream: Stream, dir: &Path, interrupt: bool) -> Result<()> 
         offset += raw.len() as u64;
         wire += size;
         blocks += 1;
-        if interrupt && offset == HALF {
+        if interrupt && half > 0 && offset == half {
             output.sync_all()?;
             let checkpoint = Checkpoint { manifest: info, offset, prefix: digest(&part)? };
             let mut file = File::create_new(&meta)?;
@@ -163,6 +193,20 @@ async fn main() -> Result<()> {
         Some("recover") => false,
         _ => return Err("invalid mode".into()),
     };
+    let mut rate_limit_mbps: Option<u64> = None;
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--rate-limit-mbps") => {
+                let raw = args.next().ok_or("missing --rate-limit-mbps value")?;
+                let val: u64 = raw.to_str().ok_or("invalid rate limit")?.parse()?;
+                if val == 0 {
+                    return Err("--rate-limit-mbps must be positive".into());
+                }
+                rate_limit_mbps = Some(val);
+            }
+            _ => return Err("unexpected argument".into()),
+        }
+    }
     let source = dir.join("source.bin");
     let info = manifest(&source)?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -183,7 +227,7 @@ async fn main() -> Result<()> {
         }
     };
     tokio::select! {
-        result = async { futures::try_join!(send(outbound, &source, &info), exchange)?; Ok(()) } => result,
+        result = async { futures::try_join!(send(outbound, &source, &info, rate_limit_mbps), exchange)?; Ok(()) } => result,
         _ = poll_fn(|cx| client.poll_next_inbound(cx)) => Err("unexpected client stream".into()),
     }
 }

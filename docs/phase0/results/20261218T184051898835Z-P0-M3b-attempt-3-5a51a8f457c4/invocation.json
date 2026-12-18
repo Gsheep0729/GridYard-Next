@@ -98,9 +98,9 @@
     "_": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]",
     "_P9K_SSH_TTY": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]"
   },
-  "startedAt": "2026-12-18T17:07:24.420198+00:00",
+  "startedAt": "2026-12-18T18:40:51.898969+00:00",
   "item": "P0-M3b",
   "attempt": 3,
   "checkPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/checks/P0-M3b.py",
-  "outputDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T170724420116Z-P0-M3b-attempt-3-6f5ae7836917"
+  "outputDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T184051898835Z-P0-M3b-attempt-3-5a51a8f457c4"
 }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Offline Phase 0 SBOM & THIRD_PARTY_NOTICES template generator and checker.
 
-Pure Python 3 standard library (safe under `python3 -I`). Parses all 6 Cargo
+Pure Python 3 standard library (safe under `python3 -I`). Parses all 9 Cargo
 prototypes via `Cargo.lock` + `cargo metadata --offline --locked`, parses
 `docs/phase0/workspace/frontend/package.json` + `package-lock.json` + isolated
 `license-checker`, validates against `deny.toml` and DEC-014 MPL-2.0 policy,
@@ -33,6 +33,9 @@ CARGO_PROTOTYPES: tuple[tuple[str, str], ...] = (
     ("m3b-resume", "docs/phase0/workspace/prototypes/m3b-resume"),
     ("b1-tauri-linux", "docs/phase0/workspace/prototypes/b1-tauri-linux/src-tauri"),
     ("p0-a-net-probe", "docs/phase0/workspace/prototypes/p0-a-net-probe"),
+    ("m4-proto-v2-state-machine", "docs/phase0/workspace/prototypes/m4-proto-v2-state-machine"),
+    ("m5-peer-relay-e2e", "docs/phase0/workspace/prototypes/m5-peer-relay-e2e"),
+    ("m6-trust-pins-and-storage-resilience", "docs/phase0/workspace/prototypes/m6-trust-pins-and-storage-resilience"),
 )
 
 DEC014_MPL20_CRATES: tuple[tuple[str, str], ...] = (
@@ -516,15 +519,20 @@ def render_notices_template(sbom: dict[str, Any]) -> str:
     cargo = sbom["cargo"]
     npm = sbom["npm"]
     gsum = sbom["globalPolicySummary"]
+    proto_count = len(CARGO_PROTOTYPES)
+    proto_scope = ", ".join(
+        f"`{rel_dir.removeprefix('docs/phase0/workspace/prototypes/')}`"
+        for _, rel_dir in CARGO_PROTOTYPES
+    )
     lines: list[str] = [
         "<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->",
         "# Phase 0 third-party notices template (auto-generated)",
         "",
-        "This file is a Phase 0 `P0-B5` template generated from offline `cargo metadata --offline --locked`, all 6 Cargo prototype `Cargo.lock` files, `frontend/package-lock.json`, `license-checker`, and `deny.toml`. Root `THIRD_PARTY_NOTICES.md` is intentionally untouched by this generator.",
+        f"This file is a Phase 0 `P0-B5` template generated from offline `cargo metadata --offline --locked`, all {proto_count} Cargo prototype `Cargo.lock` files, `frontend/package-lock.json`, `license-checker`, and `deny.toml`. Root `THIRD_PARTY_NOTICES.md` is intentionally untouched by this generator.",
         "",
         "## Scope",
         "",
-        "- **6 Cargo prototypes**: `m1-rpk-yamux`, `m2-fs-atomic`, `m3a-https`, `m3b-resume`, `b1-tauri-linux/src-tauri`, `p0-a-net-probe`",
+        f"- **{proto_count} Cargo prototypes**: {proto_scope}",
         "- **Frontend**: `docs/phase0/workspace/frontend` (private placeholder, `0` external locked npm dependencies)",
         "- **Machine-readable SBOM** (gitignored): `target/phase0/b5-sbom/phase0-sbom.json`",
         f"- **Policy baseline**: `deny.toml` (SHA-256 `{sbom['denyConfig']['sha256']}`)",
@@ -572,7 +580,7 @@ def render_notices_template(sbom: dict[str, Any]) -> str:
         "",
         "## External Cargo SPDX license distribution",
         "",
-        f"Deduplicated across all **6 Cargo prototypes**: **{gsum['uniqueExternalCargoCrates']}** external registry crates (+ **{gsum['uniqueLocalCargoPackages']}** local workspace packages).",
+        f"Deduplicated across all **{proto_count} Cargo prototypes**: **{gsum['uniqueExternalCargoCrates']}** external registry crates (+ **{gsum['uniqueLocalCargoPackages']}** local workspace packages).",
         "",
         "| SPDX expression | Unique external crate count |",
         "| --- | ---: |",
@@ -584,7 +592,7 @@ def render_notices_template(sbom: dict[str, Any]) -> str:
         "",
         "## Review record",
         "",
-        "- **LIC-01 state**: `Pass` (for all 6 Phase 0 Cargo prototypes + frontend placeholder; full Phase 1 graph deferred)",
+        f"- **LIC-01 state**: `Pass` (for all {proto_count} Phase 0 Cargo prototypes + frontend placeholder; full Phase 1 graph deferred)",
         "- **Cargo policy audit**: "
         f"`unapproved={gsum['unapprovedCargoCount']}`, "
         f"`gplFamilyRequired={gsum['gplFamilyRequiredCount']}`, "
@@ -592,7 +600,7 @@ def render_notices_template(sbom: dict[str, Any]) -> str:
         f"`unknownLicense={gsum['unknownLicenseCount']}`, "
         f"`dec014Mpl20={cargo['mpl20Compliance']['foundCount']}/{cargo['mpl20Compliance']['expectedCount']}`",
         f"- **npm scanner**: `license-checker-rseidelsohn@4.4.2` (`target/phase0/tools/bin/license-checker`, exit `{npm['scannerExitCode']}`); root package `{npm['rootPackage']['name']}@{npm['rootPackage']['version']}` is `private: true` (declared `{npm['rootPackage']['declaredLicense']}`, scanner prints `{npm['rootPackage']['licenseCheckerLicense']}` due to `private: true`), external locked npm packages = `{npm['summary']['externalLockedPackages']}`",
-        "- **cargo-deny**: `0.22.3` (`target/phase0/tools/bin/cargo-deny`, 6/6 Cargo prototypes verified via `P0-B5.py`)",
+        f"- **cargo-deny**: `0.22.3` (`target/phase0/tools/bin/cargo-deny`, {proto_count}/{proto_count} Cargo prototypes verified via `P0-B5.py`)",
         "- **Generator / verifier**: `python3 -I docs/phase0/workspace/prototypes/b5-license-baseline/generate_notices_and_sbom.py --check`",
         "- **SBOM output**: `target/phase0/b5-sbom/phase0-sbom.json` (contains full per-crate name, version, SPDX license, repository, authors, checksum, and prototype mapping)",
         "- **Not covered**: full Phase 1 production crate/npm dependency graph; root `THIRD_PARTY_NOTICES.md` remains untouched until Phase 1 freeze.",
@@ -618,7 +626,7 @@ def check_outputs(root: Path, sbom_path: Path, template_path: Path) -> tuple[boo
     cargo = sbom.get("cargo", {})
     npm = sbom.get("npm", {})
 
-    # 1. Verify all 6 prototypes and lock/deny hashes match current repository inputs.
+    # 1. Verify all 9 prototypes and lock/deny hashes match current repository inputs.
     expected_ids = [pid for pid, _ in CARGO_PROTOTYPES]
     actual_protos = {p.get("id"): p for p in cargo.get("prototypes", []) if isinstance(p, dict)}
     for pid, rel_dir in CARGO_PROTOTYPES:
@@ -667,7 +675,7 @@ def check_outputs(root: Path, sbom_path: Path, template_path: Path) -> tuple[boo
             errors.append(f"template missing DEC-014 crate {name}@{ver}")
 
     # 4. Template freshness & placeholder removal checks.
-    for forbidden in ("<package>", "<version>", "<SPDX expression>", "all 5 Phase 0 prototypes", "5 原型"):
+    for forbidden in ("<package>", "<version>", "<SPDX expression>", "all 5 Phase 0 prototypes", "5 原型", "all 6 Cargo prototypes", "6/6 Cargo prototypes"):
         if forbidden in template_text:
             errors.append(f"template still contains stale/placeholder marker: {forbidden}")
     for pid in expected_ids:
@@ -710,12 +718,12 @@ def run_self_test() -> int:
             print("FAIL self-test: run generator first so target/phase0/b5-sbom/phase0-sbom.json exists", file=sys.stderr)
             return 20
         bad_tpl = tmp / "bad-notices.md"
-        bad_tpl.write_text("| cargo/npm | `<package>` | all 5 Phase 0 prototypes |\n", encoding="utf-8")
+        bad_tpl.write_text("| cargo/npm | `<package>` | all 5 Phase 0 prototypes | all 6 Cargo prototypes |\n", encoding="utf-8")
         ok, errs = check_outputs(repo_root, sbom_path, bad_tpl)
-        if ok or not any("<package>" in e for e in errs):
+        if ok or not any("<package>" in e for e in errs) or not any("all 6 Cargo prototypes" in e for e in errs):
             print(f"FAIL self-test: placeholder template was not rejected: ok={ok}, errs={errs}", file=sys.stderr)
             return 20
-        print(json.dumps({"selfTest": "Pass", "spdxCases": len(cases), "negativeTemplateRejected": True}))
+        print(json.dumps({"selfTest": "Pass", "cargoPrototypeCount": len(CARGO_PROTOTYPES), "spdxCases": len(cases), "negativeTemplateRejected": True}))
         return 0
 
 

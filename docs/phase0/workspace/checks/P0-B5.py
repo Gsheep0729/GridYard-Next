@@ -44,6 +44,9 @@ CARGO_PROTOTYPES = (
     ("m3b-resume", WORKSPACE / "prototypes/m3b-resume"),
     ("b1-tauri-linux", WORKSPACE / "prototypes/b1-tauri-linux/src-tauri"),
     ("p0-a-net-probe", WORKSPACE / "prototypes/p0-a-net-probe"),
+    ("m4-proto-v2-state-machine", WORKSPACE / "prototypes/m4-proto-v2-state-machine"),
+    ("m5-peer-relay-e2e", WORKSPACE / "prototypes/m5-peer-relay-e2e"),
+    ("m6-trust-pins-and-storage-resilience", WORKSPACE / "prototypes/m6-trust-pins-and-storage-resilience"),
 )
 FRONTEND = WORKSPACE / "frontend"
 KNOWN_NPM_SCANNER_NAMES = (

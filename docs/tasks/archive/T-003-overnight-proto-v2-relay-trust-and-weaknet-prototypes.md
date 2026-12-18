@@ -133,3 +133,19 @@
 1. 将本轮详细收据写入 `docs/handoffs/T-003-handoff.md`（≤120 行）：包含分支名、全部执行命令与退出码、`M4` 5 用例指标、`M5` 3 节点吞吐/RSS/哨兵审计、`M6` 四态/隔离/4 阶段停机时序、`M7` 弱网限速实测、`P0-B5` 9 原型清单与未覆盖项（诚实注明仅使用本地原子日志模拟 WAL、`rusqlite` 与跨机实网留在 Phase 1 集成）。
 2. 仅更新 `docs/STATUS.md` 顶部时间/写入者（`空闲`）、§1.3 交接索引与第 2 节本轮重跑的 `P0-M3b`、`P0-B5` 行；严禁修改第 3 节 SHA 表。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**，等待总架构师早晨独立查收。
+
+---
+
+## 8. 总架构师验收评语（2026-12-19）
+
+- **验收结论**：**`Accepted & Merged`**（合入 `main` 并归档；完整证据见 [T-003-handoff.md](../../handoffs/T-003-handoff.md)）。
+- **独立源码审阅与收据核验**：全部 4 条夜间工作线均通过独立源码走查与收据核实——`M4`（5/5 `Pass`：真实 TCP/yamux 原始线帧重组与 `DEC-016` 三层 `ChatRelayForbidden`）、`M5`（5/5 `Pass`：3 独立 OS 进程 + 真 RFC 7250 Ed25519 RPK、零落盘/零明文哨兵、1-bit 篡改熔断、200 MiB `769.48 MiB/s` 与 `deltaHwm=1.14 MiB`、排空 `1.421 ms`）、`M6`（5/5 `Pass`：四态零越权、原子 `0600` 与 fail-closed、WAL 损坏隔离恢复、业务备份零密钥、`SIGTERM` 4 阶段单调时序与 `500/500` 无丢失）、`M7`（3/3 `Pass`：16 Mbps × 50 MiB 动态中点 `SIGKILL` 续传/错配/损坏恢复）；`P0-B5` 9/9 原型与 `P0-M3b` 7/7 3 GB 回归均 `Pass / exit 0`，外部 crate 维持 `449`（零新增依赖），6 份核心基线 SHA-256 零变动，所有 Rust 源码 `#![forbid(unsafe_code)]` 且零 `unwrap`/`expect`/`panic`。
+- **留待 Phase 1 固化的 7 项源码审阅提示（不阻塞 Phase 0 微原型签收）**：
+  1. `m4/src/proto.rs:475`：`(Syncing | Receiving, TransferDoneAck)` 略宽松，Phase 1 须严格限定仅 `Syncing -> PeerSaved`（空目录亦显式经过 `Syncing`）。
+  2. `m5/src/relay.rs:160`：`active_sockets` `Vec` 只增不删，Phase 1 改为 `HashMap<u64, Arc<TcpStream>>` 并在连接结束时清理。
+  3. `m5/src/relay.rs:270,305,361`：`used_tickets` / `pending` / `tamper_sessions` 缺过期淘汰与配对空闲超时，Phase 1 须补齐 TTL 驱逐。
+  4. `m5/src/main.rs:271,295`：接收端按固定 `.part` 名清理并直调 `fs::hard_link`，Phase 1 须改用私有暂存目录随机临时名 + `gridyard-fs-atomic::publish_once` + `sync_dir`。
+  5. `m6/src/trust.rs:154`：`let _ = write_pins_atomic(...)` 吞掉了 `mismatch_locked = true` 落盘错误，Phase 1 须保留内存锁定同时向上传播持久化错误。
+  6. `m6/src/trust.rs:61`：`.trust_pins.tmp.<pid>` 依赖单写 Actor 串行化，Phase 1 须固化单写 Actor 边界并评估常量时间 SPKI 比对。
+  7. `m6/src/wal.rs:114`：`.corrupt.{ts}` 秒级时间戳同秒双崩会撞名，Phase 1 改用毫秒 + 后缀序号。
+- **下一步**：上述 7 项提示已纳入任务卡 `T-004` 的《Batch 2 预就绪架构简报》输入，并继续推进五级连通引擎原型（`M8`）、Web 安全压测（`M9`）与全原型汇总核验。
