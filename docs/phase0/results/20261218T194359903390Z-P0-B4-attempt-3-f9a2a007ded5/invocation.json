@@ -7,7 +7,7 @@
     "--root",
     "/home/gy_ubuntu/QT_Code_gy/GridYard-Next",
     "--item",
-    "P0-B5",
+    "P0-B4",
     "--attempt",
     "3"
   ],
@@ -98,9 +98,9 @@
     "_": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]",
     "_P9K_SSH_TTY": "[PRESENT; UNVALIDATED VALUE NOT RECORDED]"
   },
-  "startedAt": "2026-12-18T19:23:22.159575+00:00",
-  "item": "P0-B5",
+  "startedAt": "2026-12-18T19:43:59.903488+00:00",
+  "item": "P0-B4",
   "attempt": 3,
-  "checkPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/checks/P0-B5.py",
-  "outputDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T192322159481Z-P0-B5-attempt-3-4a7888455b30"
+  "checkPath": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/workspace/checks/P0-B4.py",
+  "outputDirectory": "/home/gy_ubuntu/QT_Code_gy/GridYard-Next/docs/phase0/results/20261218T194359903390Z-P0-B4-attempt-3-f9a2a007ded5"
 }

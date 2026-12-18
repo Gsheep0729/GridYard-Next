@@ -1,0 +1,25 @@
+{
+  "startedAt": "2026-12-18T19:42:35.769097+00:00",
+  "endedAt": "2026-12-18T19:43:54.572025+00:00",
+  "durationSeconds": 78.802938,
+  "exitCode": 0,
+  "lifecycle": {
+    "ownerPid": 97279,
+    "leaseId": "6a23e62be0874287abae7fca7d9f8c8f",
+    "depth": 0,
+    "group": {
+      "pid": 97280,
+      "ppid": 97279,
+      "pgid": 97280,
+      "sid": 97280,
+      "start": 1670623,
+      "state": "S"
+    },
+    "signalReceived": null,
+    "cancelReason": null,
+    "graceSeconds": 30,
+    "signalEvents": [],
+    "adoptedExits": [],
+    "cleanupErrors": []
+  }
+}

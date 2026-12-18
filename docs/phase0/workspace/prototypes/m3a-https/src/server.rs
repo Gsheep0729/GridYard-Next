@@ -134,7 +134,62 @@ fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     Some(first)
 }
 
+const NON_UPLOAD_BODY_TIMEOUT: Duration = Duration::from_secs(3);
+const NON_UPLOAD_BODY_LIMIT: usize = 1024;
+
+enum BodyReadError { Timeout, TooLarge, Stream }
+
+fn with_security_headers(mut response: Response) -> Response {
+    response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    response.headers_mut().insert("x-content-type-options", header::HeaderValue::from_static("nosniff"));
+    response
+}
+
+fn reject_with_close(status: StatusCode) -> Response {
+    let mut response = status.into_response();
+    response.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"));
+    with_security_headers(response)
+}
+
+fn is_json_content_type(headers: &HeaderMap) -> bool {
+    let Some(value) = single_header(headers, "content-type") else { return false; };
+    let Some(media_type) = value.split(';').next() else { return false; };
+    media_type.trim().eq_ignore_ascii_case("application/json")
+}
+
+async fn read_bounded_body(body: Body, limit: usize, timeout: Duration) -> std::result::Result<Vec<u8>, BodyReadError> {
+    tokio::time::timeout(timeout, async {
+        let mut stream = body.into_data_stream();
+        let mut buf = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| BodyReadError::Stream)?;
+            if chunk.len() > limit.saturating_sub(buf.len()) {
+                return Err(BodyReadError::TooLarge);
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        Ok(buf)
+    })
+    .await
+    .map_err(|_| BodyReadError::Timeout)?
+}
+
+fn body_read_error_response(error: BodyReadError) -> Response {
+    match error {
+        BodyReadError::Timeout => reject_with_close(StatusCode::REQUEST_TIMEOUT),
+        BodyReadError::TooLarge => reject_with_close(StatusCode::PAYLOAD_TOO_LARGE),
+        BodyReadError::Stream => reject_with_close(StatusCode::BAD_REQUEST),
+    }
+}
+
 async fn boundary(State(bound): State<Boundary>, request: Request, next: Next) -> Response {
+    // RFC 9112 §6.3: hyper 1.x may strip Content-Length when Transfer-Encoding is present,
+    // and /upload strictly requires Content-Length; reject Transfer-Encoding on every route.
+    let has_te = request.headers().contains_key(header::TRANSFER_ENCODING);
+    let has_cl = request.headers().contains_key(header::CONTENT_LENGTH);
+    if (has_te && has_cl) || has_te {
+        return reject_with_close(StatusCode::BAD_REQUEST);
+    }
     let valid_host = single_header(request.headers(), "host") == Some(bound.host.as_str());
     let origin_present = request.headers().contains_key("origin");
     let valid_origin = !origin_present || single_header(request.headers(), "origin") == Some(bound.origin.as_str());
@@ -142,10 +197,7 @@ async fn boundary(State(bound): State<Boundary>, request: Request, next: Next) -
     if !valid_host || !valid_origin || ((is_ws || request.method() == axum::http::Method::POST) && !origin_present) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let mut response = next.run(request).await;
-    response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
-    response.headers_mut().insert("x-content-type-options", header::HeaderValue::from_static("nosniff"));
-    response
+    with_security_headers(next.run(request).await)
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
@@ -156,15 +208,29 @@ fn authorized(app: &App, token: &str) -> std::result::Result<bool, StatusCode> {
 }
 
 // 六位 PIN 请求只容许十进制 ASCII；错误响应从不回显输入或秘密。
-async fn pin(State(app): State<Arc<App>>, body: String) -> Response {
-    if body.len() != 6 || !body.bytes().all(|v| v.is_ascii_digit()) {
+async fn pin(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Response {
+    if single_header(&headers, "content-length")
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|length| length > NON_UPLOAD_BODY_LIMIT as u64)
+    {
+        return reject_with_close(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let bytes = match read_bounded_body(body, NON_UPLOAD_BODY_LIMIT, NON_UPLOAD_BODY_TIMEOUT).await {
+        Ok(bytes) => bytes,
+        Err(error) => return body_read_error_response(error),
+    };
+    if bytes.len() != 6 || !bytes.iter().all(u8::is_ascii_digit) {
         return StatusCode::BAD_REQUEST.into_response();
     }
+    let body = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+    };
     let result = (|| -> Result<Response> {
         let mut auth = app.auth.lock().map_err(|_| invalid("auth mutex poisoned"))?;
         if auth.locked() { return Ok(StatusCode::LOCKED.into_response()); }
         if auth.locked_until.take().is_some() { auth.failures = 0; }
-        if constant_eq(&body, &auth.secrets.pin) {
+        if constant_eq(body, &auth.secrets.pin) {
             auth.failures = 0;
             // 消费一次性 PIN，已发令牌在下一次锁定时失效。
             let mut next = new_secrets(auth.secrets.generation)?;
@@ -307,10 +373,27 @@ async fn websocket(State(app): State<Arc<App>>, headers: HeaderMap, ws: WebSocke
 #[serde(deny_unknown_fields)]
 struct CompatInput { enabled: bool, acknowledgement: String }
 async fn compat(State(app): State<Arc<App>>, ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
-    headers: HeaderMap, Json(input): Json<CompatInput>) -> Response {
+    headers: HeaderMap, body: Body) -> Response {
     if !peer.ip().is_loopback() || !matches!(bearer(&headers).map(|value| authorized(&app, value)), Some(Ok(true))) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    if !is_json_content_type(&headers) {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    if single_header(&headers, "content-length")
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|length| length > NON_UPLOAD_BODY_LIMIT as u64)
+    {
+        return reject_with_close(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let bytes = match read_bounded_body(body, NON_UPLOAD_BODY_LIMIT, NON_UPLOAD_BODY_TIMEOUT).await {
+        Ok(bytes) => bytes,
+        Err(error) => return body_read_error_response(error),
+    };
+    let input: CompatInput = match serde_json::from_slice(&bytes) {
+        Ok(input) => input,
+        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+    };
     if input.enabled && input.acknowledgement != ACK { return StatusCode::FORBIDDEN.into_response(); }
     let (reply, result) = oneshot::channel();
     if app.compat.send(CompatCommand { enabled: input.enabled, reply }).await.is_err() {
@@ -478,4 +561,163 @@ async fn main() -> Result<()> {
     json_private(&stopped_ready_file, &stopped_ready)?;
     println!("{}", json!({"event":"stopped", "tasks":tasks}));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TcpListener>> for Peer {
+        fn connect_info(stream: axum::serve::IncomingStream<'_, TcpListener>) -> Self {
+            Self(*stream.remote_addr())
+        }
+    }
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) { let _ignored = std::fs::remove_dir_all(&self.0); }
+    }
+
+    async fn spawn_test_server() -> Result<(SocketAddr, Arc<App>, TempDir, CancellationToken, tokio::task::JoinHandle<io::Result<()>>)> {
+        let dir = TempDir(std::env::temp_dir().join(format!("p0-m3a-unit-{}", random_hex()?)));
+        std::fs::create_dir(&dir.0)?;
+        let uploads = dir.0.join("uploads");
+        std::fs::create_dir(&uploads)?;
+        let secrets_file = dir.0.join("secrets.json");
+        let secrets = new_secrets(0)?;
+        json_private(&secrets_file, &secrets)?;
+        let (generation, _) = watch::channel(0);
+        let (compat, _commands) = mpsc::channel(1);
+        let shutdown = CancellationToken::new();
+        let tracker = TaskTracker::new();
+        let app = Arc::new(App {
+            auth: Mutex::new(Auth { secrets, failures: 0, locked_until: None }),
+            secrets_file, uploads, upload_slot: Arc::new(Semaphore::new(1)),
+            generation, shutdown: shutdown.clone(), tracker, compat,
+            fingerprint: "0".repeat(64),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let bound = Boundary { host: addr.to_string(), origin: format!("https://{addr}") };
+        let service = router(Arc::clone(&app), bound).into_make_service_with_connect_info::<Peer>();
+        let stop = shutdown.clone();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, service).with_graceful_shutdown(stop.cancelled_owned()).await
+        });
+        Ok((addr, app, dir, shutdown, task))
+    }
+
+    async fn raw_http(addr: SocketAddr, req: &[u8], stall: Option<Duration>) -> Result<(u16, String, Duration)> {
+        let start = Instant::now();
+        let mut stream = tokio::net::TcpStream::connect(addr).await?;
+        stream.write_all(req).await?;
+        stream.flush().await?;
+        let _keep = if let Some(wait) = stall {
+            tokio::time::timeout(wait, async {
+                let mut tmp = [0u8; 4096];
+                let mut out = Vec::new();
+                while out.len() < 8192 {
+                    let n = stream.read(&mut tmp).await?;
+                    if n == 0 { break; }
+                    out.extend_from_slice(&tmp[..n]);
+                    if out.windows(4).any(|w| w == b"\r\n\r\n") { break; }
+                }
+                Ok::<_, io::Error>(out)
+            }).await
+        } else {
+            let mut tmp = [0u8; 4096];
+            let mut out = Vec::new();
+            while out.len() < 8192 {
+                let n = stream.read(&mut tmp).await?;
+                if n == 0 { break; }
+                out.extend_from_slice(&tmp[..n]);
+                if out.windows(4).any(|w| w == b"\r\n\r\n") { break; }
+            }
+            Ok(Ok(out))
+        };
+        let elapsed = start.elapsed();
+        let bytes = _keep.map_err(|_| invalid("client read timeout"))??;
+        let head = String::from_utf8_lossy(&bytes).into_owned();
+        let status: u16 = head
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .ok_or_else(|| invalid("missing HTTP status"))?
+            .parse()?;
+        Ok((status, head.to_ascii_lowercase(), elapsed))
+    }
+
+    fn check(cond: bool, msg: &str) -> Result<()> {
+        if cond { Ok(()) } else { Err(invalid(msg)) }
+    }
+
+    #[tokio::test]
+    async fn rejects_te_cl_and_non_upload_te_immediately() -> Result<()> {
+        let (addr, app, _dir, shutdown, task) = spawn_test_server().await?;
+        let (pin, token) = {
+            let auth = app.auth.lock().map_err(|_| invalid("poison"))?;
+            (auth.secrets.pin.clone(), auth.secrets.token.clone())
+        };
+        let origin = format!("https://{addr}");
+        let reqs = [
+            ("GET /health TE+CL", format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 6\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n")),
+            ("POST /pin TE+CL incomplete", format!("POST /pin HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nContent-Length: 6\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{pin}")),
+            ("POST /pin TE only", format!("POST /pin HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n6\r\n{pin}\r\n0\r\n\r\n")),
+            ("POST /upload TE+CL", format!("POST /upload HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nAuthorization: Bearer {token}\r\nContent-Length: 6\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n")),
+        ];
+        for (label, raw) in reqs {
+            let (status, head, elapsed) = raw_http(addr, raw.as_bytes(), None).await?;
+            check(status == 400, &format!("{label}: status={status} head={head}"))?;
+            check(elapsed < Duration::from_millis(500), &format!("{label}: slow={elapsed:?}"))?;
+            check(head.contains("cache-control: no-store"), &format!("{label}: missing no-store"))?;
+            check(head.contains("x-content-type-options: nosniff"), &format!("{label}: missing nosniff"))?;
+            check(head.contains("connection: close"), &format!("{label}: missing connection close"))?;
+        }
+        {
+            let auth = app.auth.lock().map_err(|_| invalid("poison"))?;
+            check(auth.secrets.pin == pin && auth.failures == 0, "PIN/failures mutated")?;
+        }
+        shutdown.cancel();
+        task.await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn enforces_body_timeout_limit_and_compat_auth_order() -> Result<()> {
+        let (addr, app, _dir, shutdown, task) = spawn_test_server().await?;
+        let (pin, token) = {
+            let auth = app.auth.lock().map_err(|_| invalid("poison"))?;
+            (auth.secrets.pin.clone(), auth.secrets.token.clone())
+        };
+        let origin = format!("https://{addr}");
+
+        let over = format!("POST /pin HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nContent-Length: 1025\r\nConnection: close\r\n\r\n");
+        let (status, _, elapsed) = raw_http(addr, over.as_bytes(), None).await?;
+        check(status == 413 && elapsed < Duration::from_millis(500), "oversize /pin")?;
+
+        let no_auth = format!("POST /compat HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{{");
+        let (status, _, elapsed) = raw_http(addr, no_auth.as_bytes(), None).await?;
+        check(status == 403 && elapsed < Duration::from_millis(500), "unauth /compat must reject before body wait")?;
+
+        let wrong_ct = format!("POST /compat HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nAuthorization: Bearer {token}\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+        let (status, _, _) = raw_http(addr, wrong_ct.as_bytes(), None).await?;
+        check(status == 415, "non-json /compat must return 415")?;
+
+        let slow_pin = format!("POST /pin HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nContent-Length: 6\r\nConnection: close\r\n\r\n12");
+        let (status, _, elapsed) = raw_http(addr, slow_pin.as_bytes(), Some(Duration::from_secs(5))).await?;
+        check(status == 408 && elapsed < Duration::from_millis(4500), &format!("slow /pin: {status} {elapsed:?}"))?;
+
+        let slow_compat = format!("POST /compat HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{{");
+        let (status, _, elapsed) = raw_http(addr, slow_compat.as_bytes(), Some(Duration::from_secs(5))).await?;
+        check(status == 408 && elapsed < Duration::from_millis(4500), &format!("slow /compat: {status} {elapsed:?}"))?;
+
+        {
+            let auth = app.auth.lock().map_err(|_| invalid("poison"))?;
+            check(auth.secrets.pin == pin && auth.failures == 0, "PIN/failures mutated after timeout")?;
+        }
+        shutdown.cancel();
+        task.await??;
+        Ok(())
+    }
 }

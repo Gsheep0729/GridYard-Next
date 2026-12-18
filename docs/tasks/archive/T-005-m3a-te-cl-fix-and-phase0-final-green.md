@@ -113,3 +113,13 @@
 1. 撰写 `docs/handoffs/T-005-handoff.md`（≤100 行）：分支名、新 `m3a-https` 二进制 SHA-256、`M3A-HTTP-TE-CL-001` 修复详情与前后对比、全部命令退出码、若使用子智能体则列明各自 `Model: "inherit"` 配置、最新 `P0-M3a`/`P0-B4`/`P0-B5` 正式目录路径与诚实未覆盖项。
 2. 更新 `docs/STATUS.md` 顶部时间/写入者（`空闲`）、§1.2/§1.3 及 `§2` `P0-M3a`/`P0-B4`/`P0-B5` 行（严禁改 §3 SHA 表）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**，等待总架构师查收。
+
+---
+
+## 8. 总架构师验收评语（2026-12-19）
+
+- **验收结论**：**`Accepted & Merged`**（合入 `main` 并归档；完整证据见 [T-005-handoff.md](../../handoffs/T-005-handoff.md)）。
+- **核心核验**：
+  - **`M3A-HTTP-TE-CL-001` 彻底根除**：执行代理在真实 TCP 单测中敏锐捕获 **`hyper 1.13.1` 含 TE 时剥离 CL** 的边界行为，并将 `boundary()` 收紧为全路由拒绝 `Transfer-Encoding`（`400` + `no-store`/`nosniff`/`Connection: close`），同时在 `POST /pin` 与 `POST /compat` 落实 `3 s` 读体超时（`408`）与 `1024 B` 预检上限（`413`），`/upload` 3 GB 流式低 RSS（`+400 KiB`）零退化。新 `p0-m3a-server` SHA-256 = `9e62d7749132248eb0bed9b206b2b0fd5532976a00ec43684b9e018a263be359`。
+  - **矩阵全绿与零缺陷收口**：`verify_phase0_prototypes.py --json` 达成 **`exit 0`**（`11/11`、`consistencyErrorItems=[]`、`rawStateCounts={Pass:10, Blocked:1}`、`linuxPrototypeStateCounts={Pass:11}`）；`P0-M3a`/`P0-M9`（6/6）/`P0-M10`（5/5）/`P0-B5`（10/10，外部 `449` 零新增、本地 `11`、`unapproved=0`）/`P0-SETUP --safety-only`（18/18）/5 个 `field-kit` 全部 `Pass`；`P0-B4` 保持 `Blocked / exit 10`（仅余 `iosSafari=NotRun`）。
+  - **卫生核验**：6 份核心基线 SHA-256 零变动、零残留后台进程、旧 3 个追踪目录已归档且新 3 个最终摘要 JSON 已入库。备注：`P0-M10-cross-proto-drill.py` 的 `notCovered` 仍留旧文字注释（不影响功能，待后续顺手清理）。

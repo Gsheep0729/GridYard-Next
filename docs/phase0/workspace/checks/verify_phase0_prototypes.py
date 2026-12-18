@@ -8,7 +8,9 @@ Pure Python 3 standard library (safe under `python3 -I`). Reads:
 - M4 - M6: prefers `target/phase0/t004-runs/{m4,m5,m6}/result.json`, falling
   back to `target/phase0/t003-runs/{m4,m5,m6}/result.json` when absent.
 - M7: `target/phase0/t003-runs/m7/result.json`.
-- M8 - M10: `target/phase0/t004-runs/{m8,m9,m10}/result.json`.
+- M8: `target/phase0/t004-runs/m8/result.json`.
+- M9 - M10: prefers `target/phase0/t005-runs/{m9,m10}/result.json`, falling
+  back to `target/phase0/t004-runs/{m9,m10}/result.json` when absent.
 
 This tool never modifies any receipt and never mutates or supersedes the
 12 core Phase 0 gate verdicts reported by `field-kit/phase0_readiness_dashboard.py`.
@@ -100,15 +102,19 @@ SPECS: tuple[PrototypeSpec, ...] = (
         "M9",
         "P0-M9",
         "prototype",
-        primary_rel="target/phase0/t004-runs/m9/result.json",
-        primary_kind="t004-runs",
+        primary_rel="target/phase0/t005-runs/m9/result.json",
+        fallback_rel="target/phase0/t004-runs/m9/result.json",
+        primary_kind="t005-runs",
+        fallback_kind="t004-runs-fallback",
     ),
     PrototypeSpec(
         "M10",
         "P0-M10",
         "prototype",
-        primary_rel="target/phase0/t004-runs/m10/result.json",
-        primary_kind="t004-runs",
+        primary_rel="target/phase0/t005-runs/m10/result.json",
+        fallback_rel="target/phase0/t004-runs/m10/result.json",
+        primary_kind="t005-runs",
+        fallback_kind="t004-runs-fallback",
     ),
 )
 
@@ -223,11 +229,17 @@ def scan_formal_results(results_dir: Path, root: Path) -> dict[str, dict[str, An
     return {item: record for item, (_, record) in latest.items()}
 
 
-def summarize_subitems_from_mapping(mapping: dict[str, Any], kind: str) -> tuple[dict[str, Any], list[str]]:
+def summarize_subitems_from_mapping(
+    mapping: dict[str, Any],
+    kind: str,
+    *,
+    parent_state: str = "Pass",
+) -> tuple[dict[str, Any], list[str]]:
     total = 0
     passed = 0
     non_pass: list[str] = []
-    consistency_errors: list[str] = []
+    failed_subitems: list[str] = []
+    invalid_subitems: list[str] = []
     for name, value in sorted(mapping.items()):
         if not isinstance(value, dict):
             continue
@@ -240,17 +252,26 @@ def summarize_subitems_from_mapping(mapping: dict[str, Any], kind: str) -> tuple
         else:
             non_pass.append(f"{name}={state}")
             if state == "Fail":
-                consistency_errors.append(f"{kind}.{name} has state='Fail'")
+                failed_subitems.append(f"{kind}.{name} has state='Fail'")
             elif state not in VALID_STATES:
-                consistency_errors.append(f"{kind}.{name} has invalid state={state!r}")
+                invalid_subitems.append(f"{kind}.{name} has invalid state={state!r}")
+    consistency_errors = list(invalid_subitems)
+    if parent_state == "Pass":
+        consistency_errors.extend(failed_subitems)
     return {"kind": kind, "total": total, "pass": passed, "nonPass": non_pass}, consistency_errors
 
 
-def summarize_subitems_from_list(items: list[Any], kind: str) -> tuple[dict[str, Any], list[str]]:
+def summarize_subitems_from_list(
+    items: list[Any],
+    kind: str,
+    *,
+    parent_state: str = "Pass",
+) -> tuple[dict[str, Any], list[str]]:
     total = 0
     passed = 0
     non_pass: list[str] = []
-    consistency_errors: list[str] = []
+    failed_subitems: list[str] = []
+    invalid_subitems: list[str] = []
     for idx, value in enumerate(items):
         if not isinstance(value, dict):
             continue
@@ -264,9 +285,12 @@ def summarize_subitems_from_list(items: list[Any], kind: str) -> tuple[dict[str,
         else:
             non_pass.append(f"{label}={state}")
             if state == "Fail":
-                consistency_errors.append(f"{kind}[{label}] has state='Fail'")
+                failed_subitems.append(f"{kind}[{label}] has state='Fail'")
             elif state not in VALID_STATES:
-                consistency_errors.append(f"{kind}[{label}] has invalid state={state!r}")
+                invalid_subitems.append(f"{kind}[{label}] has invalid state={state!r}")
+    consistency_errors = list(invalid_subitems)
+    if parent_state == "Pass":
+        consistency_errors.extend(failed_subitems)
     return {"kind": kind, "total": total, "pass": passed, "nonPass": non_pass}, consistency_errors
 
 
@@ -277,13 +301,14 @@ def extract_details(spec: PrototypeSpec, data: dict[str, Any]) -> tuple[dict[str
     subitems: dict[str, Any] | None = None
     extra: dict[str, Any] = {}
 
+    parent_state = str(data.get("state", ""))
     if spec.item in {"P0-M1", "P0-M2"}:
         failures = metrics.get("failures")
         if isinstance(failures, list) and failures:
             consistency_errors.append(f"metrics.failures non-empty ({len(failures)})")
         iv = metrics.get("independentValidation")
         if isinstance(iv, list):
-            subitems, iv_errs = summarize_subitems_from_list(iv, "independentValidation")
+            subitems, iv_errs = summarize_subitems_from_list(iv, "independentValidation", parent_state=parent_state)
             consistency_errors.extend(iv_errs)
         if spec.item == "P0-M2":
             three_plat = metrics.get("threePlatformGate")
@@ -301,7 +326,9 @@ def extract_details(spec: PrototypeSpec, data: dict[str, Any]) -> tuple[dict[str
                         if "scope" in plat_info:
                             entry_info["scope"] = plat_info["scope"]
                         normalized_plat[plat_name] = entry_info
-                        if plat_state == "Fail":
+                        if plat_state not in VALID_STATES:
+                            consistency_errors.append(f"platformResults.{plat_name} has invalid state={plat_state!r}")
+                        elif plat_state == "Fail" and parent_state == "Pass":
                             consistency_errors.append(f"platformResults.{plat_name} has state='Fail'")
                 extra["platformResults"] = normalized_plat
             counts = metrics.get("independentlyVerifiedCounts")
@@ -371,13 +398,13 @@ def extract_details(spec: PrototypeSpec, data: dict[str, Any]) -> tuple[dict[str
         for key in ("scenarios", "cases", "checks", "tests", "steps"):
             container = data.get(key)
             if isinstance(container, dict):
-                cand, errs = summarize_subitems_from_mapping(container, key)
+                cand, errs = summarize_subitems_from_mapping(container, key, parent_state=parent_state)
                 if cand["total"] > 0:
                     subitems = cand
                     consistency_errors.extend(errs)
                     break
             elif isinstance(container, list):
-                cand, errs = summarize_subitems_from_list(container, key)
+                cand, errs = summarize_subitems_from_list(container, key, parent_state=parent_state)
                 if cand["total"] > 0:
                     subitems = cand
                     consistency_errors.extend(errs)
@@ -854,6 +881,8 @@ def run_self_test() -> dict[str, Any]:
         _seed_proto_receipt(root, "target/phase0/t003-runs/m7/result.json", "P0-M7", "Pass")
         for num in (8, 9, 10):
             _seed_proto_receipt(root, f"target/phase0/t004-runs/m{num}/result.json", f"P0-M{num}", "Pass")
+        for num in (9, 10):
+            _seed_proto_receipt(root, f"target/phase0/t005-runs/m{num}/result.json", f"P0-M{num}", "Pass")
         report = evaluate_matrix(root)
         by_id = {e["id"]: e for e in report["entries"]}
         expect(report["exitCode"] == EXIT_PASS, f"all_green exit={report['exitCode']}")
@@ -867,9 +896,11 @@ def run_self_test() -> dict[str, Any]:
         expect(by_id["M2"]["linuxPrototypeState"] == "Pass", "M2 linuxPrototypeState must be Pass")
         expect(by_id["M3a"]["state"] == "Pass", "M3a must ignore older Fail and newer serial-slot-busy")
         expect(by_id["M4"]["sourceKind"] == "t004-runs", "M4 must prefer t004-runs")
+        expect(by_id["M9"]["sourceKind"] == "t005-runs", "M9 must prefer t005-runs")
+        expect(by_id["M10"]["sourceKind"] == "t005-runs", "M10 must prefer t005-runs")
         cases_checked.append("all_green_with_m2_blocked_linux_pass_and_serial_busy_skip")
 
-    # Case 2: All green with M4-M6 fallback to t003-runs.
+    # Case 2: All green with M4-M6 fallback to t003-runs and M9-M10 fallback to t004-runs.
     with tempfile.TemporaryDirectory(prefix="p0-matrix-fb-") as tmp:
         root = Path(tmp)
         _seed_core_receipts(root, m2_linux_state="Pass")
@@ -880,10 +911,12 @@ def run_self_test() -> dict[str, Any]:
         report = evaluate_matrix(root)
         by_id = {e["id"]: e for e in report["entries"]}
         expect(report["exitCode"] == EXIT_PASS, f"fallback exit={report['exitCode']}")
-        expect(report["summary"]["fallbackItems"] == ["M4", "M5", "M6"], f"fallbackItems={report['summary']['fallbackItems']}")
+        expect(report["summary"]["fallbackItems"] == ["M4", "M5", "M6", "M9", "M10"], f"fallbackItems={report['summary']['fallbackItems']}")
         expect(by_id["M4"]["sourceKind"] == "t003-runs-fallback", "M4 sourceKind mismatch")
         expect(by_id["M4"]["fallbackUsed"] is True, "M4 fallbackUsed must be True")
-        cases_checked.append("all_green_with_m4_m6_fallback")
+        expect(by_id["M9"]["sourceKind"] == "t004-runs-fallback", "M9 sourceKind mismatch")
+        expect(by_id["M9"]["fallbackUsed"] is True, "M9 fallbackUsed must be True")
+        cases_checked.append("all_green_with_m4_m6_and_m9_m10_fallback")
 
     # Case 3: Missing receipts (M8-M10 missing -> exit 10).
     with tempfile.TemporaryDirectory(prefix="p0-matrix-miss-") as tmp:
@@ -913,6 +946,7 @@ def run_self_test() -> dict[str, Any]:
         expect(report["matrixVerdict"] == "Fail", f"fail verdict={report['matrixVerdict']}")
         expect(report["summary"]["failedItems"] == ["M9"], f"failedItems={report['summary']['failedItems']}")
         expect(report["summary"]["rawStateCounts"]["Fail"] == 1, "raw Fail count != 1")
+        expect(report["summary"]["consistencyErrorItems"] == [], f"honest Fail must not trigger consistency error: {report['summary']['consistencyErrorItems']}")
         cases_checked.append("has_fail_exit_20")
 
     # Case 5: Corrupt primary t004-runs/m4/result.json must NOT silently fall back to t003-runs.
@@ -966,6 +1000,75 @@ def run_self_test() -> dict[str, Any]:
         expect(report["exitCode"] == EXIT_INCOMPLETE, f"m2_linux_blocked exit={report['exitCode']}")
         expect(report["summary"]["incompleteItems"] == ["M2"], f"incompleteItems={report['summary']['incompleteItems']}")
         cases_checked.append("m2_linux_blocked_not_masked")
+
+    # Case 8: Parent Fail + subitem Fail (mapping) must NOT report consistencyErrorItems.
+    with tempfile.TemporaryDirectory(prefix="p0-matrix-honest-fail-") as tmp:
+        root = Path(tmp)
+        _seed_core_receipts(root, m2_linux_state="Pass")
+        for num in (4, 5, 6, 7):
+            _seed_proto_receipt(root, f"target/phase0/t003-runs/m{num}/result.json", f"P0-M{num}", "Pass")
+        _seed_proto_receipt(root, "target/phase0/t004-runs/m8/result.json", "P0-M8", "Pass")
+        _write_json(
+            root / "target/phase0/t004-runs/m9/result.json",
+            {
+                "item": "P0-M9",
+                "state": "Fail",
+                "platform": "linux/x86_64",
+                "build": {"exitCode": 0},
+                "cases": {"ok": {"state": "Pass"}, "bad": {"state": "Fail"}},
+                "notCovered": [],
+            },
+        )
+        _seed_proto_receipt(root, "target/phase0/t004-runs/m10/result.json", "P0-M10", "Pass")
+        report = evaluate_matrix(root)
+        expect(report["exitCode"] == EXIT_FAIL, f"honest_fail exit={report['exitCode']}")
+        expect(report["summary"]["consistencyErrorItems"] == [], f"consistencyErrorItems={report['summary']['consistencyErrorItems']}")
+        expect(report["summary"]["failedItems"] == ["M9"], f"failedItems={report['summary']['failedItems']}")
+        expect(report["summary"]["rawStateCounts"]["Fail"] == 1, "raw Fail count != 1")
+        cases_checked.append("parent_fail_subitem_fail_no_consistency_error")
+
+    # Case 9: List subitems bidirectional (Fail+Fail clean; Pass+Fail flagged; invalid enum always flagged).
+    with tempfile.TemporaryDirectory(prefix="p0-matrix-list-bidir-") as tmp:
+        root = Path(tmp)
+        _seed_core_receipts(root, m2_linux_state="Pass")
+        for num in (4, 5, 6, 7):
+            _seed_proto_receipt(root, f"target/phase0/t003-runs/m{num}/result.json", f"P0-M{num}", "Pass")
+        _seed_proto_receipt(root, "target/phase0/t004-runs/m8/result.json", "P0-M8", "Pass")
+        _seed_proto_receipt(root, "target/phase0/t004-runs/m9/result.json", "P0-M9", "Pass")
+        _write_json(
+            root / "target/phase0/t004-runs/m10/result.json",
+            {
+                "item": "P0-M10",
+                "state": "Fail",
+                "platform": "linux/x86_64",
+                "steps": [{"step": "s1", "state": "Pass"}, {"step": "s2", "state": "Fail"}],
+            },
+        )
+        rep_fail = evaluate_matrix(root)
+        expect(rep_fail["exitCode"] == EXIT_FAIL and rep_fail["summary"]["consistencyErrorItems"] == [], "list Fail+Fail must not flag consistency")
+        _write_json(
+            root / "target/phase0/t004-runs/m10/result.json",
+            {
+                "item": "P0-M10",
+                "state": "Pass",
+                "platform": "linux/x86_64",
+                "steps": [{"step": "s1", "state": "Pass"}, {"step": "s2", "state": "Fail"}],
+            },
+        )
+        rep_conflict = evaluate_matrix(root)
+        expect(rep_conflict["exitCode"] == EXIT_FAIL and rep_conflict["summary"]["consistencyErrorItems"] == ["M10"], "list Pass+Fail must flag consistency")
+        _write_json(
+            root / "target/phase0/t004-runs/m10/result.json",
+            {
+                "item": "P0-M10",
+                "state": "Fail",
+                "platform": "linux/x86_64",
+                "steps": [{"step": "s1", "state": "Bogus"}],
+            },
+        )
+        rep_invalid = evaluate_matrix(root)
+        expect(rep_invalid["exitCode"] == EXIT_FAIL and rep_invalid["summary"]["consistencyErrorItems"] == ["M10"], "invalid subitem enum must always flag consistency")
+        cases_checked.append("list_subitems_bidirectional_and_invalid_enum")
 
     return {"selfTest": "Pass", "cases": cases_checked, "caseCount": len(cases_checked)}
 
