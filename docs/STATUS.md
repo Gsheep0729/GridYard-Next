@@ -2,8 +2,8 @@
 
 - **最后更新**：2026-12-19
 - **当前阶段**：`Phase 0 — Pre-Implementation Gate`（`P0-SETUP`、`P0-B5`（9 原型）与 Linux 四大微原型 `P0-M1` / `P0-M2 Linux` / `P0-M3a` / `P0-M3b` 全过，`T-003` 夜间 `M4–M7` 微原型已验收合入 `main`；`P0-A` / `P0-B1` / `P0-B2` / `P0-B3` / `P0-B4` / `P0-M2 三端总门` 均为 `Blocked`；Phase 0 尚未全部签收）
-- **活跃单写入者**：空闲（`T-003` 已验收归档并合入 `main`；待新执行 Agent 按任务卡 `T-004` 在 `feat/t004-conn-engine-web-hardening-and-batch2-prep` 施工）
-- **当前活跃任务卡**：[T-004-conn-engine-web-hardening-and-batch2-prep.md](tasks/active/T-004-conn-engine-web-hardening-and-batch2-prep.md)（`/teamwork` 4 阶段多智能体版，待接单）
+- **活跃单写入者**：空闲（`T-003` 已验收归档并合入 `main`；待夜间主控按 `OVERNIGHT-ORCHESTRATOR.md` + `T-004` 推进）
+- **当前活跃任务卡**：[T-004-conn-engine-web-hardening-and-batch2-prep.md](tasks/active/T-004-conn-engine-web-hardening-and-batch2-prep.md)（`/teamwork` 4 阶段同模型多智能体版，配套 [夜间主控编排规程](tasks/OVERNIGHT-ORCHESTRATOR.md)）
 - **桌面宿主选择**：`Plan A = Tauri 2（待 P0-B1/2/3 实测；Linux 未过则 Pivot 至 Electron 并全套复验 P0-B-ALT）`
 - **Web 门户决策**：`B1 选项 A`（默认自签 HTTPS + 完整 DER SHA-256 核验 + 6 位 PIN；可选红字警示 HTTP 默认关闭）
 

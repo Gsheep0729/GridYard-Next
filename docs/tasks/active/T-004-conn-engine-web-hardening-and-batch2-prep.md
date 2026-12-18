@@ -37,10 +37,11 @@
 3. **零新增外部依赖与 100% 离线构建**：
    - `m8-five-tier-conn-engine/Cargo.toml` 须声明独立 `[workspace]`、`edition = "2024"`、`license = "MIT OR Apache-2.0"`、`publish = false`，强制 `[lints.rust] unsafe_code = "forbid"` 与 `[lints.clippy] unwrap_used = "deny"`, `expect_used = "deny"`, `panic = "deny"`。
    - **仅允许复用已离线缓存的精确版本 crate**：`tokio = "=1.54.1"`、`tokio-util = "=0.7.20"`、`serde = "=1.0.230"`、`serde_json = "=1.0.149"`、`blake3 = "=1.8.7"`、`ring = "=0.17.14"`（`m5` 可额外引用本地路径 crate `fs-atomic = { package = "p0-m2-fs-atomic-primitive", path = "../m2-fs-atomic/fs-atomic", version = "=0.1.0" }`）。严禁联网、严禁 `cargo update`。
-4. **串行锁与防冲突铁律（`/teamwork` 必守）**：
+4. **模型一致性铁律（主控 + 子智能体同模型）**：主控派发的**每一个**子智能体（`Worker-A/B/C/D`、`Auditor` 及返工补修子智能体）**必须使用与主控完全相同的模型**（`invoke_subagent` 强制传 `Model: "inherit"`；`/teamwork` / `swarm` 留空 `model` 继承主控自身模型或显式指定同一模型名），严禁私自降级为更小模型；最终交接报告须列出各子智能体实际模型配置。
+5. **串行锁与防冲突铁律（`/teamwork` 必守）**：
    - **`target/phase0/serial.lock` 全局互斥**：子智能体**严禁**调用 `run_gate.py`、`with_env.py` 或 `P0-SETUP.py --safety-only`！所有共享串行槽门禁与 `docs/STATUS.md`、`P0-B5.py`、`generate_notices_and_sbom.py`、`docs/handoffs/T-004-handoff.md` **仅限主控在阶段 3/4 独占执行**。
    - **动态端口隔离**：所有回环测试一律绑定 `127.0.0.1:0`（或 `[::1]:0`）及各自独立输出目录（`target/phase0/t004-runs/{m4,m5,m6,m8,m9,m10}/`），禁止硬编码端口或互删目录。
-5. **Phase 0 绝对停止门**：哪怕全部阶段提前跑完，**严禁进入 Phase 1**（严禁触碰 `crates/`、`apps/`、`docs/specs/`、`tests/e2e-oracle/`），必须诚实停在 `T-004` 交接态等待总架构师查收与用户补齐外部硬件门禁。
+6. **Phase 0 绝对停止门**：哪怕全部阶段提前跑完，**严禁进入 Phase 1**（严禁触碰 `crates/`、`apps/`、`docs/specs/`、`tests/e2e-oracle/`），必须诚实停在 `T-004` 交接态等待总架构师查收与用户补齐外部硬件门禁。
 
 ---
 
