@@ -1,9 +1,9 @@
 # GridYard-Next 仓库实时状态仪表盘（STATUS）
 
-- **最后更新**：2026-12-18
+- **最后更新**：2026-12-19
 - **当前阶段**：`Phase 0 — Pre-Implementation Gate`（`P0-SETUP`、`P0-B5`（6 原型）与 Linux 四大微原型 `P0-M1` / `P0-M2 Linux` / `P0-M3a` / `P0-M3b` 全过；`P0-A` / `P0-B1` / `P0-B2` / `P0-B3` / `P0-B4` / `P0-M2 三端总门` 均为 `Blocked`；Phase 0 尚未全部签收）
 - **活跃单写入者**：空闲（任务卡治理体系 v1.5 与 `T-001` 已入库推送，公共写入槽已释放）
-- **当前活跃任务卡**：[T-001-p0-b1-linux-build-and-field-pack.md](tasks/active/T-001-p0-b1-linux-build-and-field-pack.md)（待负责人完成 `sudo apt` 后启动执行代理）
+- **当前活跃任务卡**：[T-001-p0-b1-linux-build-and-field-pack.md](tasks/active/T-001-p0-b1-linux-build-and-field-pack.md)（`webkit2gtk-4.1 2.52.6` 已就绪，已升级为 4 线完整任务卡，待启动执行代理）
 - **桌面宿主选择**：`Plan A = Tauri 2（待 P0-B1/2/3 实测；Linux 未过则 Pivot 至 Electron 并全套复验 P0-B-ALT）`
 - **Web 门户决策**：`B1 选项 A`（默认自签 HTTPS + 完整 DER SHA-256 核验 + 6 位 PIN；可选红字警示 HTTP 默认关闭）
 
