@@ -1,7 +1,7 @@
-# ADR-001：GridYard-Next 零沉没成本重构技术架构总方案（v1.3 终局复核定版）
+# ADR-001：GridYard-Next 零沉没成本重构技术架构总方案（v1.4 审计勘误定版）
 
-- **文档版本与状态**：**v1.3（2026-12-19 终局独立架构复核签收版；对齐 `DECISION-REGISTER.md` v2.0 的 `DEC-017`–`DEC-021` 与 `OPEN-02`/`OPEN-03` 闭环；`Phase 1-α` 补齐 4 项离线依赖并冻结 `docs/specs/` 后解锁）**
-- **生成日期**：2026-12-13（v1.3 修订：2026-12-19）
+- **文档版本与状态**：**v1.4（2026-12-20 `T-010` Wave 4 审计勘误版；对齐 `DECISION-REGISTER.md` v2.1 的 `DEC-017`–`DEC-022`；明确 `Interrupted` 可续传非硬终态、`Completed = PeerSaved`、`PairReq.method` 含 `Sas6`、`compat-publish.journal` 纳入自有状态白名单与 `ring = "=0.17.14"` 钉死）**
+- **生成日期**：2026-12-13（v1.3 修订：2026-12-19；v1.4 勘误：2026-12-20）
 - **适用仓库**：`/home/gy_ubuntu/QT_Code_gy/GridYard-Next`（净室重构新仓；同步镜像至旧仓 `.local.md`）
 - **修订依据**：
   - 前置草案（v1.0）：`GridYard零沉没成本重构技术架构总方案-ADR草案-20261213.local.md`（SHA-256：`02784221798b8e165fd7e8a8a90d2a75d736e9b5011cdf84b7313abab86776ee`）
@@ -192,21 +192,21 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **任一方显式 `Cancel`** | `Cancelled` | **≤500 ms 内删除当前 `.part` 与 `.part.meta`**；此前已完成发布的多文件保持保留 | **≤500 ms 内删除当前 `.part`** | 明确“已取消”，不可续传，绝不复活 |
 | **校验失败 / 路径非法** | `Failed(Integrity/Security)` | **≤500 ms 内删除当前 `.part` 与 `.part.meta`** | **≤500 ms 内删除当前 `.part`** | 明确报错拒收 |
-| **可恢复断网 / 进程强杀** | `Interrupted`（原生）/ `Failed`（Web） | **保留 `.part` 与 `.part.meta` 供续传**（受本地总暂存配额如 10 GiB 与 24h TTL 约束，超限按 LRU 清理） | **一期明确不支持浏览器断点续传**；连接断开/超时 **≤500 ms 内清理 `.part`** | 原生端显示“已中断，可重连续传”；Web 端显示“传输中断，已清理半成品” |
-| **全部文件发布完成 + `TransferDoneAck`** | `Completed` | `.part` 已逐个原子改名为最终目标，`.part.meta` 清理 | 同左 | 双方各自按真实结果展示“对端已保存” |
+| **可恢复断网 / 进程强杀** | `Interrupted`（原生，**独立可续传非硬终态**，允许同 `session_id` + 严格更高 `transfer_generation` 重开）/ `Failed`（Web） | **保留 `.part` 与 `.part.meta` 供续传**（受本地总暂存配额如 10 GiB 与 24h TTL 约束，超限按 LRU 清理） | **一期明确不支持浏览器断点续传**；连接断开/超时 **≤500 ms 内清理 `.part`** | 原生端显示“已中断，可重连续传”；Web 端显示“传输中断，已清理半成品” |
+| **全部文件发布完成 + `TransferDoneAck(ok=true)`** | `PeerSaved`（原 ADR 记作 `Completed`，经 `DEC-022` 统一规范名为 `PeerSaved`） | `.part` 已逐个原子改名为最终目标，`.part.meta` 清理 | 同左 | 双方各自按真实结果展示“对端已保存” |
 
 3. **三端原语级无覆盖发布 `crates/gridyard-fs-atomic`（B3 + `DEC-020` 收口）**：
    - 未完成文件一律以 `OpenOptions::create_new(true)` 独占创建 `<目标名>.part.<rand>`。
    - **依赖选型**：统一使用 **`libc`（Linux/macOS）+ `windows-sys`（Windows，钉死与 `tokio` 相同单一版本）**，严禁手抄 syscall 常量；Linux 通过 `libc::syscall(libc::SYS_renameat2, ..., RENAME_NOREPLACE)` 调用，不支持（`EINVAL`）回退 `hard_link + unlink`；macOS 用 `libc::renamex_np(src, dst, libc::RENAME_EXCL)` + `F_FULLFSYNC`（不支持回退 `link + unlink`）；Windows 用 `MoveFileExW(src, dst, 0)`（仅短暂共享冲突有限重试）。
    - 若返回 `EEXIST`/`ERROR_FILE_EXISTS` 按 `name (n)` 递增重试（至多 64 次）；**默认 fail-closed 返回 `DiskPublishUnsupportedFs`**。
    - **可选「兼容发布模式」（默认关，用户显式开启）**：针对 exFAT/FAT32 U 盘等不支持原语场景，采用 `create_new(true)` 独占创建最终文件名 + 复制 `.part` + 删除 `.part`（仍禁覆写但不保证原子可见；**复制中途崩溃遗留的半成品须 UI 明确告警且绝不自动删用户侧文件名，重试递增 `name (n)`**）。
-   - **应用自有状态例外 API**：`replace_owned_state_file()`（临时文件 + `fsync` + 原子替换 + 目录 `fsync`）仅允许更新应用数据目录下的 `trust_pins.json`、`.part.meta`、`secrets.json`，配 lint/审计禁用于用户发布目标。
+   - **应用自有状态例外 API**：`replace_owned_state_file()`（临时文件 + `fsync` + 原子替换 + 目录 `fsync`）仅允许更新应用数据目录下的 `trust_pins.json`、`.part.meta`、`secrets.json` 与 `compat-publish.journal`（`DEC-022` 原子 `clear()`），配 lint/审计禁用于用户发布目标。
 
 ### 模块 5–9：发现、Web、桌面宿主、存储与可观测性
 - **发现与服务端**：一期靠 UDP 双脉冲广播 + 邀请码 + 手动 IP + 客户端一键【临时 Peer Relay 宿主】；**`mdns-sd` 移至 Phase 2**；**`gridyard-server`（TCP/WSS 443）移至 Phase 1.5（视 `P0-A`）**。
 - **Web 门户**：内嵌 `axum` 流式 `BodyStream`/`Multipart` 直写 `.part`（3 GB 上传主进程 RSS 增量 ≤ 64 MiB）；前端采用 **零框架严格 TS + `zod/mini` + `esbuild`**。
 - **桌面前端与宿主**：桌面端采用 **`React 19 + zod (v4) + tokens.css`（不引 Tailwind）+ `esbuild`**（不用 Vite）；退役自研 `ipc_schemas.ts`，保留 `error_catalog.ts`；`@tanstack/react-virtual` 可选（先分页 200 条）；**IPC `u64` 一律用十进制字符串**；`shared/tokens.generated.ts` 走相对路径导入；Tauri 2（**Linux+Win 先 GA，macOS 1.x 跟进**；Linux 默认 `WEBKIT_DISABLE_DMABUF_RENDERER=1` + `solid` 材质），量化 Pivot 阈值见 `OPEN-02`。
-- **存储与凭据**：**OS 级进程单实例锁**强制启用；`rusqlite`（`bundled` WAL/`FULL`/`foreign_keys=ON`/`busy_timeout=5000`/`autocheckpoint=1000`、`-wal`/`-shm` 同序号隔离）+ 物理隔离 `trust_pins.json`（JSON + `replace_owned_state_file()`）；一期私钥存 `0600` 文件（Win 用户目录 ACL），**`keyring` 移至 Phase 2**；`tracing` 脱敏滚动日志（必须脱敏 `Sec-WebSocket-Protocol`）。
+- **存储与凭据**：**OS 级进程单实例锁**强制启用；`rusqlite`（`bundled` WAL/`FULL`/`foreign_keys=ON`/`busy_timeout=5000`/`autocheckpoint=1000`、`-wal`/`-shm` 同序号隔离）+ 物理隔离 `trust_pins.json`（JSON + `replace_owned_state_file()` + `ring = "=0.17.14"` 常量时间公钥比对）；一期私钥存 `0600` 文件（Win 用户目录 ACL），**`keyring` 移至 Phase 2**；`tracing` 脱敏滚动日志（必须脱敏 `Sec-WebSocket-Protocol`）。
 
 ---
 
@@ -242,7 +242,7 @@
 | :--- | :--- | :--- | :--- |
 | **发现与探活** | `0x0001` | `Hello` | `proto_ver(0x0200)`, `peer_id`, `pubkey`, `device_name`, `tcp_port`, `quic_port?`, `ipv6_addrs[]`, `is_reply`, `caps_bitmask` |
 | | `0x0002` | `DiscoPing/Pong` | `tx_id(12B)`, `observed_addr`, `sent_at_mono_ns` |
-| **配对与信任** | `0x0010/11` | `PairReq/Rsp` | `method(Fingerprint | Spake2Pake)`, `spake2_msg?`, `key_confirm_mac?`, `accepted`, `reason?` |
+| **配对与信任** | `0x0010/11` | `PairReq/Rsp` | `method(Sas6 | Fingerprint | Spake2Pake)`, `spake2_msg?`, `key_confirm_mac?`, `accepted`, `reason?` |
 | **文件传输** | `0x0101` | `TransferReq` | `session_id`, `generation(u64)`, `manifest_id(32B)`, `is_directory`, `root_name`, `empty_dirs[]`, `total_files`, `total_bytes`, `files[{index, rel_path, size, blake3_root, chunk_size}]` |
 | | `0x0102` | `TransferRsp` | `session_id`, `generation`, `accepted`, `error_code`, `reason`, `resume_offsets[{file_index, verified_uncompressed_offset}]` |
 | | `0x0201` | `DataChunk` | `file_index(u32)`, `uncompressed_offset(u64)`, `uncompressed_len(u32)`, `chunk_blake3(32B)`, `payload_bytes`（流头已绑定 `session_id` + `generation`） |

@@ -1,0 +1,996 @@
+{
+  "schemaVersion": 1,
+  "frozen": "FROZEN (v1.1, 2026-12-20)",
+  "spec": "docs/specs/01-proto-v2-wire-and-ack.md#3",
+  "notes": [
+    "golden=true 的向量逐条取自规格 01 §13 金标准表；其余为 W3-Proto 自行补充的负向/边界向量。",
+    "input.context 为会话上下文：negotiatedVer / negotiationComplete / connGen(null=尚未建立) / relayPath / chatRelayPolicy(生效策略) / openTransfers / terminalTransfers。",
+    "正向向量断言：流头字段编码 == expect.hex，且校验后的绑定 == expect.binding。",
+    "负向向量断言：RawStreamHeader::decode + StreamHeader::validate 的错误码 == expect.error。"
+  ],
+  "vectors": [
+    {
+      "name": "control.conn_gen_1",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1",
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid"
+        }
+      },
+      "expect": {
+        "hex": "47595332020001000000000000000000000000000000000000000000000001",
+        "binding": {
+          "connGen": "1"
+        }
+      }
+    },
+    {
+      "name": "filedata.sid_000102..0f.tg_2",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "kind": "0x02",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "2",
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "hex": "47595332020002000102030405060708090a0b0c0d0e0f0000000000000002",
+        "binding": {
+          "sessionId": "000102030405060708090a0b0c0d0e0f",
+          "transferGeneration": "2"
+        }
+      }
+    },
+    {
+      "name": "chat.conn_gen_7",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "kind": "0x03",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "7",
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "7",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid"
+        }
+      },
+      "expect": {
+        "hex": "47595332020003000000000000000000000000000000000000000000000007",
+        "binding": {
+          "connGen": "7"
+        }
+      }
+    },
+    {
+      "name": "probe.conn_gen_7",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "kind": "0x04",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "7",
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "7",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid"
+        }
+      },
+      "expect": {
+        "hex": "47595332020004000000000000000000000000000000000000000000000007",
+        "binding": {
+          "connGen": "7"
+        }
+      }
+    },
+    {
+      "name": "bad_magic_47595333",
+      "golden": true,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "hex": "47595333020001000000000000000000000000000000000000000000000001"
+      },
+      "expect": {
+        "error": "BadFrameHeader"
+      }
+    },
+    {
+      "name": "kind_0x05_unassigned",
+      "golden": true,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x05",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "control.nonzero_session_id",
+      "golden": true,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x01",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "filedata.zero_session_id",
+      "golden": true,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x02",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "2"
+      },
+      "expect": {
+        "error": "StaleGeneration"
+      }
+    },
+    {
+      "name": "ver.unsupported_0x0201",
+      "golden": true,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0201",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "UnsupportedVersion"
+      }
+    },
+    {
+      "name": "header.truncated_30_bytes",
+      "golden": true,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "hex": "475953320200010000000000000000000000000000000000000000000000"
+      },
+      "expect": {
+        "error": "BadFrameHeader"
+      }
+    },
+    {
+      "name": "kind.unassigned_00",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x00",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "kind.unassigned_06",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x06",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "kind.unassigned_7f",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x7f",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "kind.unassigned_80",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x80",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "kind.unassigned_ff",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0xff",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "ver.major_0x03",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0300",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "UnsupportedVersion"
+      }
+    },
+    {
+      "name": "ver.filedata_unsupported",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0201",
+        "kind": "0x02",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "2"
+      },
+      "expect": {
+        "error": "UnsupportedVersion"
+      }
+    },
+    {
+      "name": "header.empty",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "hex": ""
+      },
+      "expect": {
+        "error": "BadFrameHeader"
+      }
+    },
+    {
+      "name": "header.magic_case_sensitive",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "hex": "67797332020001000000000000000000000000000000000000000000000001"
+      },
+      "expect": {
+        "error": "BadFrameHeader"
+      }
+    },
+    {
+      "name": "control.generation_zero",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "7",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "0"
+      },
+      "expect": {
+        "error": "StaleGeneration"
+      }
+    },
+    {
+      "name": "control.generation_behind",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "7",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "6"
+      },
+      "expect": {
+        "error": "StaleGeneration"
+      }
+    },
+    {
+      "name": "control.generation_ahead",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "7",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "8"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "probe.nonzero_session_id",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "7",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x04",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "7"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "chat.nonzero_session_id",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "7",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x03",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "7"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "chat.on_relay_path_forbidden",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "7",
+          "relayPath": true,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x03",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "7"
+      },
+      "expect": {
+        "error": "ChatRelayForbidden",
+        "note": "守卫 2：接收端在中继路径收到 Kind=0x03 流头；生效策略为 Forbid（任一方 Forbid 即 Forbid）"
+      }
+    },
+    {
+      "name": "filedata.unknown_session",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x02",
+        "session_id": "0f0e0d0c0b0a09080706050403020100",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "StaleGeneration"
+      }
+    },
+    {
+      "name": "filedata.generation_zero",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x02",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "0"
+      },
+      "expect": {
+        "error": "StaleGeneration"
+      }
+    },
+    {
+      "name": "filedata.generation_behind",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x02",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "StaleGeneration"
+      }
+    },
+    {
+      "name": "filedata.generation_ahead",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x02",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "3"
+      },
+      "expect": {
+        "error": "StaleGeneration"
+      }
+    },
+    {
+      "name": "filedata.terminal_session",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ]
+        },
+        "ver": "0x0200",
+        "kind": "0x02",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "2"
+      },
+      "expect": {
+        "error": "TerminalSession",
+        "note": "终态会话任意代次的新流头一律丢弃"
+      }
+    },
+    {
+      "name": "filedata.terminal_session_higher_generation",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "1",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": [
+            {
+              "sessionId": "000102030405060708090a0b0c0d0e0f",
+              "generation": "2"
+            }
+          ]
+        },
+        "ver": "0x0200",
+        "kind": "0x02",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "9"
+      },
+      "expect": {
+        "error": "TerminalSession"
+      }
+    },
+    {
+      "name": "pre_negotiation.control_major_only",
+      "golden": false,
+      "input": {
+        "ver": "0x02ff",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1",
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": false,
+          "connGen": null,
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        }
+      },
+      "expect": {
+        "hex": "4759533202ff01000000000000000000000000000000000000000000000001",
+        "binding": {
+          "connGen": null
+        }
+      }
+    },
+    {
+      "name": "pre_negotiation.control_exact_ver",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "5",
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": false,
+          "connGen": null,
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        }
+      },
+      "expect": {
+        "hex": "47595332020001000000000000000000000000000000000000000000000005",
+        "binding": {
+          "connGen": null
+        }
+      }
+    },
+    {
+      "name": "pre_negotiation.major_unsupported",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": false,
+          "connGen": null,
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0300",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "UnsupportedVersion"
+      }
+    },
+    {
+      "name": "pre_negotiation.generation_zero",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": false,
+          "connGen": null,
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "0"
+      },
+      "expect": {
+        "error": "StaleGeneration"
+      }
+    },
+    {
+      "name": "pre_negotiation.filedata_stream_before_hello",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": false,
+          "connGen": null,
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x02",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "pre_negotiation.chat_stream_before_hello",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": false,
+          "connGen": null,
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x03",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "pre_negotiation.probe_stream_before_hello",
+      "golden": false,
+      "input": {
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": false,
+          "connGen": null,
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        },
+        "ver": "0x0200",
+        "kind": "0x04",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "1"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "chat.on_direct_path_allowed",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "kind": "0x03",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "7",
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "7",
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        }
+      },
+      "expect": {
+        "hex": "47595332020003000000000000000000000000000000000000000000000007",
+        "binding": {
+          "connGen": "7"
+        }
+      }
+    },
+    {
+      "name": "chat.on_relay_path_allowed",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "kind": "0x03",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "7",
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": "7",
+          "relayPath": true,
+          "chatRelayPolicy": "Allow",
+          "openTransfers": [],
+          "terminalTransfers": []
+        }
+      },
+      "expect": {
+        "hex": "47595332020003000000000000000000000000000000000000000000000007",
+        "binding": {
+          "connGen": "7"
+        }
+      }
+    },
+    {
+      "name": "control.before_session_accept",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "kind": "0x01",
+        "session_id": "00000000000000000000000000000000",
+        "generation": "9",
+        "context": {
+          "negotiatedVer": "0x0200",
+          "negotiationComplete": true,
+          "connGen": null,
+          "relayPath": false,
+          "chatRelayPolicy": "Forbid",
+          "openTransfers": [],
+          "terminalTransfers": []
+        }
+      },
+      "expect": {
+        "hex": "47595332020001000000000000000000000000000000000000000000000009",
+        "binding": {
+          "connGen": null
+        }
+      }
+    }
+  ]
+}

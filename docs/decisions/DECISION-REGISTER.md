@@ -1,7 +1,7 @@
 # GridYard-Next 决策登记总表（Decision Register）
 
-- **文档版本**：v2.0
-- **最后更新**：2026-12-19（终局独立架构复核签收，新增 `DEC-017`–`DEC-021`，关闭 `OPEN-02`、`OPEN-03`）
+- **文档版本**：v2.1
+- **最后更新**：2026-12-20（`T-010` Wave 4 审计裁决闭环：新增 `DEC-022`；同步 `ADR-001` v1.4 与 `docs/specs/` v1.1 勘误）
 - **维护边界**：所有需求口径、技术栈、安全配置、协议骨架或治理规则的变更，必须先在本表追加或修订编号并取得用户确认，再更新对应 ADR/规格文件；历史已决项通过 `Superseded by DEC-xxx` 保留追溯链，不静默覆盖历史结论。
 
 ---
@@ -31,6 +31,7 @@
 | **DEC-019** | **分级指纹核验、SAS 配对与 Web 安全收紧** | Web 指纹分级：①「已核验」＝前 16 + 后 16 hex（128 bit）一致（同时展示完整 64-hex）；② 未核验诚实标「加密·未核验」（绝不标“安全”）；私钥按实例持久化；**iOS 优先引导「加密·未核验 HTTPS」，HTTP 10 min 兼容档仅作最后兜底**；桌面端显式展示 PIN 锁事件并提供一键换 PIN/端口；原生一期配对改用 **6 位 SAS = `BLAKE3(TLS exporter ‖ 排序双公钥)` 截断，且单次失败即断会话 + 连续错 3 次冷却锁定** | 保持抗实时 MITM 强度同时显著降低手机与配对操作阻力，防跨会话暴力重试 | [ADR-001-architecture.md](../adr/ADR-001-architecture.md) §4 |
 | **DEC-020** | **应用自有状态原子替换、兼容发布与单实例锁** | ① `gridyard-fs-atomic` 改用 `libc`（`SYS_renameat2`）+ `windows-sys`（**钉死与 `tokio` 相同单一版本**）；② 提供仅限应用数据目录使用的 **`replace_owned_state_file()`**（配 lint/审计禁用于用户发布目标）；③ 新增默认关闭、用户显式开启的 **「兼容发布模式」**（`create_new(true)` + 复制 `.part` + 删除 `.part`；UI 明示非原子可见，**复制崩溃留下的半成品须告警且绝不自动删用户侧文件名，重试递增 `name (n)`**）；④ 强制 **OS 级进程单实例锁** | 消除禁覆写与状态文件更新冲突，支持 exFAT/FAT32 U 盘且防双实例写坏库 | [AGENTS.md](../../AGENTS.md) §2.2 / [ADR-001-architecture.md](../adr/ADR-001-architecture.md) §4 |
 | **DEC-021** | **前端栈定稿与 `error_catalog.ts` 保留（`B2-D15/D24..D26`）** | 桌面端 **`React 19 + zod (v4) + tokens.css`（不引 Tailwind）+ `esbuild`**（不用 Vite）；手机门户 **零框架严格 TS + `zod/mini` + `esbuild`**；**退役自研 `ipc_schemas.ts`**（25 项测试转为 `zod` fixture），**保留 `error_catalog.ts`**（共享 JSON fixture 与 Rust 枚举双向校验）；**IPC `u64` 一律用十进制字符串**；源码树相对路径导入 `shared/tokens.generated.ts`；`@tanstack/react-virtual` 可选（先分页 200 条）；**`Phase 1-β` 前离线缓存 npm 包并实测 `tsc 7.0.2` 与 `zod v4`/`@types/react` 兼容性**；UI 放松 hover `color`/`background-color` 过渡，Linux 禁 DMABUF 默认强制 `solid`，60s 锁以 `lockedUntil` 为准 | 降低 AI 编写复杂桌面状态与安全边界校验器的出错率，同时维持手机门户极简零框架体积 | [batch2-decision-sheet.md](../handoffs/batch2-decision-sheet.md) / [ADR-001-architecture.md](../adr/ADR-001-architecture.md) §4 |
+| **DEC-022** | **`T-010` Wave 4 审计裁决与安全加固定稿（`F1`–`F4`、`I4`、`m1`/`m2`/`m6`/`m7`）** | ① **续传状态与终态命名（`F1`/`F4`）**：新增 **`Interrupted` 为独立可续传非硬终态**（原生可恢复断网/强杀进入 `Interrupted`，允许同 `session_id` + 严格更高 `transfer_generation` 续传重开 `Interrupted → Accepted`）；保留 **`PeerSaved`** 为阶段④唯一完成终态（`ADR-001` 勘误标注 `Completed = PeerSaved`），`PeerSaved`/`Cancelled`/`Rejected`/`Failed` 四者维持硬终态（任何重开均 `TerminalSession`）；`TransferDoneAck(ok=false) → Failed`（`F3`）；`Interrupted` 属在途可续传态，SQLite `transfer_sessions.terminal_state` 仍仅存 4 硬终态。② **Web 会话时限边界（`F2`）**：15 min 滑动 / 12 h 绝对上限仅拒绝新请求，不中断进行中 `/upload`；仅显式吊销 / PIN 锁定中止进行中上传并在 `≤ 500 ms` 清理 `.part`。③ **常量时间比较（`I4`）**：根 `Cargo.toml` 钉死 **`ring = "=0.17.14"`**，保留 `ring::constant_time::verify_slices_are_equal`（BoringSSL `CRYPTO_memcmp`）并带局部 `#[allow(deprecated)]` 豁免。④ **兼容模式与日志（`m1`/`m2`）**：`publish_compat` 已移除（仅公开 `publish_compat_journaled`）；**`compat-publish.journal` 纳入 `replace_owned_state_file()` 白名单**以实现原子 `clear()`，`record()` 强制 `MAX_JOURNAL_BYTES = 1 MiB` 写入上限。⑤ **停机与字段上限（`m6`/`m7`）**：`SENTINEL_ENQUEUE_TIMEOUT` 降至 **`10 s`**；协议控制帧 `reason` / `detail` 上限 **`1024 B`**、`DiscoPong.observed_addr` 上限 **`256 B`**（UTF-8 字节）。⑥ **`B1-B6` R1 注记**：R1「输入 PIN 前人工核对完整指纹」硬前置已由 `DEC-019` 分级核验取代（不放宽不匹配拒绝） | 消除 `01` §8/§11 与 `ADR-001` 的续传自相矛盾，收口 Wave 4 全部代码安全审计项并保持零新依赖 | [T-010-handoff.md](../handoffs/T-010-handoff.md) / [docs/specs/](../specs/README.md) v1.1 |
 
 ---
 

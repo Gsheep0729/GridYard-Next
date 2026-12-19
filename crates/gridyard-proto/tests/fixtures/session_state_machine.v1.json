@@ -1,0 +1,3087 @@
+{
+  "schemaVersion": 1,
+  "frozen": "FROZEN (v1.1, 2026-12-20)",
+  "spec": "docs/specs/01-proto-v2-wire-and-ack.md#9 #10",
+  "notes": [
+    "row 对应规格 01 §9 转移表的行号（18 行逐行覆盖）；row 为 null 的是完整流程向量。",
+    "input.frames 为按会话序输入的帧：无字段帧用名称字符串，带字段帧用单键对象；TransferReq 的值为 manifests 中的清单名。",
+    "DataChunk 帧：file_index / offset / uncompressed_len / compressed(Flags.bit0) / last_chunk(Flags.bit1) / body(hex)；chunk_blake3 缺省按明文实算。",
+    "expect.states 为逐帧步进后的状态序列（出错帧不计入）；expect.error 表示最后一帧的错误码；expect.absorbed 表示末尾有 N 帧均被终态吸收（行 18）。",
+    "expect.counts 为条目三段计数 saved / failed / incomplete；expect.doneSeen 为 done_seen 标志终值。"
+  ],
+  "manifests": {
+    "single_file": {
+      "is_directory": false,
+      "root_name": "GridYard",
+      "empty_dirs": [],
+      "total_files": 1,
+      "total_bytes": "8",
+      "files": [
+        {
+          "index": 0,
+          "rel_path": "GridYard",
+          "size": "8",
+          "blake3_root": "7f5d5606988c0cfa9854bb6c97c1fc09e6740eff78cc8eb0c8d9607aa78ae009",
+          "chunk_size": 65536
+        }
+      ]
+    },
+    "two_files_and_dir": {
+      "is_directory": true,
+      "root_name": "root",
+      "empty_dirs": [
+        {
+          "index": 2,
+          "rel_path": "empty"
+        }
+      ],
+      "total_files": 2,
+      "total_bytes": "8",
+      "files": [
+        {
+          "index": 0,
+          "rel_path": "a/GridYard",
+          "size": "8",
+          "blake3_root": "7f5d5606988c0cfa9854bb6c97c1fc09e6740eff78cc8eb0c8d9607aa78ae009",
+          "chunk_size": 65536
+        },
+        {
+          "index": 1,
+          "rel_path": "b/zero",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        }
+      ]
+    },
+    "two_dirs": {
+      "is_directory": true,
+      "root_name": "root",
+      "empty_dirs": [
+        {
+          "index": 2,
+          "rel_path": "d2"
+        },
+        {
+          "index": 3,
+          "rel_path": "d3"
+        }
+      ],
+      "total_files": 0,
+      "total_bytes": "0",
+      "files": []
+    },
+    "dir_only": {
+      "is_directory": true,
+      "root_name": "root",
+      "empty_dirs": [
+        {
+          "index": 5,
+          "rel_path": "empty"
+        }
+      ],
+      "total_files": 0,
+      "total_bytes": "0",
+      "files": []
+    },
+    "empty": {
+      "is_directory": true,
+      "root_name": "root",
+      "empty_dirs": [],
+      "total_files": 0,
+      "total_bytes": "0",
+      "files": []
+    },
+    "ten_zero_files": {
+      "is_directory": true,
+      "root_name": "root",
+      "empty_dirs": [],
+      "total_files": 10,
+      "total_bytes": "0",
+      "files": [
+        {
+          "index": 0,
+          "rel_path": "f0",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        },
+        {
+          "index": 1,
+          "rel_path": "f1",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        },
+        {
+          "index": 2,
+          "rel_path": "f2",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        },
+        {
+          "index": 3,
+          "rel_path": "f3",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        },
+        {
+          "index": 4,
+          "rel_path": "f4",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        },
+        {
+          "index": 5,
+          "rel_path": "f5",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        },
+        {
+          "index": 6,
+          "rel_path": "f6",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        },
+        {
+          "index": 7,
+          "rel_path": "f7",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        },
+        {
+          "index": 8,
+          "rel_path": "f8",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        },
+        {
+          "index": 9,
+          "rel_path": "f9",
+          "size": "0",
+          "blake3_root": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "chunk_size": 65536
+        }
+      ]
+    },
+    "invalid_chunk_size": {
+      "is_directory": false,
+      "root_name": "GridYard",
+      "empty_dirs": [],
+      "total_files": 1,
+      "total_bytes": "8",
+      "files": [
+        {
+          "index": 0,
+          "rel_path": "GridYard",
+          "size": "8",
+          "blake3_root": "7f5d5606988c0cfa9854bb6c97c1fc09e6740eff78cc8eb0c8d9607aa78ae009",
+          "chunk_size": 65535
+        }
+      ]
+    },
+    "unsafe_path": {
+      "is_directory": false,
+      "root_name": "GridYard",
+      "empty_dirs": [],
+      "total_files": 1,
+      "total_bytes": "8",
+      "files": [
+        {
+          "index": 0,
+          "rel_path": "../escape",
+          "size": "8",
+          "blake3_root": "7f5d5606988c0cfa9854bb6c97c1fc09e6740eff78cc8eb0c8d9607aa78ae009",
+          "chunk_size": 65536
+        }
+      ]
+    },
+    "count_mismatch": {
+      "is_directory": false,
+      "root_name": "GridYard",
+      "empty_dirs": [],
+      "total_files": 2,
+      "total_bytes": "8",
+      "files": [
+        {
+          "index": 0,
+          "rel_path": "GridYard",
+          "size": "8",
+          "blake3_root": "7f5d5606988c0cfa9854bb6c97c1fc09e6740eff78cc8eb0c8d9607aa78ae009",
+          "chunk_size": 65536
+        }
+      ]
+    }
+  },
+  "vectors": [
+    {
+      "name": "row01.idle_transfer_req",
+      "row": 1,
+      "input": {
+        "frames": [
+          "TransferReq"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 1
+        },
+        "doneSeen": false
+      }
+    },
+    {
+      "name": "row01.idle_transfer_req_invalid_manifest",
+      "row": 1,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "invalid_chunk_size"
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Rejected"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 0
+        },
+        "note": "清单不合法 → 走行 3；清单不合法时条目未装载，三段计数均为 0"
+      }
+    },
+    {
+      "name": "row01.idle_transfer_req_unsafe_path",
+      "row": 1,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "unsafe_path"
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Rejected"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 0
+        },
+        "note": "清单不合法时条目未装载，三段计数均为 0"
+      }
+    },
+    {
+      "name": "row01.idle_transfer_req_count_mismatch",
+      "row": 1,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "count_mismatch"
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Rejected"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 0
+        },
+        "note": "清单不合法时条目未装载，三段计数均为 0"
+      }
+    },
+    {
+      "name": "row01.idle_unlisted_event_cancel",
+      "row": 1,
+      "input": {
+        "frames": [
+          "Cancel"
+        ]
+      },
+      "expect": {
+        "states": [],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row01.idle_unlisted_event_transfer_done",
+      "row": 1,
+      "input": {
+        "frames": [
+          "TransferDone"
+        ]
+      },
+      "expect": {
+        "states": [],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row01.idle_unlisted_event_file_offer",
+      "row": 1,
+      "input": {
+        "frames": [
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row01.idle_unlisted_event_data_chunk",
+      "row": 1,
+      "input": {
+        "frames": [
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row02.accepted_transfer_rsp_true",
+      "row": 2,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "TransferRsp": {
+              "accepted": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Accepted"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 1
+        }
+      }
+    },
+    {
+      "name": "row03.accepted_transfer_rsp_false",
+      "row": 3,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "TransferRsp": {
+              "accepted": false
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Rejected"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 1
+        }
+      }
+    },
+    {
+      "name": "row04.accepted_file_offer",
+      "row": 4,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 3
+        }
+      }
+    },
+    {
+      "name": "row04.file_index_not_in_manifest",
+      "row": 4,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 9
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row04.dir_index_offered_as_file",
+      "row": 4,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 2
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row04.file_index_already_saved",
+      "row": 4,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing",
+          "Accepted"
+        ],
+        "error": "ProtocolViolation",
+        "note": "file_index 须在清单内且未处理"
+      }
+    },
+    {
+      "name": "row05.accepted_empty_dir_offer",
+      "row": 5,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 3
+        },
+        "note": "零数据块；不经 Receiving"
+      }
+    },
+    {
+      "name": "row05.unknown_dir_index",
+      "row": 5,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 7
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row05.file_index_offered_as_dir",
+      "row": 5,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row06.accepted_transfer_done_zero_entries",
+      "row": 6,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "empty"
+          },
+          "TransferDone"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 0
+        },
+        "doneSeen": true
+      }
+    },
+    {
+      "name": "row06.accepted_transfer_done_before_all_saved",
+      "row": 6,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          "TransferDone"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted"
+        ],
+        "error": "ProtocolViolation",
+        "note": "TransferDone 仅当全部条目 FileVerifyAck(true) 后才合法"
+      }
+    },
+    {
+      "name": "row07.accepted_cancel",
+      "row": 7,
+      "input": {
+        "frames": [
+          "TransferReq",
+          "Cancel"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Cancelled"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 1
+        }
+      }
+    },
+    {
+      "name": "row07.accepted_reject",
+      "row": 7,
+      "input": {
+        "frames": [
+          "TransferReq",
+          "Reject"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Rejected"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 1
+        }
+      }
+    },
+    {
+      "name": "row07.accepted_error",
+      "row": 7,
+      "input": {
+        "frames": [
+          "TransferReq",
+          "Error"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 1
+        }
+      }
+    },
+    {
+      "name": "row07.accepted_file_failed",
+      "row": 7,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileFailed": {
+              "file_index": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 0
+        }
+      }
+    },
+    {
+      "name": "row07.accepted_file_failed_unknown_index",
+      "row": 7,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileFailed": {
+              "file_index": 9
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row08.receiving_data_chunk",
+      "row": 8,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 1
+        }
+      }
+    },
+    {
+      "name": "row08.chunk_after_last_chunk",
+      "row": 8,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving"
+        ],
+        "error": "ProtocolViolation",
+        "note": "LAST_CHUNK 后再来 → ProtocolViolation"
+      }
+    },
+    {
+      "name": "row08.offset_unaligned",
+      "row": 8,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "4096",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "ProtocolViolation",
+        "note": "offset 4096 不是 chunk_size 的整数倍"
+      }
+    },
+    {
+      "name": "row08.offset_not_contiguous",
+      "row": 8,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "65536",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": false,
+              "body": "4772696459617264"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "ProtocolViolation",
+        "note": "offset 65536 已对齐但跳过了首块（偏移须连续递增）"
+      }
+    },
+    {
+      "name": "row08.digest_mismatch",
+      "row": 8,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264",
+              "chunk_blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "DigestMismatch"
+      }
+    },
+    {
+      "name": "row08.decompress_failure",
+      "row": 8,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": true,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row09.receiving_file_end",
+      "row": 9,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 1
+        }
+      }
+    },
+    {
+      "name": "row09.zero_byte_file_direct_file_end",
+      "row": 9,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 1
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 1,
+              "chunk_count": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Syncing"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 3
+        },
+        "note": "零字节文件可无 DataChunk 直接 FileEnd"
+      }
+    },
+    {
+      "name": "row09.file_end_before_last_chunk",
+      "row": 9,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row09.file_end_chunk_count_mismatch",
+      "row": 9,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 2
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row09.file_end_index_mismatch",
+      "row": 9,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 1,
+              "chunk_count": 1
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row10.receiving_cancel",
+      "row": 10,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          "Cancel"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Cancelled"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 0
+        }
+      }
+    },
+    {
+      "name": "row10.receiving_reject",
+      "row": 10,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          "Reject"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Rejected"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 0
+        }
+      }
+    },
+    {
+      "name": "row10.receiving_error",
+      "row": 10,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          "Error"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 0
+        }
+      }
+    },
+    {
+      "name": "row10.receiving_file_failed",
+      "row": 10,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "FileFailed": {
+              "file_index": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 0
+        }
+      }
+    },
+    {
+      "name": "row11.receiving_transfer_done_ack",
+      "row": 11,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "InvalidTransition",
+        "note": "固化不变量 (Receiving, TransferDoneAck) → InvalidTransition"
+      }
+    },
+    {
+      "name": "row11.receiving_transfer_done",
+      "row": 11,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          "TransferDone"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row11.receiving_file_offer",
+      "row": 11,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 1
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row11.receiving_empty_dir_offer",
+      "row": 11,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row11.receiving_file_verify_ack",
+      "row": 11,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row11.receiving_transfer_req",
+      "row": 11,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          "TransferReq"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row12.syncing_file_verify_ack_true",
+      "row": 12,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing",
+          "Accepted"
+        ],
+        "counts": {
+          "saved": 1,
+          "failed": 0,
+          "incomplete": 0
+        },
+        "doneSeen": false,
+        "note": "阶段③完成；该条目标记 saved；done_seen 复位"
+      }
+    },
+    {
+      "name": "row12.file_verify_ack_index_mismatch",
+      "row": 12,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 1,
+              "verified": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row12.empty_dir_verified",
+      "row": 12,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 2,
+              "verified": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing",
+          "Accepted"
+        ],
+        "counts": {
+          "saved": 1,
+          "failed": 0,
+          "incomplete": 2
+        }
+      }
+    },
+    {
+      "name": "row13.syncing_file_verify_ack_false",
+      "row": 13,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": false
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 2
+        },
+        "note": "已发布条目保留；仅当前条目 failed"
+      }
+    },
+    {
+      "name": "row13.syncing_file_failed",
+      "row": 13,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileFailed": {
+              "file_index": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 2
+        }
+      }
+    },
+    {
+      "name": "row13.syncing_empty_dir_failed",
+      "row": 13,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          },
+          {
+            "FileFailed": {
+              "file_index": 2
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 2
+        }
+      }
+    },
+    {
+      "name": "row14.syncing_transfer_done",
+      "row": 14,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          },
+          "TransferDone"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Syncing"
+        ],
+        "counts": {
+          "saved": 1,
+          "failed": 0,
+          "incomplete": 0
+        },
+        "doneSeen": true
+      }
+    },
+    {
+      "name": "row15.syncing_transfer_done_ack_done_seen",
+      "row": 15,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          },
+          "TransferDone",
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Syncing",
+          "PeerSaved"
+        ],
+        "counts": {
+          "saved": 1,
+          "failed": 0,
+          "incomplete": 0
+        },
+        "note": "阶段④唯一终点"
+      }
+    },
+    {
+      "name": "row15.transfer_done_ack_without_done_seen",
+      "row": 15,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          },
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing",
+          "Accepted"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row15.in_flight_transfer_done_ack_without_done_seen",
+      "row": 15,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row15.transfer_done_ack_ok_false",
+      "row": 15,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          },
+          "TransferDone",
+          {
+            "TransferDoneAck": {
+              "ok": false
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Syncing",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 1,
+          "failed": 0,
+          "incomplete": 0
+        },
+        "note": "ok=false 不得假报 PeerSaved"
+      }
+    },
+    {
+      "name": "row16.syncing_cancel",
+      "row": 16,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          },
+          "Cancel"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing",
+          "Cancelled"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 2
+        }
+      }
+    },
+    {
+      "name": "row16.syncing_reject",
+      "row": 16,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          },
+          "Reject"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing",
+          "Rejected"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 2
+        }
+      }
+    },
+    {
+      "name": "row16.syncing_error",
+      "row": 16,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          },
+          "Error"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 2
+        }
+      }
+    },
+    {
+      "name": "row17.syncing_data_chunk",
+      "row": 17,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row17.syncing_file_offer",
+      "row": 17,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row17.syncing_empty_dir_offer_same_entry",
+      "row": 17,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row17.syncing_empty_dir_offer_other_entry",
+      "row": 17,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_dirs"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 3
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row17.syncing_transfer_req",
+      "row": 17,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          "TransferReq"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row17.syncing_transfer_rsp",
+      "row": 17,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "TransferRsp": {
+              "accepted": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing"
+        ],
+        "error": "InvalidTransition"
+      }
+    },
+    {
+      "name": "row17.syncing_file_verify_ack_without_entry",
+      "row": 17,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "empty"
+          },
+          "TransferDone",
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing"
+        ],
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "row18.peer_saved_absorbs_any_frame",
+      "row": 18,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          },
+          "TransferDone",
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          },
+          "Cancel",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          "TransferReq",
+          "TransferDone",
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          },
+          {
+            "FileFailed": {
+              "file_index": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Syncing",
+          "PeerSaved"
+        ],
+        "error": "TerminalSession",
+        "absorbed": 7,
+        "counts": {
+          "saved": 1,
+          "failed": 0,
+          "incomplete": 0
+        }
+      }
+    },
+    {
+      "name": "row18.cancelled_absorbs_any_frame",
+      "row": 18,
+      "input": {
+        "frames": [
+          "TransferReq",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          "Cancel",
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          },
+          "TransferReq",
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Cancelled"
+        ],
+        "error": "TerminalSession",
+        "absorbed": 4,
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 0
+        }
+      }
+    },
+    {
+      "name": "row18.rejected_absorbs_any_frame",
+      "row": 18,
+      "input": {
+        "frames": [
+          "TransferReq",
+          "Reject",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          "TransferDone"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Rejected"
+        ],
+        "error": "TerminalSession",
+        "absorbed": 2,
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 1
+        }
+      }
+    },
+    {
+      "name": "row18.failed_absorbs_any_frame",
+      "row": 18,
+      "input": {
+        "frames": [
+          "TransferReq",
+          "Error",
+          "Cancel",
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Failed"
+        ],
+        "error": "TerminalSession",
+        "absorbed": 3,
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 1
+        }
+      }
+    },
+    {
+      "name": "sequence.multi_file_two_files_and_empty_dir",
+      "row": null,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "DataChunk": {
+              "file_index": 0,
+              "offset": "0",
+              "uncompressed_len": 8,
+              "compressed": false,
+              "last_chunk": true,
+              "body": "4772696459617264"
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 1
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 1
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 1,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 1,
+              "verified": true
+            }
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 2
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 2,
+              "verified": true
+            }
+          },
+          "TransferDone",
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Syncing",
+          "Accepted",
+          "Syncing",
+          "PeerSaved"
+        ],
+        "counts": {
+          "saved": 3,
+          "failed": 0,
+          "incomplete": 0
+        }
+      }
+    },
+    {
+      "name": "sequence.partial_failure_5_saved_1_failed_4_incomplete",
+      "row": null,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "ten_zero_files"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 1
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 1,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 1,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 2
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 2,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 2,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 3
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 3,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 3,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 4
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 4,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 4,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 5
+            }
+          },
+          {
+            "FileFailed": {
+              "file_index": 5
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 5,
+          "failed": 1,
+          "incomplete": 4
+        },
+        "note": "P0-M4 实测口径：5 saved / 1 failed / 4 incomplete；已发布条目保留，绝不整批回滚"
+      }
+    },
+    {
+      "name": "sequence.partial_failure_via_verify_false",
+      "row": null,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "ten_zero_files"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 0,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 0,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 1
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 1,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 1,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 2
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 2,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 2,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 3
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 3,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 3,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 4
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 4,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 4,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 5
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 5,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 5,
+              "verified": false
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Failed"
+        ],
+        "counts": {
+          "saved": 5,
+          "failed": 1,
+          "incomplete": 4
+        }
+      }
+    },
+    {
+      "name": "sequence.zero_entry_session",
+      "row": null,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "empty"
+          },
+          "TransferDone",
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing",
+          "PeerSaved"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 0
+        }
+      }
+    },
+    {
+      "name": "sequence.empty_dir_only",
+      "row": null,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "dir_only"
+          },
+          {
+            "EmptyDirOffer": {
+              "file_index": 5
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 5,
+              "verified": true
+            }
+          },
+          "TransferDone",
+          {
+            "TransferDoneAck": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Syncing",
+          "Accepted",
+          "Syncing",
+          "PeerSaved"
+        ],
+        "counts": {
+          "saved": 1,
+          "failed": 0,
+          "incomplete": 0
+        },
+        "note": "空目录同验：③/④ 显式分离"
+      }
+    },
+    {
+      "name": "sequence.rejected_mid_file_keeps_in_flight_failed",
+      "row": null,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          "Reject"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Rejected"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 1,
+          "incomplete": 2
+        }
+      }
+    },
+    {
+      "name": "row19.receiving_interrupt_resets_in_flight_to_pending",
+      "row": 19,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          "Interrupt"
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Interrupted"
+        ],
+        "doneSeen": false,
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 3
+        }
+      }
+    },
+    {
+      "name": "row20.interrupted_resume_preserves_saved_entries",
+      "row": 20,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          {
+            "FileOffer": {
+              "file_index": 1
+            }
+          },
+          {
+            "FileEnd": {
+              "file_index": 1,
+              "chunk_count": 0
+            }
+          },
+          {
+            "FileVerifyAck": {
+              "file_index": 1,
+              "verified": true
+            }
+          },
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          },
+          "Interrupt",
+          {
+            "TransferReq": "two_files_and_dir"
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Receiving",
+          "Syncing",
+          "Accepted",
+          "Receiving",
+          "Interrupted",
+          "Accepted"
+        ],
+        "doneSeen": false,
+        "counts": {
+          "saved": 1,
+          "failed": 0,
+          "incomplete": 2
+        }
+      }
+    },
+    {
+      "name": "row20.interrupted_resume_mismatched_manifest_rejects",
+      "row": 20,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "two_files_and_dir"
+          },
+          "Interrupt",
+          {
+            "TransferReq": "single_file"
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Interrupted",
+          "Rejected"
+        ],
+        "counts": {
+          "saved": 0,
+          "failed": 0,
+          "incomplete": 3
+        }
+      }
+    },
+    {
+      "name": "row20.interrupted_rejects_file_offer_before_resume",
+      "row": 20,
+      "input": {
+        "frames": [
+          {
+            "TransferReq": "single_file"
+          },
+          "Interrupt",
+          {
+            "FileOffer": {
+              "file_index": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "states": [
+          "Accepted",
+          "Interrupted"
+        ],
+        "error": "InvalidTransition"
+      }
+    }
+  ]
+}

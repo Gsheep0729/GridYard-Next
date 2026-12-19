@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "gridyard-proto"
+description = "GridYard 协议 v2：线编码、generation 守卫、四阶段 ACK 状态机与端点侧 DEC-016 守卫（纯逻辑，无 UI）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+blake3 = { workspace = true }
+zstd = { workspace = true }
+
+[lints]
+workspace = true

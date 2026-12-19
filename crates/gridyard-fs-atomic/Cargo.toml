@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "gridyard-fs-atomic"
+description = "GridYard 跨平台无覆盖原子发布、应用自有状态文件原子替换与进程单实例锁（全仓唯一受审 unsafe / OS FFI crate）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# 审计护栏（`03` §7 末，默认关闭）：开放 `fault_injection` 故障注入入口。生产构建零注入代码；
+# `cfg(test)` 之外只有显式开启本 feature 的审计/测试构建才能注入故障。
+audit-guard = []
+
+[dependencies]
+# 兼容发布意图日志（compat-publish.journal，每行一条 JSON）：serde 派生结构 + serde_json 行编解码。
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# DEC-020：Linux 用 libc::syscall(libc::SYS_renameat2, …, RENAME_NOREPLACE)，macOS 用 libc::renamex_np。
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# DEC-020：钉死与 tokio 相同的单一版本；MoveFileExW / CreateMutexW / BCryptGenRandom 所需最小 feature 集
+# （BCryptGenRandom 供暂存文件随机后缀的 CSPRNG，随 Windows 随机源要求追加 Win32_Security_Cryptography）。
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true
+# 说明：unsafe_code 不在 workspace.lints 中设置；本 crate 顶层以 #![deny(unsafe_op_in_unsafe_fn)] 自律，
+# 每个 unsafe 块必须带 // SAFETY: 注释（workspace 级 undocumented_unsafe_blocks）。

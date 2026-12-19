@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# GridYard-Next 共享 rustfmt 策略（门禁：cargo fmt --all -- --check）。仅使用稳定选项。
+edition = "2024"
+max_width = 100
+newline_style = "Unix"

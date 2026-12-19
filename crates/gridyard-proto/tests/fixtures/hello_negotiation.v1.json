@@ -1,0 +1,1140 @@
+{
+  "schemaVersion": 1,
+  "frozen": "FROZEN (v1.1, 2026-12-20)",
+  "spec": "docs/specs/01-proto-v2-wire-and-ack.md#5",
+  "notes": [
+    "golden=true 的向量逐条取自规格 01 §13 Hello 样例；其余为 W3-Proto 自行补充的协商边界与畸形 Hello。",
+    "input.peer 为对端 Hello 的原始 JSON 文本（字符串）；input.peer_hex 为无法用 UTF-8 文本表达的原始字节。",
+    "input.tls_rpk 缺省为样例公钥 32×0x01；input.local 缺省为 {proto_ver: 512, caps_bitmask: 3}。",
+    "正向断言：Hello::from_payload(peer, tls_rpk) 成功且 HelloNegotiation::between(local, peer) == expect{minor, caps}。",
+    "负向断言：错误码 == expect.error（Hello 的任何已定义字段违约均为 ProtocolViolation；主版本不符为 UnsupportedVersion）。",
+    "未知字段中的深嵌套属合法输入：serde_json 以迭代方式跳过未知值，不递归，故不触发递归上限，也不会栈溢出；载荷仍受 1024 B 上限约束。"
+  ],
+  "vectors": [
+    {
+      "name": "golden.sample",
+      "golden": true,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "golden.unknown_field_ignored",
+      "golden": true,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"future_field\":1,\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3,
+        "note": "规格：追加未知字段 future_field → 结果不变"
+      }
+    },
+    {
+      "name": "golden.proto_ver_0x0300_unsupported",
+      "golden": true,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":768,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "UnsupportedVersion"
+      }
+    },
+    {
+      "name": "golden.peer_id_not_hex64",
+      "golden": true,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "golden.pubkey_rpk_mismatch",
+      "golden": true,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}",
+        "tls_rpk": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "caps.intersection",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":5}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 1
+      }
+    },
+    {
+      "name": "caps.undefined_bits_masked",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":2147483649}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 1
+      }
+    },
+    {
+      "name": "caps.peer_zero",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":0}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 0
+      }
+    },
+    {
+      "name": "caps.relay_chat_not_advertised_locally",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":6}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 2
+      }
+    },
+    {
+      "name": "minor.local_newer",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 513,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "minor.peer_newer",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":515,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "minor.both_at_least_one",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 513,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":514,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 1,
+        "caps": 3
+      }
+    },
+    {
+      "name": "minor.peer_255",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":767,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "optional.quic_port_present",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"quic_port\":4433}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "optional.quic_port_null",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"quic_port\":null}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "device_name.64_bytes_ok",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "device_name.empty_ok",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "device_name.multibyte_62_bytes_ok",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"ééééééééééééééééééééééééééééééé\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "ipv6_addrs.8_entries_ok",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[\"fe80::0\",\"fe80::1\",\"fe80::2\",\"fe80::3\",\"fe80::4\",\"fe80::5\",\"fe80::6\",\"fe80::7\"],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "ipv6_addrs.link_local_with_zone_ok",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[\"fe80::1%eth0\"],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "unknown_field.nested_depth_100",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"future\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "unknown_field.array_200_numbers",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"future\":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,192,193,194,195,196,197,198,199]}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "unknown_field.lookalike_keys_do_not_change_semantics",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"proto_vers\":768,\"caps\":99,\"is_replai\":true,\"pubkey_x\":\"0202020202020202020202020202020202020202020202020202020202020202\"}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "is_reply.true",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":true,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "whitespace_and_key_order",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\n \"caps_bitmask\": 3,\n \"is_reply\": false,\n \"ipv6_addrs\": [],\n \"tcp_port\": 35100,\n \"device_name\": \"LAB-PC-04\",\n \"pubkey\": \"0101010101010101010101010101010101010101010101010101010101010101\",\n \"peer_id\": \"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\n \"proto_ver\": 512\n}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "caps_boundary.tcp_port_zero",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":0,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "truncated_json",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "truncated_json_last_byte_missing",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "invalid_utf8",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer_hex": "7b2270726f746f5f766572223a3531322c22706565725f6964223a2239353135303439303731656439313331343961383064336262373839316663643463366331653364313461643837383933396138306639623961393165303863222c227075626b6579223a2230313031303130313031303130313031303130313031303130313031303130313031303130313031303130313031303130313031303130313031303130313031222c226465766963655f6e616d65223a224c41422d50432d3034222c227463705f706f7274223a33353130302c22697076365f6164647273223a5b5d2c2269735f7265706c79223a66616c73652c22636170735f6269746d61736b223a3322fffe227d"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "lone_surrogate_escape",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"\\ud800\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "not_object_array",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "[]"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "not_object_number",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "512"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "not_object_string",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "\"hello\""
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "empty_payload",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": ""
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "whitespace_only",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "   "
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "null_payload",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "null"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "trailing_garbage",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}x"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "trailing_comma",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "two_objects",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "single_quotes",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{'proto_ver':512,'peer_id':'9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c','pubkey':'0101010101010101010101010101010101010101010101010101010101010101','device_name':'LAB-PC-04','tcp_port':35100,'ipv6_addrs':[],'is_reply':false,'caps_bitmask':3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.proto_ver_string",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":\"512\",\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.proto_ver_float",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512.5,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.proto_ver_negative",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":-1,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.peer_id_number",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":1,\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.tcp_port_negative",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":-1,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.tcp_port_65536",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":65536,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.is_reply_number",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":1,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.is_reply_string",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":\"false\",\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.caps_bitmask_negative",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":-1}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.caps_bitmask_string",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":\"3\"}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.ipv6_addrs_not_array",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":\"fe80::1\",\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.ipv6_addr_number",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[6],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.device_name_number",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":4,\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.optional_quic_port_65536",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"quic_port\":65536}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type_error.optional_quic_port_string",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"quic_port\":\"4433\"}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "missing_field.pubkey",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "missing_field.proto_ver",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "missing_field.caps_bitmask",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "duplicate_field.proto_ver",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"proto_ver\":512}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "duplicate_field_pubkey_second_mismatch",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"pubkey\":\"0202020202020202020202020202020202020202020202020202020202020202\"}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "unknown_field.nested_array_depth_200",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"future\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3,
+        "note": "未知字段由 serde_json 以迭代方式跳过（不递归、不受 128 层递归上限约束），且载荷 ≤ 1024 B：深嵌套不改变语义"
+      }
+    },
+    {
+      "name": "unknown_field.nested_object_depth_130",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"future\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":{\"\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3,
+        "note": "未知字段由 serde_json 以迭代方式跳过（不递归、不受 128 层递归上限约束），且载荷 ≤ 1024 B：深嵌套不改变语义"
+      }
+    },
+    {
+      "name": "unknown_field.nested_array_depth_375_max_within_cap",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"future\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3,
+        "note": "载荷上限 1024 B 内可达到的最大嵌套深度（375 层）：仍被迭代跳过"
+      }
+    },
+    {
+      "name": "device_name.65_bytes",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "device_name.multibyte_66_bytes",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"ééééééééééééééééééééééééééééééééé\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "ipv6_addrs.9_entries",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[\"fe80::0\",\"fe80::1\",\"fe80::2\",\"fe80::3\",\"fe80::4\",\"fe80::5\",\"fe80::6\",\"fe80::7\",\"fe80::8\"],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "ipv6_addrs.invalid_literal",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[\"not-an-address\"],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "ipv6_addrs.ipv4_literal_rejected",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[\"192.168.1.1\"],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "ipv6_addrs.hostname_rejected",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[\"pc.local\"],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "pubkey.uppercase_hex",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0000000000000000000000000000000A\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "pubkey.short_hex",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"01010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "pubkey.long_hex",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"010101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "pubkey.non_hex",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "peer_id.wrong_length",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049095150490951504909515\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "local.major_unsupported",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 768,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3}"
+      },
+      "expect": {
+        "error": "UnsupportedVersion",
+        "note": "本地主版本不合法：防御性检查"
+      }
+    },
+    {
+      "name": "payload_exactly_1024_bytes",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"future\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}"
+      },
+      "expect": {
+        "minor": 0,
+        "caps": 3
+      }
+    },
+    {
+      "name": "payload_1025_bytes",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"LAB-PC-04\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"future\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}"
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    },
+    {
+      "name": "payload_over_1024_bytes",
+      "golden": false,
+      "input": {
+        "local": {
+          "proto_ver": 512,
+          "caps_bitmask": 3
+        },
+        "peer": "{\"proto_ver\":512,\"peer_id\":\"9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c\",\"pubkey\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"device_name\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD\",\"tcp_port\":35100,\"ipv6_addrs\":[],\"is_reply\":false,\"caps_bitmask\":3,\"future\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# GridYard-Next（Phase 1）根 cargo 配置。全部为非强制默认值，可被显式环境变量或命令行覆盖。
+#
+# 1. build.target-dir：Phase 1 单一构建目录 target/p1（相对仓库根；显式 CARGO_TARGET_DIR 优先）。
+# 2. net.offline：默认离线，严防越权拉取白名单外依赖；联网补齐依赖须经任务卡显式授权后用
+#    CARGO_NET_OFFLINE=false 或 --config net.offline=false 临时覆盖。
+# 3. 隔离 CARGO_HOME 必须以真实环境变量导出（本文件不通过 [env] 设置它——cargo 读取自身 home
+#    早于配置 [env] 生效，会造成一半读 ~/.cargo、一半读隔离目录的分裂状态）：
+#      export CARGO_HOME="$PWD/target/phase0/cargo-home"
+#      export CARGO_TARGET_DIR="$PWD/target/p1"
+# 4. docs/phase0/workspace/.cargo/config.toml 属 Phase 0 门禁专用：离其 cwd 更近、优先级更高，本文件不覆盖其设定。
+[build]
+target-dir = "target/p1"
+
+[net]
+offline = true

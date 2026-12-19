@@ -1,0 +1,731 @@
+{
+  "schemaVersion": 1,
+  "frozen": "FROZEN (v1.1, 2026-12-20)",
+  "spec": "docs/specs/02-error-codes-and-trust-states.md#2 #6",
+  "maxCodeBytes": 64,
+  "codePattern": "^[A-Z][A-Za-z0-9]*$",
+  "layers": [
+    "protocol",
+    "transport",
+    "storage-publish",
+    "trust-pairing",
+    "portal-auth",
+    "connectivity"
+  ],
+  "safeActions": [
+    "none",
+    "retry",
+    "resend-from-start",
+    "restart-session",
+    "wait-and-retry",
+    "choose-another-directory",
+    "cancel-incomplete",
+    "start-pairing",
+    "verify-fingerprint",
+    "repair-trust-store",
+    "switch-to-direct",
+    "open-diagnostics",
+    "use-desktop-link",
+    "upgrade-app"
+  ],
+  "retryabilities": [
+    "never",
+    "manual",
+    "automatic"
+  ],
+  "handlings": [
+    "retryable",
+    "manual_action",
+    "policy_blocked"
+  ],
+  "codes": [
+    {
+      "code": "BadFrameHeader",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "restart-session",
+      "handling": "retryable",
+      "aliases": [
+        "BadMagic"
+      ]
+    },
+    {
+      "code": "UnsupportedVersion",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "upgrade-app",
+      "handling": "manual_action",
+      "aliases": []
+    },
+    {
+      "code": "InvalidMsgType",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": [
+        "UnknownFrameKind"
+      ]
+    },
+    {
+      "code": "ProtocolViolation",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "PayloadTooLarge",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": [
+        "FrameTooLarge"
+      ]
+    },
+    {
+      "code": "NonMonotonicGeneration",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "restart-session",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "StaleGeneration",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": false,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "TerminalSession",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": false,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "InvalidTransition",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "ChatRelayForbidden",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "switch-to-direct",
+      "handling": "policy_blocked",
+      "aliases": [
+        "ChatRelayDisallowed"
+      ]
+    },
+    {
+      "code": "IoError",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "CodecError",
+      "layer": "protocol",
+      "producer": "gridyard-proto",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "TicketMalformed",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "restart-session",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "TicketInvalid",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "restart-session",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "TicketRoleMismatch",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "restart-session",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "TicketRejected",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "restart-session",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "TicketExpired",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "restart-session",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "TicketReplayed",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "restart-session",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "ManifestMismatch",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "resend-from-start",
+      "handling": "retryable",
+      "aliases": [
+        "manifest_mismatch",
+        "SourceChanged",
+        "same_mtime_content"
+      ]
+    },
+    {
+      "code": "CorruptedMeta",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "automatic",
+      "safeAction": "none",
+      "handling": "retryable",
+      "aliases": [
+        "corrupted_meta"
+      ]
+    },
+    {
+      "code": "ResumeExpired",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "automatic",
+      "safeAction": "none",
+      "handling": "retryable",
+      "aliases": [
+        "expired"
+      ]
+    },
+    {
+      "code": "InvalidPrefix",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "automatic",
+      "safeAction": "none",
+      "handling": "retryable",
+      "aliases": [
+        "invalid_prefix"
+      ]
+    },
+    {
+      "code": "DigestMismatch",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "retryable",
+      "aliases": [
+        "HashMismatch"
+      ]
+    },
+    {
+      "code": "UnsafePath",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "PeerDisconnected",
+      "layer": "transport",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "Collision",
+      "layer": "storage-publish",
+      "producer": "gridyard-fs-atomic",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "choose-another-directory",
+      "handling": "manual_action",
+      "aliases": []
+    },
+    {
+      "code": "DiskPublishUnsupportedFs",
+      "layer": "storage-publish",
+      "producer": "gridyard-fs-atomic",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "choose-another-directory",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "UnsupportedPlatform",
+      "layer": "storage-publish",
+      "producer": "gridyard-fs-atomic",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "PublishedButSourceRetained",
+      "layer": "storage-publish",
+      "producer": "gridyard-fs-atomic",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "DiskFull",
+      "layer": "storage-publish",
+      "producer": "gridyard-fs-atomic",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "choose-another-directory",
+      "handling": "manual_action",
+      "aliases": []
+    },
+    {
+      "code": "PermissionDenied",
+      "layer": "storage-publish",
+      "producer": "gridyard-fs-atomic",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "choose-another-directory",
+      "handling": "manual_action",
+      "aliases": []
+    },
+    {
+      "code": "CompatPublishIncomplete",
+      "layer": "storage-publish",
+      "producer": "gridyard-fs-atomic",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "manual_action",
+      "aliases": []
+    },
+    {
+      "code": "OwnedStatePathRejected",
+      "layer": "storage-publish",
+      "producer": "gridyard-fs-atomic",
+      "wire": true,
+      "userVisible": false,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "AnotherInstanceRunning",
+      "layer": "storage-publish",
+      "producer": "gridyard-storage",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "manual_action",
+      "aliases": []
+    },
+    {
+      "code": "HistoryStoreCorrupt",
+      "layer": "storage-publish",
+      "producer": "gridyard-storage",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "none",
+      "handling": "manual_action",
+      "aliases": []
+    },
+    {
+      "code": "TrustPinsCorrupted",
+      "layer": "trust-pairing",
+      "producer": "gridyard-storage",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "repair-trust-store",
+      "handling": "policy_blocked",
+      "aliases": [
+        "StoreCorruptOrUnreadable"
+      ]
+    },
+    {
+      "code": "TrustRequired",
+      "layer": "trust-pairing",
+      "producer": "gridyard-storage",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "start-pairing",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "TrustMismatch",
+      "layer": "trust-pairing",
+      "producer": "gridyard-storage",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "verify-fingerprint",
+      "handling": "policy_blocked",
+      "aliases": [
+        "MismatchLocked",
+        "TrustedMismatch"
+      ]
+    },
+    {
+      "code": "TrustMismatchPersistFailed",
+      "layer": "trust-pairing",
+      "producer": "gridyard-storage",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "repair-trust-store",
+      "handling": "policy_blocked",
+      "aliases": [
+        "MismatchPersistFailed"
+      ]
+    },
+    {
+      "code": "SasMismatch",
+      "layer": "trust-pairing",
+      "producer": "gridyard-core",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "start-pairing",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "PairingCooldownLocked",
+      "layer": "trust-pairing",
+      "producer": "gridyard-core",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "wait-and-retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "BadRequestTeHeader",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "PinInvalidOrWrong",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "PinLocked60s",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "wait-and-retry",
+      "handling": "manual_action",
+      "aliases": []
+    },
+    {
+      "code": "HostOriginForbidden403",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "use-desktop-link",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "BodyTimeout408",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "BodyTooLarge413",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "LengthRequired411",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "UnsupportedMedia415",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "UploadBusy429",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "wait-and-retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "PortalSessionExpired",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "retry",
+      "handling": "retryable",
+      "aliases": []
+    },
+    {
+      "code": "CertificateFingerprintMismatch",
+      "layer": "portal-auth",
+      "producer": "gridyard-web-portal",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "never",
+      "safeAction": "none",
+      "handling": "policy_blocked",
+      "aliases": []
+    },
+    {
+      "code": "NoReachablePath",
+      "layer": "connectivity",
+      "producer": "gridyard-net",
+      "wire": true,
+      "userVisible": true,
+      "retryability": "manual",
+      "safeAction": "open-diagnostics",
+      "handling": "manual_action",
+      "aliases": []
+    }
+  ],
+  "testOnlyCodes": [
+    {
+      "code": "NonLoopbackForbidden",
+      "domain": "test-audit-guard"
+    }
+  ],
+  "stateNames": [
+    "NotPaired",
+    "TrustedMatch",
+    "TrustedMismatch",
+    "StoreCorruptOrUnreadable"
+  ],
+  "uiVisualStates": [
+    "Untrusted",
+    "Pending",
+    "Trusted",
+    "Revoked",
+    "MismatchLocked"
+  ],
+  "displayQualifiers": [
+    {
+      "spelling": "TrustRequired:Untrusted",
+      "code": "TrustRequired",
+      "detail": "Untrusted"
+    },
+    {
+      "spelling": "TrustRequired:Pending",
+      "code": "TrustRequired",
+      "detail": "Pending"
+    },
+    {
+      "spelling": "TrustRequired:Revoked",
+      "code": "TrustRequired",
+      "detail": "Revoked"
+    },
+    {
+      "spelling": "TrustRequired:Unknown",
+      "code": "TrustRequired",
+      "detail": "Unknown"
+    }
+  ],
+  "sasVectors": [
+    {
+      "name": "dec019_sample",
+      "golden": true,
+      "input": {
+        "exporter": "1111111111111111111111111111111111111111111111111111111111111111",
+        "pk_local": "0101010101010101010101010101010101010101010101010101010101010101",
+        "pk_peer": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "expect": {
+        "hash": "b873acdf8360333559d2585c60d216891d2c38cf5fc87c34ec854a8766405c6f",
+        "u64Prefix": "13291157001282270005",
+        "sas": "270005"
+      }
+    },
+    {
+      "name": "dec019_sample_arguments_swapped",
+      "golden": false,
+      "input": {
+        "exporter": "1111111111111111111111111111111111111111111111111111111111111111",
+        "pk_local": "0202020202020202020202020202020202020202020202020202020202020202",
+        "pk_peer": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "expect": {
+        "hash": "b873acdf8360333559d2585c60d216891d2c38cf5fc87c34ec854a8766405c6f",
+        "u64Prefix": "13291157001282270005",
+        "sas": "270005"
+      }
+    }
+  ],
+  "notes": [
+    "codes 为规格 02 §2.2 的 53 个规范码（表序）；layer / userVisible 取自该表；retryability / safeAction / handling 与 error_catalog.ts 现有字段同值，目录中没有条目的 10 个新增码按该表「恢复动作」列归类。",
+    "aliases 取自 §2.3、§2.4 与 error_catalog.ts 现行别名表；别名只用于展示/目录解析，不参与 wire 解析。",
+    "displayQualifiers：TrustRequired:<detail> 带冒号拼写仅为展示限定符，不是 wire 码，也不是别名（§2.3）。",
+    "NonLoopbackForbidden 按 §2.5 不进生产枚举，只存在于 testOnlyCodes。",
+    "sasVectors 取自规格 02 §3.3 样例向量：input = exporter ‖ min(pk) ‖ max(pk)，h = BLAKE3(input)，SAS = u64(h[0..8]) % 1_000_000。"
+  ]
+}

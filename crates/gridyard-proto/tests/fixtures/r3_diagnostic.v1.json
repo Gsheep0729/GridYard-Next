@@ -1,0 +1,851 @@
+{
+  "schemaVersion": 1,
+  "frozen": "FROZEN (v1.1, 2026-12-20)",
+  "spec": "docs/specs/02-error-codes-and-trust-states.md#5 #6",
+  "notes": [
+    "valid[] 为完整报告样例：须全部解析成功且再序列化等价（按 JSON 值比较，键序无关）。",
+    "invalid[] 须全部被拒；error 为期望的错误码（CodecError = JSON 结构不符；ProtocolViolation = 常量/枚举/脱敏约束违约）。",
+    "前 5 条 invalid 对应规格 02 §6 列举的必测项：unknowns 键、claimedRootCause 非 null、retentionStatus 为 campus、多余顶层键、guessesAllowed 为 true。",
+    "脱敏约束：target 只允许 peer:<前 8 位 hex>。",
+    "elapsedMs 既可为整数也可为小数：再序列化须保持原形（12 不得变成 12.0）。 rateBudget 可整体省略，但不得显式为 null（schema 要求其为 object）。"
+  ],
+  "valid": [
+    {
+      "name": "tier4_unreachable_with_budget",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "lan_direct_without_budget",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T18:59:60.123+08:00",
+        "selectedTier": "Tier0Direct",
+        "connectionEstablished": true,
+        "retentionStatus": "lan",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:00000000",
+            "protocol": "tcp+tls",
+            "outcome": "connected",
+            "elapsedMs": 0,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          }
+        ],
+        "unknownItems": [],
+        "guidance": []
+      }
+    },
+    {
+      "name": "empty_facts",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [],
+        "unknownItems": [],
+        "guidance": []
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknowns_key",
+      "error": "CodecError",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ],
+        "unknowns": [
+          "x"
+        ]
+      }
+    },
+    {
+      "name": "claimed_root_cause_not_null",
+      "error": "ProtocolViolation",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": "ap_isolation",
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "retention_status_campus",
+      "error": "CodecError",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "campus",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "extra_top_level_key",
+      "error": "CodecError",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ],
+        "extra": 1
+      }
+    },
+    {
+      "name": "guesses_allowed_true",
+      "error": "ProtocolViolation",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": true,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "redacted_false",
+      "error": "ProtocolViolation",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": false,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "schema_version_2",
+      "error": "ProtocolViolation",
+      "report": {
+        "schemaVersion": 2,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "selected_tier_unknown",
+      "error": "CodecError",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier9",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "missing_required_key_guidance",
+      "error": "CodecError",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ]
+      }
+    },
+    {
+      "name": "rate_budget_null",
+      "error": "CodecError",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": null,
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "fact_target_not_redacted",
+      "error": "ProtocolViolation",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "192.168.1.20:35100",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "fact_target_full_peer_id",
+      "error": "ProtocolViolation",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:9515049071ed913149a80d3bb7891fcd4c6c1e3d14ad878939a80f9b9a91e08c",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "fact_elapsed_ms_negative",
+      "error": "ProtocolViolation",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": -1,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "fact_extra_key",
+      "error": "CodecError",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。",
+            "rootCause": "ap_isolation"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "rate_budget_max_pkt_per_sec_64",
+      "error": "ProtocolViolation",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 64,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "rate_budget_timeout_over_3000",
+      "error": "ProtocolViolation",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19T10:00:00Z",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3001
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "sampled_at_not_rfc3339",
+      "error": "ProtocolViolation",
+      "report": {
+        "schemaVersion": 1,
+        "sampledAtUtc": "2026-12-19 10:00:00",
+        "selectedTier": "Tier4Unreachable",
+        "connectionEstablished": false,
+        "rateBudget": {
+          "maxPktPerSec": 32,
+          "perAttemptTimeoutMs": 3000
+        },
+        "retentionStatus": "unknown",
+        "claimedRootCause": null,
+        "guessesAllowed": false,
+        "redacted": true,
+        "observedFacts": [
+          {
+            "tier": "Tier0Direct",
+            "target": "peer:95150490",
+            "protocol": "tcp+tls",
+            "outcome": "timeout",
+            "elapsedMs": 3000.5,
+            "detail": "本次发现未收到应答；手动单播建连成功。"
+          },
+          {
+            "tier": "Tier2PeerRelay",
+            "target": "peer:0f0e0d0c",
+            "protocol": "tcp",
+            "outcome": "connected",
+            "elapsedMs": 12,
+            "detail": "两终端直连超时、双方均可达第三节点。"
+          }
+        ],
+        "unknownItems": [
+          "无法区分是 AP 隔离、上游访问控制列表还是主机防火墙所致",
+          "对端进程运行状态与电源状态未知",
+          "校园网 IPv6 端到端可达性未知"
+        ],
+        "guidance": [
+          "打开 R3 诊断（事实与未知分列）",
+          "在授权探测范围内手动添加候选地址后重试"
+        ]
+      }
+    },
+    {
+      "name": "null_document",
+      "error": "CodecError",
+      "reportJson": "null"
+    },
+    {
+      "name": "not_an_object",
+      "error": "CodecError",
+      "reportJson": "[]"
+    },
+    {
+      "name": "truncated_json",
+      "error": "CodecError",
+      "reportJson": "{\"schemaVersion\":1,\"sampledAtUtc\":\"2026-12-19T10:00:00Z\""
+    }
+  ]
+}

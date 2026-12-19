@@ -1,0 +1,718 @@
+{
+  "schemaVersion": 1,
+  "frozen": "FROZEN (v1.1, 2026-12-20)",
+  "spec": "docs/specs/01-proto-v2-wire-and-ack.md#2",
+  "negotiatedVer": "0x0200",
+  "notes": [
+    "golden=true 的向量逐条取自规格 01 §13 金标准表；其余为 W3-Proto 自行补充的负向/边界向量。",
+    "正 向向量断言：FrameHeader 字段编码 == expect.hex，且 hex 解码后按六步次序校验得到相同字段。",
+    "负 向向量断言：RawFrameHeader::decode + FrameHeader::validate(协商值 0x0200) 的错误码 == expect.error。",
+    "input.hex 形态用于无法用字段表达的原始字节（如截断头）。"
+  ],
+  "vectors": [
+    {
+      "name": "control.transfer_req.len42",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0101",
+        "flags": "0x0000",
+        "len": 42
+      },
+      "expect": {
+        "hex": "0200010100000000002a"
+      }
+    },
+    {
+      "name": "control.hello.len0",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0001",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "hex": "02000001000000000000"
+      }
+    },
+    {
+      "name": "control.chat_msg.len_1mib",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0501",
+        "flags": "0x0000",
+        "len": 1048576
+      },
+      "expect": {
+        "hex": "02000501000000100000"
+      }
+    },
+    {
+      "name": "data.last_chunk.len56",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0201",
+        "flags": "0x0002",
+        "len": 56
+      },
+      "expect": {
+        "hex": "02000201000200000038"
+      }
+    },
+    {
+      "name": "data.zstd_last.len77",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0201",
+        "flags": "0x0003",
+        "len": 77
+      },
+      "expect": {
+        "hex": "0200020100030000004d"
+      }
+    },
+    {
+      "name": "probe.disco_ping.len_at_cap_1024",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0002",
+        "flags": "0x0000",
+        "len": 1024
+      },
+      "expect": {
+        "hex": "02000002000000000400"
+      }
+    },
+    {
+      "name": "relay.relay_ready.len_at_cap_4096",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0605",
+        "flags": "0x0000",
+        "len": 4096
+      },
+      "expect": {
+        "hex": "02000605000000001000"
+      }
+    },
+    {
+      "name": "control.cancel.len_at_cap_1mib",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0401",
+        "flags": "0x0000",
+        "len": 1048576
+      },
+      "expect": {
+        "hex": "02000401000000100000"
+      }
+    },
+    {
+      "name": "data.min_len_48",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0201",
+        "flags": "0x0000",
+        "len": 48
+      },
+      "expect": {
+        "hex": "02000201000000000030"
+      }
+    },
+    {
+      "name": "data.max_len_4mib_plus_48",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0201",
+        "flags": "0x0000",
+        "len": 4194352
+      },
+      "expect": {
+        "hex": "02000201000000400030"
+      }
+    },
+    {
+      "name": "hello.minor_version_lenient",
+      "golden": false,
+      "input": {
+        "ver": "0x02ff",
+        "type": "0x0001",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "hex": "02ff0001000000000000"
+      }
+    },
+    {
+      "name": "control.len_1mib_plus_1",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0101",
+        "flags": "0x0000",
+        "len": 1048577
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    },
+    {
+      "name": "flags.reserved_bit2",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0101",
+        "flags": "0x0004",
+        "len": 0
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "ver.unsupported",
+      "golden": true,
+      "input": {
+        "ver": "0x0300",
+        "type": "0x0101",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "UnsupportedVersion"
+      }
+    },
+    {
+      "name": "type.unassigned_ffff",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0xffff",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "data.len_47_below_subheader",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0201",
+        "flags": "0x0000",
+        "len": 47
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "data.len_over_max",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0201",
+        "flags": "0x0000",
+        "len": 4194353
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    },
+    {
+      "name": "control.flag_compressed_on_non_data",
+      "golden": true,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0101",
+        "flags": "0x0001",
+        "len": 0
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "type.zero_is_invalid",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0000",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0004",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0004",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0005",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0005",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0100",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0100",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0108",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0108",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0110",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0110",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0200",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0200",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0202",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0202",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0300",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0300",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0305",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0305",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0404",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0404",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0500",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0500",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0503",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0503",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0600",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0600",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0606",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0606",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_0700",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0700",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "type.reserved_1000",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x1000",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType"
+      }
+    },
+    {
+      "name": "ver.minor_mismatch_on_non_hello",
+      "golden": false,
+      "input": {
+        "ver": "0x0201",
+        "type": "0x0101",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "UnsupportedVersion"
+      }
+    },
+    {
+      "name": "ver.hello_major_unsupported",
+      "golden": false,
+      "input": {
+        "ver": "0x0300",
+        "type": "0x0001",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "UnsupportedVersion"
+      }
+    },
+    {
+      "name": "ver.hello_minor_lenient_only_for_hello",
+      "golden": false,
+      "input": {
+        "ver": "0x0205",
+        "type": "0x0002",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "UnsupportedVersion"
+      }
+    },
+    {
+      "name": "flags.reserved_bit15",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0101",
+        "flags": "0x8000",
+        "len": 0
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "flags.last_chunk_on_control",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0101",
+        "flags": "0x0002",
+        "len": 0
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "flags.both_on_control",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0101",
+        "flags": "0x0003",
+        "len": 0
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "flags.reserved_mask_fffc",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0201",
+        "flags": "0xfffc",
+        "len": 56
+      },
+      "expect": {
+        "error": "ProtocolViolation"
+      }
+    },
+    {
+      "name": "order.ver_before_type",
+      "golden": false,
+      "input": {
+        "ver": "0x0300",
+        "type": "0xffff",
+        "flags": "0x0000",
+        "len": 0
+      },
+      "expect": {
+        "error": "UnsupportedVersion",
+        "note": "步骤 2 先于步骤 3"
+      }
+    },
+    {
+      "name": "order.type_before_flags",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0xffff",
+        "flags": "0x0004",
+        "len": 0
+      },
+      "expect": {
+        "error": "InvalidMsgType",
+        "note": "步骤 3 先于步骤 4"
+      }
+    },
+    {
+      "name": "order.flags_before_len",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0101",
+        "flags": "0x0001",
+        "len": 1048577
+      },
+      "expect": {
+        "error": "ProtocolViolation",
+        "note": "步骤 4 先于步骤 5"
+      }
+    },
+    {
+      "name": "order.len_before_data_min",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0201",
+        "flags": "0x0000",
+        "len": 4194353
+      },
+      "expect": {
+        "error": "PayloadTooLarge",
+        "note": "超上限先于 <48"
+      }
+    },
+    {
+      "name": "len.hello_1025",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0001",
+        "flags": "0x0000",
+        "len": 1025
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    },
+    {
+      "name": "len.disco_pong_1025",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0003",
+        "flags": "0x0000",
+        "len": 1025
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    },
+    {
+      "name": "len.relay_invite_4097",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0603",
+        "flags": "0x0000",
+        "len": 4097
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    },
+    {
+      "name": "len.relay_join_4097",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0604",
+        "flags": "0x0000",
+        "len": 4097
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    },
+    {
+      "name": "len.relay_ready_4097",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0605",
+        "flags": "0x0000",
+        "len": 4097
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    },
+    {
+      "name": "len.u32_max_control",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0101",
+        "flags": "0x0000",
+        "len": 4294967295
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    },
+    {
+      "name": "len.u32_max_data",
+      "golden": false,
+      "input": {
+        "ver": "0x0200",
+        "type": "0x0201",
+        "flags": "0x0002",
+        "len": 4294967295
+      },
+      "expect": {
+        "error": "PayloadTooLarge"
+      }
+    },
+    {
+      "name": "header.truncated_9_bytes",
+      "golden": true,
+      "input": {
+        "hex": "020001010000000000"
+      },
+      "expect": {
+        "error": "BadFrameHeader",
+        "note": "规格 §13：仅不足 10 B 即流失同步"
+      }
+    }
+  ]
+}

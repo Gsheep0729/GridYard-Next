@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "gridyard-storage"
+description = "GridYard SQLite 历史库（rusqlite bundled WAL FIFO 单写 Actor）、trust_pins.json 物理隔离信任库与零秘密备份导出"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gridyard-fs-atomic = { workspace = true }
+rusqlite = { workspace = true }
+tokio = { workspace = true }
+ring = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
+# 说明：DEC-020 的 replace_owned_state_file 调用豁免不在此处覆写（Cargo 禁止成员覆写 workspace.lints），
+# 而是在 src 内唯一合法调用点显式 #[allow(clippy::disallowed_methods, reason = "DEC-020 …")]。

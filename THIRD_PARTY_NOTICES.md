@@ -1,11 +1,14 @@
 # 许可证与第三方组件合规声明（THIRD_PARTY_NOTICES）
 
+- **文档版本**：v1.3（2026-12-20，`T-010` 补登核心离线依赖与 `ring = "=0.17.14"` 钉死）
+
 ## 1. 自有原创代码许可与第三方许可边界
 
 - **GridYard-Next 原创源代码**：采用 **`MIT OR Apache-2.0`** 双重开源许可（见根目录 [LICENSE-MIT](LICENSE-MIT) 与 [LICENSE-APACHE](LICENSE-APACHE)），任何人可依二者之一使用、修改和再分发本项目自有源码。
 - **第三方组件与运行环境（`DEC-009` / `DEC-014` 2026-12-19 澄清）**：根许可证**不能重新授权或覆盖上游第三方版权**。本项目**严禁静态链接或 vendored 的 GPL/AGPL/LGPL 组件**；系统动态运行库与随包合规声明如下：
   - **Linux 系统动态库（LGPL）**：`libwebkit2gtk-4.1` / WebKit（见 <https://webkit.org/licensing-webkit/>）与 `libayatana-appindicator3` 等系统动态链接库按 `DEC-009` 履行随包声明义务；
-  - **`rusqlite` bundled SQLite**：内嵌 SQLite 源码属公有领域（Public Domain）；
+  - **`rusqlite` bundled SQLite**：内嵌 SQLite 源码属公有领域（Public Domain）；`T-010` 实际引入 `rusqlite = "=0.44.0"`（`MIT`）与 `libsqlite3-sys 0.41.0`（`MIT`，内嵌 SQLite `3.55.0`），并经隔离拉取 `cc 1.15.0`、`fallible-iterator 0.3.0`、`fallible-streaming-iterator 0.1.9`、`hashlink 0.12.3`、`rsqlite-vfs 0.2.0`、`sqlite-wasm-rs 0.7.1`、`vcpkg 0.2.15`（全部 `cargo-deny check licenses` 通过，`unapproved = 0`）；
+  - **加密与系统原语核心依赖（`T-010`）**：`ring = "=0.17.14"`（`Apache-2.0 AND ISC`，钉死见 `DEC-022`）、`libc 0.2.191`（`MIT OR Apache-2.0`）、`windows-sys = "=0.61.2"`（`MIT OR Apache-2.0`，Windows 目标，与 `tokio` 钉死同版；`ring` 在 `aarch64-pc-windows-*` 另间接依赖 `windows-sys 0.52.0`）、`blake3 1.8.x`（`CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception`）、`zstd 0.13.x`（`MIT`）；
   - **Windows WebView2 / macOS WKWebView**：受各自操作系统/SDK 分发条款约束；
   - **若触发逃生舱切换为 Electron**：须同步补齐 Electron 及内置 Chromium / ffmpeg（LGPL 动态库）全部上游许可与随包通知义务；
   - **Rust / npm 传递依赖**：受各包 `MIT`、`Apache-2.0`、`BSD-2/3-Clause`、`ISC`、`MPL-2.0`（`DEC-014` 未修改文件）、`Unicode-3.0` 等上游条款约束。

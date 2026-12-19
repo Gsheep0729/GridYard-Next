@@ -108,3 +108,14 @@
 1. `docs/handoffs/T-010-handoff.md`（≤160 行）：四波次矩阵、子智能体清单与模型自报/一致确认、清理前后磁盘空间与保留目录核验、各命令真实退出码、`tests/e2e-oracle/README.md` 新 SHA-256、`windows-sys` 钉死版本号、`cargo-deny` 结果、2 轨审计结论与诚实未覆盖项（明确注明 macOS/Windows `fs-atomic` 仅 compile-guarded/未实机运行）。
 2. 仅更新 `docs/STATUS.md` 顶部写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。
+
+---
+
+## 8. 总架构师验收评语（2026-12-20）
+
+- **验收结论**：**`Accepted & Merged`**（合入 `main` 并归档；完整证据见 [T-010-handoff.md](../../handoffs/T-010-handoff.md) §9）。
+- **独立核验**：
+  - 6/6 `P0-SETUP.py BASELINES` SHA-256 与盘上文件精确一致；`tests/e2e-oracle/README.md` v1.4 原行零删除（`ORACLE_ZERO_DELETIONS`）；`docs/specs/` 5 文件均 `FROZEN (v1.1, 2026-12-20)` 且零 `TBD`/待冻结/待定；
+  - 独立复跑 `fmt` / `clippy` / `clippy --features audit-guard` / `cargo test`（**`229 passed / 0 failed`**，`fs-atomic 58`、`proto 98`、`storage 73`）/ `fs-atomic audit-guard`（`58 passed`）/ `cargo-deny licenses ok` / 零 GUI 依赖树 / `node --test 82/82` 全部 `exit 0`；
+  - `unsafe` 严格隔离在 `crates/gridyard-fs-atomic/`，`fs::rename` 全仓恰 `1` 处（`replace_owned_state_file`）；`target/phase0/` 全部保留目录完好，磁盘可用 `161 GiB`；`R2-M1` / `R2-m1..m3` 源码逐条核验闭环。
+- **诚实备注与下一棒**：macOS/Windows 分支仍仅 compile-guarded；`crates/gridyard-proto/src/lib.rs:3` 注释仍写 `v1.0`（留后续顺手更新）；立即签发 **`T-011`**（100% 离线，零新依赖）完成 `Phase 1-α` 剩余 3 核心 crate：`gridyard-net`（T0+T2+T4）、`gridyard-web-portal`、`gridyard-core`。

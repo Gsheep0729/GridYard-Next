@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# clippy 配置（与根 Cargo.toml 的 [workspace.lints] 配套）。
+
+# unwrap_used / expect_used / panic 仅在测试代码（#[test] 函数或 #[cfg(test)] 模块）中放行；
+# 集成测试文件（tests/*.rs）中的辅助函数需在文件顶部显式 #![allow(...)]。
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
+# DEC-020 / DEC-022：replace_owned_state_file 仅限应用数据目录自有状态文件
+# （trust_pins.json / secrets.json / compat-publish.journal / *.part.meta），严禁用于用户发布目标；
+# 合法调用方为 gridyard-storage 与 gridyard-fs-atomic::compat_journal（仅原子 clear()），调用点须显式
+# #[allow(clippy::disallowed_methods, reason = "DEC-020/DEC-022 …")]（workspace 级 lint 级别为 deny）。
+disallowed-methods = [
+    { path = "gridyard_fs_atomic::replace_owned_state_file", reason = "DEC-020/DEC-022：仅限应用数据目录自有状态文件，严禁用于用户发布目标" },
+]

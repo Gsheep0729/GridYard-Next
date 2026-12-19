@@ -1,10 +1,32 @@
-# Batch 2 冻结规格区（Locked Pending Phase 0 Pass）
+# Batch 2 冻结规格区（`docs/specs/`）
 
-> **状态**：**未解锁（Locked Pending Phase 0 Pass）**。  
-> 在 [../phase0/phase0-verification-and-survey.md](../phase0/phase0-verification-and-survey.md) 全部门控状态转为 **`Pass`** 并取得用户明确开工批复前，**任何执行代理不得擅自虚构、冻结或实施 Batch 2 业务卡**。
+> **状态**：**`FROZEN (v1.1, 2026-12-20)`** —— 按 `DEC-017` 分级解锁，本目录自 `Phase 1-α` 起为首批核心 crate 的**唯一实现依据**与独立黑盒验收 Oracle 的对齐基准（v1.1 已合入 `DEC-022` 与 Wave 4 全部审计勘误 `F1`–`F4`、`M1`–`M11`）。
 
-## 解锁后将在此目录产出的 3 份冻结文档
+## 1. 冻结文档索引
 
-1. **`SPEC-01-protocol-v2.md`** — 《GridYard 协议 v2 与状态机冻结规格书》：结合 P0-A 校园实网摸底校准 Tier 0–4 权重，冻结全部线帧字节布局、错误码表、不可变流代次绑定、断点续传状态矩阵、双角色票据与优雅停机时序。
-2. **`SPEC-02-phase1-work-packages.md`** — 《Phase 1 分卡实施计划（Work Packages）》：按 crate 与模块拆分为原子级任务卡（前置依赖、改动范围、禁改区、自测门与完成定义），直接用于驱动执行模型有序开发。
-3. **`SPEC-03-e2e-oracle-spec.md`** — 《独立黑盒验收边界与故障注入手册》：把 [../../tests/e2e-oracle/README.md](../../tests/e2e-oracle/README.md) 中的 10 项破坏性用例细化为精确输入、故障注入点、预期产物与定量阈值。
+| 文档 | 范围 | 主要消费者 |
+| :--- | :--- | :--- |
+| [01-proto-v2-wire-and-ack.md](01-proto-v2-wire-and-ack.md) | 协议 v2 `10 B` 帧头、`31 B` `GYS2` 流头与两级 `generation`、完整 `MsgType` 码表、`Hello` 协商与 JSON 契约、数据帧/块/两级哈希/`zstd`、防复活四条不变量、四阶段 ACK 状态机、部分失败保留与群发隔离、续传与半成品生命周期、Tier 0–4 与 `DEC-016` 端点守卫、共享 JSON 夹具与金标准向量 | `gridyard-proto`、`gridyard-net`、`gridyard-core`、`gridyard-server` |
+| [02-error-codes-and-trust-states.md](02-error-codes-and-trust-states.md) | 全仓 53 个规范错误码、`error_catalog.ts` 映射、分层定名、四态信任状态机、`DEC-019` 6 位 SAS 配对、`DiskPublishUnsupportedFs` fail-closed 契约、R3 诊断 JSON Schema、错误码与诊断夹具 | 全部 crate、`apps/web-ui` |
+| [03-storage-sqlite-and-backup.md](03-storage-sqlite-and-backup.md) | `rusqlite` bundled 与 PRAGMA、FIFO 单写 Actor、应用数据目录布局、核心表 DDL 与迁移、封闭键集 `app_preferences`、损坏库三元组隔离、`trust_pins.json` 隔离、业务备份白名单、`gridyard-fs-atomic` 契约（`DEC-020`）、单实例锁、四阶段停机 | `gridyard-storage`、`gridyard-fs-atomic`、`gridyard-core`、`gridyard-web-portal` |
+| [04-web-portal-security-and-phase1-cards.md](04-web-portal-security-and-phase1-cards.md) | `gridyard-web-portal` 安全基线（`DEC-006`/`DEC-019`）、分级 `Sec-Fetch-Site` 矩阵、HTTP 兼容档、`M3A-HTTP-TE-CL-001`、前端/IPC 边界（`DEC-021`）、`WP-01`–`WP-09` 分级派单卡、分级开工门禁 | `gridyard-web-portal`、`apps/web-ui`、`apps/desktop-tauri`、总架构师派单 |
+
+- 四份文档相互引用的常量（块长、上限、错误码、时限）同值；冲突时以 `AGENTS.md` → `DECISION-REGISTER.md` → `ADR-001` → 本目录的顺序取高者，并立即登记修正。
+- 每份文档末尾的「阶段归属与解锁条件表」集中列出归后续阶段的事项及其解锁条件；这些条目不是未决项，在解锁前不得擅自实施。
+
+## 2. 相对旧 README 的变更
+
+- 旧 README 预告的 `SPEC-01-protocol-v2.md`、`SPEC-02-phase1-work-packages.md`、`SPEC-03-e2e-oracle-spec.md` 不再使用。现冻结为四份 `01..04`：旧 `SPEC-01` 升格为 `01` 与 `02`；旧 `SPEC-02`（分卡实施计划）并入 `04` §3–§4 并按 `DEC-017` 重排阶段归属。
+- 旧 `SPEC-03`（Oracle 细化手册）不在本目录产出：[../../tests/e2e-oracle/README.md](../../tests/e2e-oracle/README.md) 归**独立验收代理维护**，以本套冻结规格为对齐基准，严禁实现代理修改或削弱其断言。
+- 旧 README 的“Phase 0 全部门控 `Pass` 方可解锁”前提已由 `DEC-017` 分级解锁取代。
+
+## 3. 历史预稿与收据
+
+- [../handoffs/spec-drafts/](../handoffs/spec-drafts/) 为**只读历史预稿**，其全部未决项已在本次升格中收口；预稿不再维护，不得作为实现依据。
+- `docs/phase0/workspace/prototypes/` 的原型收据只沿用语义结论；`m1`/`m3b`/`m4`/`m8` 基于已被终稿推翻的帧/流头布局或块长，字节级行为以 `01` §13 金标准向量与重跑 Oracle 为准。
+
+## 4. 变更控制
+
+1. 任何需求口径、线协议字段、错误码、存储结构、安全参数或派单阶段的变更，必须**先在 [../decisions/DECISION-REGISTER.md](../decisions/DECISION-REGISTER.md) 登记并取得用户确认**，再修订对应规格并递增版本（`v1.1`、`v2.0` …）。
+2. 执行代理严禁为“凑绿”修改本目录；`tests/e2e-oracle/README.md` 由独立验收代理在规格变更后同步，禁止削弱既有安全断言。
+3. 修订时须同步更新受影响的其他冻结文档与共享 JSON 夹具（`crates/gridyard-proto/tests/fixtures/`），保持常量同值。
