@@ -1,6 +1,6 @@
 # GridYard-Next 夜间主控 + 子智能体编排规程（OVERNIGHT-ORCHESTRATOR）
 
-> 本文件依据 `DEC-015` 设立，配套 [T-004](active/T-004-conn-engine-web-hardening-and-batch2-prep.md)（`/teamwork` 4 阶段多智能体版），供**单个夜间主控 Agent（Coordinator）**按路线图自动推进已签发工作包，免去负责人夜间反复复制粘贴提示词。**严禁突破 Phase 0 退出硬门**（未获跨端/真机/校园实网 `Pass` 与负责人开工批复前，绝不解锁 `docs/specs/` 或触碰 `crates/`、`apps/`、`tests/e2e-oracle/`）。
+> **时效说明（2026-12-20）**：本文件为配套历史任务卡 [T-004](archive/T-004-conn-engine-web-hardening-and-batch2-prep.md) 的归档规程。**自 `T-011` 起，不再强制子智能体与主对话模型一致或限制派发方式/并发数**——各任务卡可按所在 harness 自由编排（仅保留“同一文件单写入者”与“直接核查磁盘实证”原则）。
 
 ---
 

@@ -19,11 +19,11 @@
 
 ---
 
-## 2. 分支、离线铁律、模型一致性与工程红线
+## 2. 分支、离线铁律与工程红线
 
-1. **分支与禁提交红线**：仅主控从 `main` 创建并切换到 `feat/t011-phase1a-net-web-portal-and-core`；**严禁改动 `main`，严禁执行 `git commit / push / merge`**，严禁修改 `docs/tasks/` 正文。
+1. **分支与禁提交红线**：从 `main` 创建并切换到 `feat/t011-phase1a-net-web-portal-and-core`；**严禁改动 `main`，严禁执行 `git commit / push / merge`**，严禁修改 `docs/tasks/` 正文。
 2. **100% 离线与零新依赖铁律**：**全程强制 `--offline`（严禁联网、严禁修改 `~/.cargo`）**。已核实 `target/phase0/cargo-home`（523 `.crate`）已缓存全部所需 crate：`axum 0.8.8`、`http 1.6.0`、`http-body-util 0.1.5`、`tower 0.5.3`、`rcgen 0.13.2`、`rustls 0.23.46`、`tokio-rustls 0.26.6`、`tokio-tungstenite 0.28.0`、`yamux 0.13.10`、`tokio-util 0.7.20`、`futures 0.3.34`、`socket2 0.6.7`、`rand 0.9.5`、`uuid 1.29.3`、`tracing 0.1.45`、`ring = "=0.17.14"`、`blake3 1.8`、`zstd 0.13`、`serde`/`serde_json`/`thiserror`/`tokio`；如遇 `cargo` 离线缺失某可选子 feature，用现有已缓存 crate 实现，**严禁联网拉包！**
-3. **模型一致性铁律**：所有子智能体（含审计代理）**必须使用与主控完全相同的模型**（宿主支持时显式传 `Model: "inherit"`；原生 `Agent` 无参数时首行自报系统模型名并登记于交接）。控制并发 ≤ 2（规避宿主并发上限与流中断）。
+3. **编排与子智能体无硬限制**：不写死子智能体派发方式、数量、并发上限或模型选择——请按当前运行 harness 的能力与成本策略自由选择单代理串行或多代理并行，**不强制要求子智能体与主对话模型一致**。只需守住“同一模块/文件同一时刻单写入者”与收尾时如实核对磁盘证据与命令退出码。
 4. **硬性安全与并发红线**：
    - 3 个新 crate 顶层一律声明 **`#![forbid(unsafe_code)]`**，继承 `[workspace.lints]`（禁 `unwrap_used`/`expect_used`/`panic`/`todo`/`unimplemented`/`exit`）；
    - **`replace_owned_state_file()` 授权扩展（`DEC-020`）**：仅额外允许 `crates/gridyard-web-portal` 在 `<app_data_dir>` 内持久化 `secrets.json` 与 `web-portal/tls-key.pem` 时调用（须带 `#[allow(clippy::disallowed_methods, reason = "DEC-020 …")]`），严禁用于任何用户发布目标；
@@ -59,11 +59,11 @@
 
 ## 5. 四波次实施清单
 
-1. **Wave 1 — Workspace 扩容与跨 crate 边界定稿（主控）**：
+1. **Wave 1 — Workspace 扩容与跨 crate 边界定稿**：
    - 更新根 `Cargo.toml` 纳入 `gridyard-net` / `gridyard-web-portal` / `gridyard-core` 并声明所需已缓存依赖（`--offline` 验证解析零缺包，保留 `deny.toml` 零 `MPL-2.0`）；
    - 创建 3 个最小 crate 骨架（均 `#![forbid(unsafe_code)]`）及清晰公共 trait/DTO 边界注释（`TransportStream`、`RelayTicket`、`PortalConfig`、`PortalHandle`、`CoreCommand`/`CoreEvent`、`RedactingLogSink`），`cargo check --workspace --offline` 通过；
    - 写入 Wave 1 检查点至 `T-011-handoff.md`。
-2. **Wave 2 — 并行构建 `WP-04` `gridyard-net` 与 `WP-05` `gridyard-web-portal`（写集零重叠）**：
+2. **Wave 2 — 构建 `WP-04` `gridyard-net` 与 `WP-05` `gridyard-web-portal`（写集零重叠，可并行或按序）**：
    - **`W2-Net`（`crates/gridyard-net/`）**：
      - `rustls 0.23` RFC 7250 Ed25519 RPK 双向认证（错公钥在握手期零业务字节被拒，导出 `export_keying_material` 供 `gridyard-proto` SAS 派生）；
      - `yamux 0.13` 多流复用（`GYS2` `31 B` 流头绑定、`FileData` 传输代次、`Control`/`Chat` 连接代次、`10 B` 帧头先检 `Len` 再分配、严格 `D06` `Hello` 协商）；
@@ -90,8 +90,8 @@
    - **四阶段有序停机**：停止新接入（含停止 Web 监听）→ 网络/传输任务 `≤ 2 s` 有界汇合（`TaskTracker`）→ 存储 FIFO 排空提交 → 释放句柄，0 孤儿任务；
    - **端到端 Rust 集成验收套件**（映射 `tests/e2e-oracle/README.md` #1–#10 核心层断言：注记真实浏览器与 Win/macOS 实机留后续门禁）。
    - 写入 Wave 3 检查点至 `T-011-handoff.md`。
-4. **Wave 4 — 全量离线门禁 + 2 轨独立只读审计 → 硬门停机**：
-   - 主控串行执行（隔离 `CARGO_HOME`、`CARGO_TARGET_DIR=target/p1`、全程 `--offline`）：
+4. **Wave 4 — 全量离线门禁 + 两维度只读复审 → 硬门停机**：
+   - 串行执行（隔离 `CARGO_HOME`、`CARGO_TARGET_DIR=target/p1`、全程 `--offline`）：
      1. `cargo fmt --all -- --check`
      2. `cargo clippy --workspace --all-targets --offline -- -D warnings`
      3. `cargo clippy -p gridyard-fs-atomic --features audit-guard --all-targets --offline -- -D warnings`（及 `gridyard-net` 若含 `audit-guard`）
@@ -101,9 +101,9 @@
      7. `grep` 核验 `unsafe` 仅在 `crates/gridyard-fs-atomic/`、`fs::rename` 仅在 `replace_owned_state_file`、`replace_owned_state_file` 仅合法调用点
      8. `node --test docs/phase0/workspace/prototypes/ui-design-system-lab/tests/*.test.mjs`（确认 `82/82` 未退化）
      9. `P0-SETUP` 只读核查 6/6 基线 SHA-256 零变动；
-   - 派发 2 轨独立只读审计（全员同模型，≤ 2 并发）：
-     - **`Security-Net-Portal-Auditor-T011`**：审查 RPK 校验、TLS HoL、`M3A-HTTP-TE-CL-001`、PIN 锁/轮换/15m+12h、`Sec-Fetch-Site`、`/compat` 10m 隔离、`replace_owned_state_file` 越界、SAS 3 错冷却、日志脱敏、Peer Relay 零落盘与端点 `DEC-016`、`zstd` 防炸弹、零公网出口、`select!` 取消安全；
-     - **`Arch-Spec-Auditor-T011`**：审查 `docs/specs/` v1.1 一致性、核壳解耦、零 GUI/禁入 crate、12 选 10 隔离、四阶段停机、R3 诚实性、只读禁区零改动、测试无弱化或 `#[ignore]` 凑绿；
+   - 完成两维度只读审查（可按当前 harness 自由派发独立子代理或执行结构化自审，不限制模型与并发）：
+     - **安全与网络门户审查**：审查 RPK 校验、TLS HoL、`M3A-HTTP-TE-CL-001`、PIN 锁/轮换/15m+12h、`Sec-Fetch-Site`、`/compat` 10m 隔离、`replace_owned_state_file` 越界、SAS 3 错冷却、日志脱敏、Peer Relay 零落盘与端点 `DEC-016`、`zstd` 防炸弹、零公网出口、`select!` 取消安全；
+     - **架构与规格审查**：审查 `docs/specs/` v1.1 一致性、核壳解耦、零 GUI/禁入 crate、12 选 10 隔离、四阶段停机、R3 诚实性、只读禁区零改动、测试无弱化或 `#[ignore]` 凑绿；
    - 收敛至 0 `BLOCKING` / 0 未修 `MAJOR` 后定稿 `docs/handoffs/T-011-handoff.md` 并更新 `docs/STATUS.md`，停手汇报。
 
 ---
@@ -111,13 +111,13 @@
 ## 6. 量化验收标准与诚实五态
 
 - **Wave 1–3**：6 个核心 Rust crate（`proto`/`fs-atomic`/`storage`/`net`/`web-portal`/`core`）全部离线编译通过、零警告、零 `#![ignore]` 凑绿；既有 `229` 测试零退化。
-- **Wave 4**：`fmt`/`clippy`/`clippy audit-guard`/`cargo test --offline`/`cargo-deny`/`zero GUI deps`/`unsafe` 边界/`node --test 82/82` 全部 `exit 0`；6/6 核心基线 SHA-256 零变动；2 轨独立审计 0 `BLOCKING`；零残留后台进程。
+- **Wave 4**：`fmt`/`clippy`/`clippy audit-guard`/`cargo test --offline`/`cargo-deny`/`zero GUI deps`/`unsafe` 边界/`node --test 82/82` 全部 `exit 0`；6/6 核心基线 SHA-256 零变动；两维度只读审查 0 `BLOCKING`；零残留后台进程。
 - **诚实未覆盖声明（必须在交接单列明）**：真实手机/桌面浏览器 UI 联调（归 `WP-08` `Phase 1-β`）、Tauri 壳与 React 19 前端（待 `P0-B2` + npm 离线缓存 + `tsc 7.0.2` 兼容核验）、macOS/Windows 实机与 `P0-A` 校园实网、`T3` `gridyard-server`（Phase 1.5）、`T1`/`quinn`/`mdns-sd`/`keyring`/`spake2`（Phase 2）、3 GB 真磁盘长跑压测（若仅跑百 MiB 级自动化测例须如实注明字节量级）。
 
 ---
 
 ## 7. 交接契约
 
-1. `docs/handoffs/T-011-handoff.md`（≤160 行）：四波次矩阵、子智能体清单与模型自报、6 crate 测试计数明细、各门禁真实退出码、3 进程中继/流式上传 RSS/清理耗时/停机排空实测指标、2 轨审计结论与诚实未覆盖项。
+1. `docs/handoffs/T-011-handoff.md`（≤160 行）：四波次矩阵、执行方式与分工摘要（若派发了子代理则简列角色，无模型一致性硬要求）、6 crate 测试计数明细、各门禁真实退出码、3 进程中继/流式上传 RSS/清理耗时/停机排空实测指标、两维度审查结论与诚实未覆盖项。
 2. 仅更新 `docs/STATUS.md` 顶部写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。

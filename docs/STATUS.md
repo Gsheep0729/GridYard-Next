@@ -2,7 +2,7 @@
 
 - **最后更新**：2026-12-20
 - **当前阶段**：`Phase 1-α 进行中（T-010 首批 3 crate 已合入 main；T-011 推进 net / web-portal / core）`
-- **活跃单写入者**：空闲（**`T-010` 已验收归档并合入 `main`**：229/229 Rust 测试 + `cargo-deny` + 两轨审计 `0 BLOCKING / 0 MAJOR`；待主控按 **`T-011`** 100% 离线零新依赖完成 `gridyard-net` / `gridyard-web-portal` / `gridyard-core`）
+- **活跃单写入者**：空闲（**`T-010` 已验收归档并合入 `main`**：229/229 Rust 测试 + `cargo-deny` + 两轨审计 `0 BLOCKING / 0 MAJOR`；待按 **`T-011`** 100% 离线零新依赖完成 `gridyard-net` / `gridyard-web-portal` / `gridyard-core`）
 - **当前活跃任务卡**：[T-011-phase1a-net-web-portal-and-core.md](tasks/active/T-011-phase1a-net-web-portal-and-core.md)（`Phase 1-α` 收官卡，100% 离线零新依赖，4 波次版）
 - **桌面宿主选择**：`Tauri 2`（`OPEN-02` 量化 Pivot 阈值已锁定；Linux 默认 `WEBKIT_DISABLE_DMABUF_RENDERER=1` + `solid` 材质；Linux+Win 先 GA，macOS 1.x 跟进）
 - **Web 门户决策**：`DEC-019`（默认 HTTPS + 持久化私钥 + 分级指纹 `16+16`/未核验诚实标注 + `256-bit` Token + `15m`/`12h` 上限；HTTP 兼容档限 `10 min` 禁沿用 PIN；iOS 优先引导未核验 HTTPS）
