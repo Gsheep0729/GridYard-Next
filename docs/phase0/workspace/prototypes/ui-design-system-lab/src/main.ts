@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Entry point for GridYard-Next offline UI design system & motion lab.
 
+import {
+  closeModal,
+  createModalState,
+  openModal,
+  type ModalState,
+} from "./components/modal_sheet.js";
+import { getPinRemainingSeconds, isPinLocked } from "./components/pin_input.js";
 import { NAV_ITEMS, type MaterialTier, type ViewId } from "./data.js";
 import {
   applyCountdownRingAngles,
@@ -9,6 +16,7 @@ import {
   el,
   handleFocusTrapKeydown,
   showToast,
+  syncToastView,
 } from "./dom.js";
 import { createIcon } from "./icons.js";
 import {
@@ -43,9 +51,14 @@ const settingsImeGuard = createImeGuard();
 const pinImeGuard = createImeGuard();
 
 let lastTriggerEl: HTMLElement | null = null;
+let modalState: ModalState = createModalState();
 let countdownTimerId: number | null = null;
 let tabEnterPending = false;
 let tabEnterTimerId: number | null = null;
+let lastRenderedView: ViewId = state.activeView;
+let wasNarrowViewport = false;
+
+const H_SCROLL_SELECTOR = ".nav-tablist, .topbar-controls, .segmented-strip, .segmented-inline";
 
 function isMotionAllowed(): boolean {
   return !state.reducedMotion && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -61,6 +74,109 @@ function getViewportLabel(): string {
 
 function isNarrowViewport(): boolean {
   return state.viewport === "mobile" || window.innerWidth <= 760;
+}
+
+function syncHorizontalScrollHints(container: HTMLElement): void {
+  const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+  const hasLeft = maxScroll > 2 && container.scrollLeft > 2;
+  const hasRight = maxScroll > 2 && container.scrollLeft < maxScroll - 2;
+  container.setAttribute("data-scroll-left", hasLeft ? "true" : "false");
+  container.setAttribute("data-scroll-right", hasRight ? "true" : "false");
+}
+
+function syncAllHorizontalScrollHints(): void {
+  for (const node of document.querySelectorAll(H_SCROLL_SELECTOR)) {
+    if (node instanceof HTMLElement) {
+      syncHorizontalScrollHints(node);
+    }
+  }
+}
+
+function bindHorizontalScrollStrip(container: HTMLElement): void {
+  container.addEventListener(
+    "scroll",
+    () => {
+      syncHorizontalScrollHints(container);
+    },
+    { passive: true },
+  );
+  container.addEventListener("focusin", (ev) => {
+    if (!isNarrowViewport() || !(ev.target instanceof HTMLElement)) {
+      return;
+    }
+    const maxScroll = container.scrollWidth - container.clientWidth;
+    if (maxScroll <= 2) {
+      return;
+    }
+    const cRect = container.getBoundingClientRect();
+    const tRect = ev.target.getBoundingClientRect();
+    const fadeMargin = 24;
+    if (tRect.left < cRect.left + fadeMargin || tRect.right > cRect.right - fadeMargin) {
+      if (typeof ev.target.scrollIntoView === "function") {
+        ev.target.scrollIntoView({
+          behavior: isMotionAllowed() ? "smooth" : "auto",
+          block: "nearest",
+          inline: "center",
+        });
+      }
+    }
+  });
+  syncHorizontalScrollHints(container);
+}
+
+function centerActiveNavTab(behavior?: ScrollBehavior): void {
+  if (!isNarrowViewport()) {
+    return;
+  }
+  const activeTab = document.querySelector(".nav-tablist .nav-tab.is-selected");
+  if (activeTab instanceof HTMLElement && typeof activeTab.scrollIntoView === "function") {
+    activeTab.scrollIntoView({
+      behavior: behavior ?? (isMotionAllowed() ? "smooth" : "auto"),
+      block: "nearest",
+      inline: "center",
+    });
+    window.requestAnimationFrame(syncAllHorizontalScrollHints);
+  }
+}
+
+function centerActiveSegmentButtons(behavior: ScrollBehavior = "auto"): void {
+  if (!isNarrowViewport()) {
+    return;
+  }
+  const fadeMargin = 24;
+  for (const strip of document.querySelectorAll(".segmented-strip, .segmented-inline")) {
+    if (!(strip instanceof HTMLElement)) {
+      continue;
+    }
+    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    if (maxScroll <= 2) {
+      continue;
+    }
+    const activeBtn = strip.querySelector(".seg-btn.is-active");
+    if (!(activeBtn instanceof HTMLElement)) {
+      continue;
+    }
+    const sRect = strip.getBoundingClientRect();
+    const bRect = activeBtn.getBoundingClientRect();
+    if (sRect.width === 0 || bRect.width === 0) {
+      continue;
+    }
+    const clippedLeft = bRect.left < sRect.left + fadeMargin;
+    const clippedRight = bRect.right > sRect.right - fadeMargin;
+    if (!clippedLeft && !clippedRight) {
+      continue;
+    }
+    const delta = bRect.left - sRect.left - (sRect.width - bRect.width) / 2;
+    const targetLeft = Math.max(0, Math.min(maxScroll, strip.scrollLeft + delta));
+    if (Math.abs(targetLeft - strip.scrollLeft) > 1) {
+      if (behavior === "auto" || typeof strip.scrollTo !== "function") {
+        strip.scrollLeft = targetLeft;
+      } else {
+        strip.scrollTo({ left: targetLeft, behavior });
+      }
+      syncHorizontalScrollHints(strip);
+    }
+  }
 }
 
 function applyRootAttrs(): void {
@@ -88,8 +204,16 @@ function syncCountdownTick(): void {
     stopCountdownTimer();
     return;
   }
-  const remainingMs = state.pinLockedUntilMs - performance.now();
-  if (remainingMs <= 0) {
+  const nowMs = performance.now();
+  const pinSnapshot = {
+    digits: state.pinDigits,
+    failedAttempts: state.pinAttemptsUsed,
+    lockedUntilMs: state.pinLockedUntilMs,
+    lockNonce: state.pinShakeNonce,
+    lastError: "locked" as const,
+    verified: false,
+  };
+  if (!isPinLocked(pinSnapshot, nowMs)) {
     state.pinLockedUntilMs = null;
     state.pinAttemptsUsed = 0;
     state.pinUnlockWallTime = "";
@@ -99,7 +223,8 @@ function syncCountdownTick(): void {
     rerender();
     return;
   }
-  const sec = Math.ceil(remainingMs / 1000);
+  const remainingMs = Math.max(0, state.pinLockedUntilMs - nowMs);
+  const sec = getPinRemainingSeconds(pinSnapshot, nowMs);
   const ring = document.getElementById("pin-countdown-ring");
   const secEl = document.getElementById("pin-lock-seconds");
   const copyEl = document.getElementById("pin-lock-copy");
@@ -135,6 +260,7 @@ const callbacks: ViewCallbacks = {
   applyRootAttrs,
   switchView(view: ViewId, focusTab = false): void {
     const changed = state.activeView !== view;
+    syncToastView(view);
     clearTransientToasts();
     state.activeView = view;
     if (tabEnterTimerId !== null) {
@@ -146,15 +272,32 @@ const callbacks: ViewCallbacks = {
     const activeTab = document.querySelector(`[data-nav-tab="${view}"]`);
     if (activeTab instanceof HTMLElement) {
       if (isNarrowViewport() && typeof activeTab.scrollIntoView === "function") {
-        activeTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+        activeTab.scrollIntoView({
+          behavior: isMotionAllowed() ? "smooth" : "auto",
+          block: "nearest",
+          inline: "center",
+        });
+        window.requestAnimationFrame(syncAllHorizontalScrollHints);
       }
       if (focusTab) {
-        activeTab.focus();
+        activeTab.focus({ preventScroll: isNarrowViewport() });
       }
     }
   },
   openHttpDialog(triggerEl: HTMLElement | null): void {
     lastTriggerEl = triggerEl;
+    modalState = openModal(
+      modalState,
+      {
+        modalId: "http-risk-dialog",
+        riskLevel: "high_risk",
+        role: "alertdialog",
+        focusableIds: ["http-stay-safe", "http-risk-checkbox", "http-confirm-danger"],
+        safeButtonId: "http-stay-safe",
+        destructiveButtonId: "http-confirm-danger",
+      },
+      triggerEl?.id || null,
+    );
     state.httpRiskChecked = false;
     state.httpDialogOpen = true;
     rerender();
@@ -165,6 +308,7 @@ const callbacks: ViewCallbacks = {
     }
   },
   closeHttpDialog(): void {
+    modalState = closeModal(modalState, "safe_action").state;
     clearTransientToasts();
     state.httpDialogOpen = false;
     state.httpRiskChecked = false;
@@ -173,6 +317,18 @@ const callbacks: ViewCallbacks = {
   },
   openMismatchDialog(triggerEl: HTMLElement | null): void {
     lastTriggerEl = triggerEl;
+    modalState = openModal(
+      modalState,
+      {
+        modalId: "mismatch-dialog",
+        riskLevel: "high_risk",
+        role: "alertdialog",
+        focusableIds: ["mismatch-keep-lock", "mismatch-confirm-checkbox", "mismatch-confirm-revoke"],
+        safeButtonId: "mismatch-keep-lock",
+        destructiveButtonId: "mismatch-confirm-revoke",
+      },
+      triggerEl?.id || null,
+    );
     state.mismatchConfirmChecked = false;
     state.mismatchDialogOpen = true;
     rerender();
@@ -183,11 +339,17 @@ const callbacks: ViewCallbacks = {
     }
   },
   closeMismatchDialog(): void {
+    modalState = closeModal(modalState, "safe_action").state;
     clearTransientToasts();
     state.mismatchDialogOpen = false;
     state.mismatchConfirmChecked = false;
     rerender();
     restoreFocusAfterModal();
+  },
+  tryBackdropCloseModal(): boolean {
+    const res = closeModal(modalState, "backdrop");
+    modalState = res.state;
+    return res.closed;
   },
   closeDropOverlay(): void {
     clearTransientToasts();
@@ -285,6 +447,10 @@ function buildTopbar(): HTMLElement {
     state.viewport = state.viewport === "mobile" ? "desktop" : "mobile";
     applyRootAttrs();
     rerender();
+    if (state.viewport === "mobile") {
+      centerActiveNavTab();
+      centerActiveSegmentButtons("auto");
+    }
   });
 
   const dropBtn = el(
@@ -448,6 +614,14 @@ function rerender(): void {
     return;
   }
   const hasModal = state.httpDialogOpen || state.mismatchDialogOpen;
+  const prevTopbarScroll = rootApp.querySelector(".topbar-controls")?.scrollLeft ?? 0;
+  const prevNavScroll = rootApp.querySelector(".nav-tablist")?.scrollLeft ?? 0;
+  const prevSegmentScrolls: number[] = [];
+  if (lastRenderedView === state.activeView) {
+    for (const seg of rootApp.querySelectorAll(".segmented-strip, .segmented-inline")) {
+      prevSegmentScrolls.push(seg.scrollLeft);
+    }
+  }
 
   clearNode(rootApp);
 
@@ -474,6 +648,34 @@ function rerender(): void {
   rootApp.appendChild(renderDropOverlay(state, callbacks));
   rootApp.appendChild(renderHttpRiskDialog(state, callbacks));
   rootApp.appendChild(renderMismatchDialog(state, callbacks));
+
+  lastRenderedView = state.activeView;
+  const nextTopbar = rootApp.querySelector(".topbar-controls");
+  if (nextTopbar instanceof HTMLElement) {
+    nextTopbar.scrollLeft = prevTopbarScroll;
+  }
+  const nextNav = rootApp.querySelector(".nav-tablist");
+  if (nextNav instanceof HTMLElement) {
+    nextNav.scrollLeft = prevNavScroll;
+  }
+  let segIdx = 0;
+  for (const seg of rootApp.querySelectorAll(".segmented-strip, .segmented-inline")) {
+    const saved = prevSegmentScrolls[segIdx];
+    if (seg instanceof HTMLElement && saved !== undefined) {
+      seg.scrollLeft = saved;
+    }
+    segIdx += 1;
+  }
+  for (const strip of rootApp.querySelectorAll(H_SCROLL_SELECTOR)) {
+    if (strip instanceof HTMLElement) {
+      bindHorizontalScrollStrip(strip);
+    }
+  }
+  centerActiveSegmentButtons("auto");
+  window.requestAnimationFrame(() => {
+    centerActiveSegmentButtons("auto");
+    syncAllHorizontalScrollHints();
+  });
 }
 
 function initGlobalListeners(): void {
@@ -587,19 +789,31 @@ function initGlobalListeners(): void {
     }
   });
 
-  // Keep viewport label and tablist orientation honest on window resize without losing input focus.
+  // Keep viewport label, tablist orientation, and horizontal scroll hints honest on resize.
   window.addEventListener("resize", () => {
     const labelEl = document.getElementById("viewport-toggle-label");
     if (labelEl) {
       labelEl.textContent = getViewportLabel();
     }
+    const narrow = isNarrowViewport();
     const tablist = document.querySelector(".nav-tablist");
     if (tablist instanceof HTMLElement) {
-      tablist.setAttribute("aria-orientation", isNarrowViewport() ? "horizontal" : "vertical");
+      tablist.setAttribute("aria-orientation", narrow ? "horizontal" : "vertical");
     }
+    if (narrow && !wasNarrowViewport) {
+      centerActiveNavTab("auto");
+    }
+    if (narrow) {
+      centerActiveSegmentButtons("auto");
+    }
+    wasNarrowViewport = narrow;
+    syncAllHorizontalScrollHints();
   });
 }
 
 applyRootAttrs();
 initGlobalListeners();
+wasNarrowViewport = isNarrowViewport();
 rerender();
+centerActiveNavTab();
+centerActiveSegmentButtons("auto");

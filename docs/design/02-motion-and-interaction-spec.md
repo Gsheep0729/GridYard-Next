@@ -419,6 +419,9 @@ export function shouldDismissSheet(
    - 一旦某个 Tooltip 已打开，在 **`300ms` 冷却窗**内移至相邻工具按钮时，添加 `[data-instant]` 属性：**延迟 `0ms` 且 `transition-duration: 0ms`**，整条工具栏瞬间变得极度干脆。
 4. **中文输入法（fcitx5 / IBus）`isComposing` 期间禁动效**：
    - 当输入框处于 `compositionstart` 至 `compositionend` 之间（`event.isComposing === true` 或 `keyCode === 229`），**严禁**触发发送反馈动效、报错摇动、焦点转移或快捷键切换，避免干扰候选词弹窗定位与误发消息。
+5. **窄屏横向导航滚动与自动居中**：
+   - `≤760px` 窄屏与移动预览模式下，横向滚动条（导航 Tab、控制栏、分段切换）统一隐藏原生滚动条（`scrollbar-width: none` / `::-webkit-scrollbar { display: none; }`），并依实时滚动位置维护 `data-scroll-left` / `data-scroll-right` 动态边缘渐隐（`mask-image`，不拦截指针事件，首尾贴边不无谓遮暗）；
+   - 切换视图或进入窄屏时对当前激活项调用 `scrollIntoView({ behavior: reduced ? "auto" : "smooth", inline: "center", block: "nearest" })`，严禁引发整页纵跳；启用 Reduced Motion（`data-reduced-motion="true"` 或 `prefers-reduced-motion: reduce`）时强制降为 `behavior: "auto"`。
 
 ---
 

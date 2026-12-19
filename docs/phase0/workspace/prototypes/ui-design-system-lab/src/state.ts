@@ -2,6 +2,19 @@
 // Centralized lab state, pure transition helpers, generation guard, IME guard and clipboard utility.
 
 import {
+  createImeGuardState,
+  handleCompositionEnd,
+  handleCompositionStart,
+  shouldBlockSubmit,
+  type ImeBlockReason,
+  type ImeGuardState,
+} from "./components/ime_guard.js";
+import {
+  PIN_LOCK_DURATION_MS,
+  PIN_MAX_ATTEMPTS,
+  createPinState,
+} from "./components/pin_input.js";
+import {
   PEER_DEVICES,
   type AppearancePref,
   type DiagScenarioId,
@@ -106,8 +119,8 @@ export interface LabState {
   settingsImeLogs: ImeLogEntry[];
 }
 
-export const PIN_MAX_ATTEMPTS = 5;
-export const PIN_LOCK_MS = 60_000;
+export { PIN_MAX_ATTEMPTS };
+export const PIN_LOCK_MS = PIN_LOCK_DURATION_MS;
 export const IME_END_GUARD_MS = 80;
 
 export function nowTimeLabel(): string {
@@ -182,14 +195,19 @@ export function createInitialState(): LabState {
     mismatchDialogOpen: false,
     mismatchConfirmChecked: false,
 
-    pinDigits: ["", "", "", "", "", ""],
-    pinAttemptsUsed: 0,
-    pinLockedUntilMs: null,
-    pinUnlockWallTime: "",
-    pinMessage: "输入桌面端显示的 6 位一次性 PIN（支持直接粘贴）",
-    pinMessageKind: "neutral",
-    pinShakeNonce: 0,
-    pinShakePlayedForNonce: 0,
+    ...(() => {
+      const initialPin = createPinState();
+      return {
+        pinDigits: [...initialPin.digits],
+        pinAttemptsUsed: initialPin.failedAttempts,
+        pinLockedUntilMs: initialPin.lockedUntilMs,
+        pinUnlockWallTime: "",
+        pinMessage: "输入桌面端显示的 6 位一次性 PIN（支持直接粘贴）",
+        pinMessageKind: "neutral" as const,
+        pinShakeNonce: initialPin.lockNonce,
+        pinShakePlayedForNonce: 0,
+      };
+    })(),
     httpCompatEnabled: false,
     httpDialogOpen: false,
     httpRiskChecked: false,
@@ -214,51 +232,69 @@ export interface ImeGuardController {
     readonly key: string;
     readonly isComposing: boolean;
     readonly keyCode: number;
+    readonly shiftKey?: boolean;
   }) => { readonly blocked: boolean; readonly reason: string };
 }
 
+function describeImeReason(
+  reason: ImeBlockReason | null,
+  guardState: ImeGuardState,
+  nowMs: number,
+): string {
+  switch (reason) {
+    case "composing":
+      return "composing === true（预编辑中）";
+    case "isComposing":
+      return "event.isComposing === true";
+    case "keyCode229":
+      return "event.keyCode === 229（IME 组合键）";
+    case "graceWindow": {
+      const elapsed =
+        guardState.lastCompositionEndMs !== null ? nowMs - guardState.lastCompositionEndMs : 0;
+      return `compositionend 后保护窗内（${Math.max(0, Math.round(elapsed))}ms < ${IME_END_GUARD_MS}ms）`;
+    }
+    case "multiline":
+      return "Shift+Enter 换行，不触发发送";
+    case "notEnter":
+      return "非 Enter 键，不触发发送";
+    case null:
+      return "非预编辑态，允许正常触发动作";
+  }
+}
+
 export function createImeGuard(): ImeGuardController {
-  let composing = false;
-  let lastCompositionEndMs = -Infinity;
+  let guardState: ImeGuardState = createImeGuardState();
 
   return {
-    isComposing: () => composing,
+    isComposing: () => guardState.composing,
     onCompositionStart: () => {
-      composing = true;
+      guardState = handleCompositionStart(guardState);
     },
     onCompositionEnd: () => {
-      composing = false;
-      lastCompositionEndMs = performance.now();
+      guardState = handleCompositionEnd(guardState, performance.now());
     },
     onBlur: () => {
-      composing = false;
+      guardState = { ...guardState, composing: false };
     },
     triggerSimulatedStart: () => {
-      composing = true;
+      guardState = handleCompositionStart(guardState);
     },
     triggerSimulatedEnd: () => {
-      composing = false;
-      lastCompositionEndMs = performance.now();
+      guardState = handleCompositionEnd(guardState, performance.now());
     },
     evaluateKeydown: (event) => {
-      const elapsed = performance.now() - lastCompositionEndMs;
-      const inEndWindow = Number.isFinite(elapsed) && elapsed < IME_END_GUARD_MS;
-      if (composing) {
-        return { blocked: true, reason: "composing === true（预编辑中）" };
-      }
-      if (event.isComposing) {
-        return { blocked: true, reason: "event.isComposing === true" };
-      }
-      if (event.keyCode === 229) {
-        return { blocked: true, reason: "event.keyCode === 229（IME 组合键）" };
-      }
-      if (inEndWindow) {
-        return {
-          blocked: true,
-          reason: `compositionend 后保护窗内（${Math.max(0, Math.round(elapsed))}ms < ${IME_END_GUARD_MS}ms）`,
-        };
-      }
-      return { blocked: false, reason: "非预编辑态，允许正常触发动作" };
+      const nowMs = performance.now();
+      const checkEvent =
+        event.key === "Enter"
+          ? event
+          : { key: "Enter", isComposing: event.isComposing, keyCode: event.keyCode };
+      const res = shouldBlockSubmit(guardState, checkEvent, nowMs, {
+        graceWindowMs: IME_END_GUARD_MS,
+      });
+      return {
+        blocked: res.blocked,
+        reason: describeImeReason(res.reason, guardState, nowMs),
+      };
     },
   };
 }

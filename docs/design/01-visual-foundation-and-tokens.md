@@ -105,13 +105,13 @@ Layer 3: Component（组件级语义契约，自动随明暗与高对比切换�
 
 ### 4.3 `tabular-nums` 等宽数字与 64-hex 指纹排版
 
-- 所有**传输速率（MB/s）、已传/总字节、剩余时间、PIN 60 秒倒计时、错误计数与目录文件数**必须启用：
+- 所有**传输速率（MB/s）、已传/总字节、剩余时间、PIN 60 秒倒计时与锁态文案（含绝对解锁时间）、行内百分比、错误计数与目录文件数**必须启用：
   ```css
   font-variant-numeric: tabular-nums lining-nums;
   ```
   避免数字跳动引发横向抖动。
 - **DER SHA-256 64 位小写 hex 指纹**：
-  - 严禁截断为前 8 位或中间省略号。
+  - 严禁截断为前 8 位或中间省略号；指纹单元（`.fp-group`）与容器**严禁使用 `overflow: hidden` 静默裁切**，须使用 `flex-wrap: wrap; overflow-wrap: anywhere;` 保障 `390px` 窄屏、窄桌面及 200% 缩放下错配 `[≠]` 标记与全部 hex 字符零裁切、零横向溢出。
   - 使用 `--gy-font-mono` + `--gy-fp-font-size`（`0.8125rem` / `13px`）+ `--gy-tracking-mono`（`0.04em`）+ `--gy-fp-bg` 底色块。
   - 按 **4×4 分组**（每组 4 个 hex 字符，16 组共 64 位，桌面建议每行 4 组共 4 行或每行 8 组共 2 行，手机端每行 4 组共 4 行），组间距 `--gy-fp-group-gap`（`8px`），并支持一键复制完整无空格 64-hex 字符串。
 

@@ -10,6 +10,7 @@ import functools
 import hashlib
 import http.server
 import json
+import math
 import mimetypes
 import os
 from pathlib import Path
@@ -49,6 +50,47 @@ TIMING_KEYWORDS = frozenset(
 TRANSITION_BEHAVIOR_KEYWORDS = frozenset({"normal", "allow-discrete"})
 CSS_GLOBAL_KEYWORDS = frozenset({"inherit", "initial", "unset", "revert", "revert-layer"})
 REQUIRED_VIEWS = ("radar", "queue", "trust", "web", "diag", "settings")
+PROGRESS_SCALE_TOLERANCE = 0.006  # +/-0.005 integer aria-valuenow rounding + 0.00005 toFixed(4) + 0.00095 float/matrix headroom
+PROGRESS_SCALE_TOLERANCE_TRANSITION = 0.02  # reference tolerance for unsettled mid-transition frames
+PIN_LOCK_LATE_MAX_SECONDS = 30
+PIN_LOCK_LATE_TARGET_SECONDS = 24
+PIN_LOCK_LATE_MIN_SWEEP_DEG = 180.0
+PIN_LOCK_LATE_MAX_SWEEP_DEG = 359.0
+TEST_CLOCK_SHIM_JS = r"""(() => {
+    const perf = globalThis.performance;
+    if (!perf || typeof perf.now !== 'function') return;
+    const origNow = perf.now.bind(perf);
+    let offsetMs = 0;
+    if (!Object.prototype.hasOwnProperty.call(globalThis, '__gyAdvanceTestClock')) {
+        Object.defineProperty(globalThis, '__gyAdvanceTestClock', {
+            value: (deltaMs) => {
+                if (typeof deltaMs === 'number' && Number.isFinite(deltaMs) && deltaMs > 0) {
+                    offsetMs += deltaMs;
+                }
+                return origNow() + offsetMs;
+            },
+            configurable: false,
+            enumerable: false,
+            writable: false,
+        });
+    }
+    if (!Object.prototype.hasOwnProperty.call(globalThis, '__gyTestClockOffsetMs')) {
+        Object.defineProperty(globalThis, '__gyTestClockOffsetMs', {
+            get: () => offsetMs,
+            configurable: false,
+            enumerable: false,
+        });
+    }
+    try {
+        Object.defineProperty(perf, 'now', {
+            value: () => origNow() + offsetMs,
+            configurable: true,
+            writable: true,
+        });
+    } catch (_e) {
+        perf.now = () => origNow() + offsetMs;
+    }
+})();"""
 VIEW_LABEL_FALLBACKS = {
     "radar": ("设备雷达", "雷达"),
     "queue": ("传输队列", "队列"),
@@ -2176,11 +2218,588 @@ def js_click_in_active_panel(cdp: CDPClient, selector: str) -> bool:
     )
 
 
+_CSS_NUM_RE = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+_SCALEX_RE = re.compile(rf"scaleX\(\s*({_CSS_NUM_RE})\s*\)", re.I)
+_SCALE_RE = re.compile(rf"\bscale\(\s*({_CSS_NUM_RE})(?:\s*,\s*{_CSS_NUM_RE})?\s*\)", re.I)
+_MATRIX3D_RE = re.compile(rf"matrix3d\(\s*({_CSS_NUM_RE})\s*(?:,\s*{_CSS_NUM_RE}\s*){{15}}\)", re.I)
+_MATRIX_RE = re.compile(rf"matrix\(\s*({_CSS_NUM_RE})\s*(?:,\s*{_CSS_NUM_RE}\s*){{5}}\)", re.I)
+_INLINE_TRANSFORM_DECL_RE = re.compile(r"(?:^|;)\s*transform\s*:\s*([^;]+)", re.I)
+_DISALLOWED_SIZE_UNIT_RE = re.compile(r"%|px|rem|em|vw|vh|ch|pt", re.I)
+_DISALLOWED_PROGRESS_TRANSITION_PROPS = frozenset(
+    {"width", "height", "max-width", "max-height", "min-width", "min-height", "all"}
+)
+_CSS_PX_RE = re.compile(rf"^\s*({_CSS_NUM_RE})\s*px\s*$", re.I)
+_CSS_ZERO_RE = re.compile(r"^\s*0(?:\.0+)?\s*$")
+
+
+def _is_real_number(val: Any) -> bool:
+    return not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(val)
+
+
+def parse_scale_x_from_transform(transform_str: str | None) -> float | None:
+    if not transform_str:
+        return None
+    s = str(transform_str).strip()
+    if not s or s.lower() == "none":
+        return None
+    m = _SCALEX_RE.search(s)
+    if m:
+        v = float(m.group(1))
+        return v if math.isfinite(v) else None
+    m = _MATRIX3D_RE.search(s)
+    if m:
+        v = float(m.group(1))
+        return v if math.isfinite(v) else None
+    m = _MATRIX_RE.search(s)
+    if m:
+        v = float(m.group(1))
+        return v if math.isfinite(v) else None
+    m = _SCALE_RE.search(s)
+    if m:
+        v = float(m.group(1))
+        return v if math.isfinite(v) else None
+    return None
+
+
+def _extract_inline_transform_value(style_prop: str | None, style_attr: str | None) -> str:
+    if style_prop and str(style_prop).strip():
+        return str(style_prop).strip()
+    if style_attr:
+        m = _INLINE_TRANSFORM_DECL_RE.search(str(style_attr))
+        if m:
+            return m.group(1).strip()
+    return ""
+
+
+def _is_disallowed_progress_size(value: str | None) -> bool:
+    if not value:
+        return False
+    s = str(value).strip().lower()
+    if not s or s in ("auto", "inherit", "initial", "unset"):
+        return False
+    if re.fullmatch(r"100(?:\.0+)?%", s):
+        return False
+    return bool(_DISALLOWED_SIZE_UNIT_RE.search(s))
+
+
+def _parse_css_duration_seconds(token: str) -> float | None:
+    s = token.strip().lower()
+    if not s:
+        return None
+    m = re.fullmatch(r"([+-]?(?:\d+\.?\d*|\.\d+))(ms|s)", s)
+    if not m:
+        return None
+    val = float(m.group(1))
+    return val / 1000.0 if m.group(2) == "ms" else val
+
+
+def _disallowed_progress_transition_props(
+    transition_prop: str | None,
+    transition_duration: str | None = None,
+) -> list[str]:
+    if not transition_prop:
+        return []
+    props = [raw.strip().lower() for raw in str(transition_prop).split(",")]
+    durs: list[float | None] | None = None
+    if transition_duration is not None and str(transition_duration).strip() != "":
+        durs = [_parse_css_duration_seconds(d) for d in str(transition_duration).split(",")]
+    hits: list[str] = []
+    for idx, tok in enumerate(props):
+        if tok not in _DISALLOWED_PROGRESS_TRANSITION_PROPS:
+            continue
+        # CSS initial value is transition-property: all with transition-duration: 0s.
+        # Only ignore when duration is explicitly known and zero for that slot.
+        if durs is not None and len(durs) > 0:
+            dur = durs[idx % len(durs)]
+            if dur is not None and dur <= 0.0:
+                continue
+        if tok not in hits:
+            hits.append(tok)
+    return hits
+
+
+def validate_progressbars(
+    bars_raw: list[dict[str, Any]],
+    label: str,
+    *,
+    min_count: int = 1,
+    tolerance: float = PROGRESS_SCALE_TOLERANCE,
+    require_inline: bool = True,
+) -> dict[str, Any]:
+    bar_results: list[dict[str, Any]] = []
+    overall_max_delta = 0.0
+    for idx, bar in enumerate(bars_raw):
+        reasons: list[str] = []
+        raw_now = bar.get("ariaValueNow")
+        raw_min = bar.get("ariaValueMin")
+        raw_max = bar.get("ariaValueMax")
+        bar_label = str(bar.get("label") or "").strip()
+
+        val_min = 0.0
+        if raw_min is not None and str(raw_min).strip() != "":
+            try:
+                val_min = float(str(raw_min).strip())
+            except ValueError:
+                reasons.append(f"invalid aria-valuemin={raw_min!r}")
+                val_min = float("nan")
+        val_max = 100.0
+        if raw_max is not None and str(raw_max).strip() != "":
+            try:
+                val_max = float(str(raw_max).strip())
+            except ValueError:
+                reasons.append(f"invalid aria-valuemax={raw_max!r}")
+                val_max = float("nan")
+        val_now: float | None = None
+        if raw_now is None or str(raw_now).strip() == "":
+            reasons.append("missing aria-valuenow")
+        else:
+            try:
+                parsed_now = float(str(raw_now).strip())
+                if math.isfinite(parsed_now):
+                    val_now = parsed_now
+                else:
+                    reasons.append(f"non-finite aria-valuenow={raw_now!r}")
+            except ValueError:
+                reasons.append(f"invalid aria-valuenow={raw_now!r}")
+
+        expected: float | None = None
+        if (
+            val_now is not None
+            and math.isfinite(val_min)
+            and math.isfinite(val_max)
+            and val_max > val_min
+        ):
+            if val_now < val_min or val_now > val_max:
+                reasons.append(
+                    f"aria-valuenow {val_now} out of range [{val_min}, {val_max}]"
+                )
+            else:
+                expected = (val_now - val_min) / (val_max - val_min)
+        elif not (math.isfinite(val_min) and math.isfinite(val_max) and val_max > val_min):
+            reasons.append(f"invalid aria range [{raw_min!r}, {raw_max!r}]")
+
+        nodes = list(bar.get("nodes") or [])
+        wh_reasons: list[str] = []
+        inline_scale_x: float | None = None
+        computed_scale_x: float | None = None
+        # Prefer child fill element carrying scaleX/matrix transform; fallback to root node.
+        ordered_nodes = [n for n in nodes if not n.get("isRoot")] + [
+            n for n in nodes if n.get("isRoot")
+        ]
+        for node in nodes:
+            if not node.get("isRoot"):
+                iw = node.get("inlineWidth")
+                ih = node.get("inlineHeight")
+                if _is_disallowed_progress_size(iw):
+                    wh_reasons.append(f"child inline width={iw!r}")
+                if _is_disallowed_progress_size(ih):
+                    wh_reasons.append(f"child inline height={ih!r}")
+            bad_t = _disallowed_progress_transition_props(
+                node.get("transitionProperty"),
+                node.get("transitionDuration"),
+            )
+            if bad_t:
+                wh_reasons.append(f"disallowed transition-property={bad_t}")
+        for node in ordered_nodes:
+            it_str = _extract_inline_transform_value(
+                node.get("inlineTransform"), node.get("inlineStyleAttr")
+            )
+            ct_str = str(node.get("computedTransform") or "")
+            cand_in = parse_scale_x_from_transform(it_str)
+            cand_cp = parse_scale_x_from_transform(ct_str)
+            if inline_scale_x is None and cand_in is not None:
+                inline_scale_x = cand_in
+            if computed_scale_x is None and cand_cp is not None:
+                computed_scale_x = cand_cp
+            if inline_scale_x is not None and computed_scale_x is not None:
+                break
+
+        if wh_reasons:
+            reasons.append(f"width/height driven progressbar: {', '.join(wh_reasons)}")
+        if require_inline and inline_scale_x is None:
+            reasons.append("missing inline scaleX() transform")
+        if computed_scale_x is None:
+            reasons.append("missing computed matrix()/matrix3d() scaleX")
+
+        inline_delta: float | None = None
+        computed_delta: float | None = None
+        max_abs_delta: float | None = None
+        if expected is not None:
+            if inline_scale_x is not None:
+                inline_delta = round(abs(inline_scale_x - expected), 6)
+                if inline_delta > tolerance:
+                    reasons.append(
+                        f"inline scaleX={inline_scale_x} differs from expected={expected:.6f} "
+                        f"by {inline_delta:.6f} > {tolerance}"
+                    )
+            if computed_scale_x is not None:
+                computed_delta = round(abs(computed_scale_x - expected), 6)
+                if computed_delta > tolerance:
+                    reasons.append(
+                        f"computed scaleX={computed_scale_x} differs from expected={expected:.6f} "
+                        f"by {computed_delta:.6f} > {tolerance}"
+                    )
+            deltas = [d for d in (inline_delta, computed_delta) if d is not None]
+            if deltas:
+                max_abs_delta = max(deltas)
+                overall_max_delta = max(overall_max_delta, max_abs_delta)
+
+        bar_results.append(
+            {
+                "idx": idx,
+                "label": bar_label,
+                "ariaValueMin": round(val_min, 4) if math.isfinite(val_min) else None,
+                "ariaValueNow": round(val_now, 4) if val_now is not None else None,
+                "ariaValueMax": round(val_max, 4) if math.isfinite(val_max) else None,
+                "expected": round(expected, 6) if expected is not None else None,
+                "inlineScaleX": round(inline_scale_x, 6) if inline_scale_x is not None else None,
+                "computedScaleX": round(computed_scale_x, 6) if computed_scale_x is not None else None,
+                "inlineDelta": inline_delta,
+                "computedDelta": computed_delta,
+                "maxAbsDelta": max_abs_delta,
+                "tolerance": tolerance,
+                "widthHeightDriven": bool(wh_reasons),
+                "widthHeightReason": ", ".join(wh_reasons) if wh_reasons else None,
+                "ok": not reasons,
+                "reasons": reasons,
+            }
+        )
+
+    all_valid = all(r["ok"] for r in bar_results)
+    ok = len(bars_raw) >= min_count and all_valid
+    summary = {
+        "ok": ok,
+        "label": label,
+        "barCount": len(bars_raw),
+        "minCount": min_count,
+        "tolerance": tolerance,
+        "toleranceRationale": (
+            "0.006 covers integer aria-valuenow rounding (±0.005) + toFixed(4) truncation "
+            "(±0.00005) + Chromium matrix float margin after CSS transition settle; "
+            "0.02 reference applies only to unsettled mid-transition frames."
+        ),
+        "maxAbsDelta": round(overall_max_delta, 6),
+        "allBarsValid": all_valid if bars_raw else (min_count == 0),
+        "invalidBars": [r for r in bar_results if not r["ok"]][:10],
+        "bars": bar_results,
+    }
+    if not ok:
+        raise CheckFailure(f"progressbar validation failed at {label}: {summary}")
+    return summary
+
+
+def js_inspect_progressbars(
+    cdp: CDPClient,
+    label: str,
+    *,
+    container_selector: str | None = None,
+    min_count: int = 1,
+    tolerance: float = PROGRESS_SCALE_TOLERANCE,
+    settle_timeout: float = 1.5,
+) -> dict[str, Any]:
+    read_bars_js = (
+        """(() => {
+            const panel = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+                .find(p => !p.hidden && getComputedStyle(p).display !== 'none') || document.body;
+            const scope = %s ? panel.querySelector(%s) : panel;
+            if (!scope) return [];
+            const bars = Array.from(scope.querySelectorAll('[role="progressbar"]'));
+            return bars.map(b => {
+                const nodes = [b, ...Array.from(b.querySelectorAll('*'))].map((c, ci) => {
+                    const cs = getComputedStyle(c);
+                    return {
+                        isRoot: ci === 0,
+                        inlineTransform: c.style ? (c.style.transform || '') : '',
+                        inlineStyleAttr: c.getAttribute('style') || '',
+                        computedTransform: cs.transform || '',
+                        inlineWidth: c.style ? (c.style.width || '') : '',
+                        inlineHeight: c.style ? (c.style.height || '') : '',
+                        transitionProperty: cs.transitionProperty || '',
+                        transitionDuration: cs.transitionDuration || '',
+                    };
+                });
+                return {
+                    label: (b.getAttribute('aria-label') || '').trim().slice(0, 64),
+                    ariaValueNow: b.getAttribute('aria-valuenow'),
+                    ariaValueMin: b.getAttribute('aria-valuemin'),
+                    ariaValueMax: b.getAttribute('aria-valuemax'),
+                    nodes,
+                };
+            });
+        })()"""
+        % (json.dumps(container_selector), json.dumps(container_selector))
+    )
+    bars_raw = cdp.evaluate(read_bars_js)
+    if bars_raw:
+        deadline = time.monotonic() + settle_timeout
+        while time.monotonic() < deadline:
+            needs_wait = False
+            for bar in bars_raw:
+                nodes = bar.get("nodes") or []
+                ordered = [n for n in nodes if not n.get("isRoot")] + [
+                    n for n in nodes if n.get("isRoot")
+                ]
+                in_sx = None
+                cp_sx = None
+                for node in ordered:
+                    it_str = _extract_inline_transform_value(
+                        node.get("inlineTransform"), node.get("inlineStyleAttr")
+                    )
+                    if in_sx is None:
+                        in_sx = parse_scale_x_from_transform(it_str)
+                    if cp_sx is None:
+                        cp_sx = parse_scale_x_from_transform(node.get("computedTransform"))
+                    if in_sx is not None and cp_sx is not None:
+                        break
+                if in_sx is not None and (cp_sx is None or abs(cp_sx - in_sx) > tolerance):
+                    needs_wait = True
+                    break
+            if not needs_wait:
+                break
+            time.sleep(0.06)
+            bars_raw = cdp.evaluate(read_bars_js)
+    return validate_progressbars(bars_raw, label, min_count=min_count, tolerance=tolerance)
+
+
+def validate_pin_lock_late(
+    sec_val: Any,
+    sweep_angle_deg: Any,
+    *,
+    right_opacity: float | None = None,
+    left_opacity: float | None = None,
+    inline_sweep_angle_deg: float | None = None,
+    max_seconds: int = PIN_LOCK_LATE_MAX_SECONDS,
+    min_sweep_deg: float = PIN_LOCK_LATE_MIN_SWEEP_DEG,
+    max_sweep_deg: float = PIN_LOCK_LATE_MAX_SWEEP_DEG,
+) -> dict[str, Any]:
+    reasons: list[str] = []
+    if isinstance(sec_val, bool) or not isinstance(sec_val, int):
+        reasons.append(f"secVal must be int, got {sec_val!r}")
+    elif not (0 < sec_val < max_seconds):
+        reasons.append(f"secVal={sec_val} must satisfy 0 < secVal < {max_seconds}")
+    if not _is_real_number(sweep_angle_deg):
+        reasons.append(f"sweepAngleDeg must be finite number, got {sweep_angle_deg!r}")
+    elif not (min_sweep_deg < float(sweep_angle_deg) < max_sweep_deg):
+        reasons.append(
+            f"sweepAngleDeg={sweep_angle_deg} must satisfy {min_sweep_deg} < deg < {max_sweep_deg}"
+        )
+    if right_opacity is not None:
+        if not _is_real_number(right_opacity) or float(right_opacity) > 0.05:
+            reasons.append(
+                f"rightArc opacity={right_opacity!r} must be <= 0.05 in second half"
+            )
+    if left_opacity is not None:
+        if not _is_real_number(left_opacity) or float(left_opacity) <= 0.5:
+            reasons.append(
+                f"leftArc opacity={left_opacity!r} must be > 0.5 in second half"
+            )
+    if inline_sweep_angle_deg is not None:
+        if not _is_real_number(inline_sweep_angle_deg):
+            reasons.append(
+                f"inlineSweepAngleDeg must be finite number, got {inline_sweep_angle_deg!r}"
+            )
+        elif not (min_sweep_deg < float(inline_sweep_angle_deg) < max_sweep_deg):
+            reasons.append(
+                f"inlineSweepAngleDeg={inline_sweep_angle_deg} must satisfy {min_sweep_deg} < deg < {max_sweep_deg}"
+            )
+        elif _is_real_number(sweep_angle_deg) and abs(
+            float(sweep_angle_deg) - float(inline_sweep_angle_deg)
+        ) > 5.0:
+            reasons.append(
+                f"sweepAngleDeg={sweep_angle_deg} trails inlineSweepAngleDeg={inline_sweep_angle_deg} by > 5 deg"
+            )
+    if reasons:
+        raise CheckFailure(f"PIN lockout late-state assertion failed: {reasons}")
+    return {
+        "ok": True,
+        "secVal": sec_val,
+        "arcAngleDeg": round(float(sweep_angle_deg), 2),
+        "inlineSweepAngleDeg": (
+            round(float(inline_sweep_angle_deg), 2)
+            if inline_sweep_angle_deg is not None
+            else None
+        ),
+        "rightOpacity": right_opacity,
+        "leftOpacity": left_opacity,
+    }
+
+
+def parse_css_px(value: str | None) -> float | None:
+    if value is None:
+        return 0.0
+    s = str(value).strip().lower()
+    if not s or s in ("auto", "none"):
+        return 0.0
+    if _CSS_ZERO_RE.match(s):
+        return 0.0
+    m = _CSS_PX_RE.match(s)
+    if not m:
+        return None
+    v = float(m.group(1))
+    return v if math.isfinite(v) else None
+
+
+def validate_scroll_padding_top(info: dict[str, Any], label: str) -> dict[str, Any]:
+    raw_sp = info.get("scrollPaddingTop")
+    if "scrollPaddingTopPx" in info and _is_real_number(info["scrollPaddingTopPx"]):
+        sp_px: float | None = float(info["scrollPaddingTopPx"])
+    else:
+        sp_px = parse_css_px(str(raw_sp) if raw_sp is not None else None)
+    topbar_h = info.get("topbarHeightPx")
+    topbar_pos = str(info.get("topbarPosition") or "")
+    reasons: list[str] = []
+    if not _is_real_number(topbar_h) or float(topbar_h) <= 0:
+        reasons.append(f"invalid sticky topbarHeightPx={topbar_h!r}")
+    if sp_px is None:
+        reasons.append(f"unparseable scroll-padding-top={raw_sp!r}")
+    elif sp_px <= 0:
+        reasons.append(f"scroll-padding-top must be > 0, got {raw_sp!r} ({sp_px}px)")
+    elif _is_real_number(topbar_h) and sp_px + 0.5 < float(topbar_h):
+        reasons.append(
+            f"scroll-padding-top {sp_px:.2f}px < sticky topbar height {float(topbar_h):.2f}px"
+        )
+    deficit = (
+        round(max(0.0, float(topbar_h) - sp_px), 2)
+        if _is_real_number(topbar_h) and sp_px is not None
+        else None
+    )
+    out = {
+        "ok": not reasons,
+        "label": label,
+        "scrollPaddingTop": raw_sp,
+        "scrollPaddingTopPx": round(sp_px, 2) if sp_px is not None else None,
+        "topbarHeightPx": round(float(topbar_h), 2) if _is_real_number(topbar_h) else None,
+        "topbarPosition": topbar_pos,
+        "deficitPx": deficit,
+        "reasons": reasons,
+    }
+    if reasons:
+        raise CheckFailure(f"scroll-padding-top check failed at {label}: {out}")
+    return out
+
+
+def js_inspect_scroll_padding_top(cdp: CDPClient, label: str) -> dict[str, Any]:
+    info = cdp.evaluate(
+        """(() => {
+            const sp = getComputedStyle(document.documentElement).scrollPaddingTop || '';
+            const topbar = document.querySelector('.lab-topbar, header');
+            if (!topbar) return { scrollPaddingTop: sp, topbarHeightPx: 0, topbarPosition: '' };
+            const cs = getComputedStyle(topbar);
+            const r = topbar.getBoundingClientRect();
+            return {
+                scrollPaddingTop: sp,
+                topbarHeightPx: Math.round(r.height * 100) / 100,
+                topbarBottomPx: Math.round(r.bottom * 100) / 100,
+                topbarPosition: cs.position || '',
+            };
+        })()"""
+    )
+    return validate_scroll_padding_top(info, label)
+
+
+def validate_fp_groups_overflow(
+    info: dict[str, Any],
+    label: str,
+    *,
+    require_groups: bool = True,
+) -> dict[str, Any]:
+    groups = list(info.get("groups") or [])
+    hidden_hits: list[dict[str, Any]] = []
+    clipped_hits: list[dict[str, Any]] = []
+    for idx, g in enumerate(groups):
+        ov = str(g.get("overflow") or "").strip().lower()
+        ovx = str(g.get("overflowX") or "").strip().lower()
+        ovy = str(g.get("overflowY") or "").strip().lower()
+        if "hidden" in (ov, ovx, ovy):
+            hidden_hits.append(
+                {
+                    "idx": idx,
+                    "text": str(g.get("text") or "")[:24],
+                    "overflow": ov,
+                    "overflowX": ovx,
+                    "overflowY": ovy,
+                }
+            )
+        sw = g.get("scrollWidth")
+        cw = g.get("clientWidth")
+        if (
+            ovx not in ("", "visible")
+            and _is_real_number(sw)
+            and _is_real_number(cw)
+            and float(sw) > float(cw) + 1.0
+        ):
+            clipped_hits.append(
+                {
+                    "idx": idx,
+                    "text": str(g.get("text") or "")[:24],
+                    "overflowX": ovx,
+                    "scrollWidth": sw,
+                    "clientWidth": cw,
+                }
+            )
+    reasons: list[str] = []
+    if require_groups and not groups:
+        reasons.append("no .fp-group elements found")
+    if hidden_hits:
+        reasons.append(f"{len(hidden_hits)} .fp-group elements use overflow: hidden")
+    out = {
+        "ok": not reasons,
+        "label": label,
+        "groupCount": len(groups),
+        "hiddenOverflowCount": len(hidden_hits),
+        "hiddenHits": hidden_hits[:10],
+        "clippedCount": len(clipped_hits),
+        "clippedHits": clipped_hits[:10],
+        "reasons": reasons,
+    }
+    if reasons:
+        raise CheckFailure(f".fp-group overflow check failed at {label}: {out}")
+    return out
+
+
+def js_inspect_fp_groups_overflow(
+    cdp: CDPClient,
+    label: str,
+    *,
+    require_groups: bool = True,
+) -> dict[str, Any]:
+    info = cdp.evaluate(
+        """(() => {
+            const panel = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+                .find(p => !p.hidden && getComputedStyle(p).display !== 'none') || document.body;
+            const groups = Array.from(panel.querySelectorAll('.fp-group')).map(el => {
+                const cs = getComputedStyle(el);
+                return {
+                    text: (el.textContent || '').trim().slice(0, 24),
+                    overflow: cs.overflow || '',
+                    overflowX: cs.overflowX || '',
+                    overflowY: cs.overflowY || '',
+                    scrollWidth: el.scrollWidth,
+                    clientWidth: el.clientWidth,
+                };
+            });
+            return { groups };
+        })()"""
+    )
+    return validate_fp_groups_overflow(info, label, require_groups=require_groups)
+
+
+def validate_toast_inspection(
+    info: dict[str, Any],
+    label: str,
+    *,
+    fail_on_overlap: bool = True,
+) -> dict[str, Any]:
+    if fail_on_overlap and info.get("overlapCount", 0) > 0:
+        raise CheckFailure(f"stale toast occludes critical controls at {label}: {info}")
+    return info
+
+
 def js_inspect_toasts(
     cdp: CDPClient,
     label: str,
     *,
-    fail_on_overlap: bool = False,
+    fail_on_overlap: bool = True,
 ) -> dict[str, Any]:
     info = cdp.evaluate(
         """(() => {
@@ -2252,9 +2871,7 @@ def js_inspect_toasts(
         })()"""
         % json.dumps(label)
     )
-    if fail_on_overlap and info["overlapCount"] > 0:
-        raise CheckFailure(f"stale toast occludes critical controls at {label}: {info}")
-    return info
+    return validate_toast_inspection(info, label, fail_on_overlap=fail_on_overlap)
 
 
 def run_firefox_smoke(firefox_bin: Path, out_dir: Path, url: str) -> dict[str, Any]:
@@ -2362,7 +2979,13 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
     view_results: dict[str, Any] = {}
     assertions: dict[str, Any] = {}
     toast_checks: dict[str, Any] = {}
+    scroll_padding_checks: dict[str, Any] = {}
+    fp_group_overflow_checks: dict[str, Any] = {}
+    progressbar_checks: dict[str, Any] = {}
     assertions["toasts"] = toast_checks
+    assertions["scrollPaddingTop"] = scroll_padding_checks
+    assertions["fpGroupOverflow"] = fp_group_overflow_checks
+    assertions["progressbars"] = progressbar_checks
     firefox_result: dict[str, Any] = {"status": "NotRun", "reason": "Firefox not installed"}
     chrome_version = ""
 
@@ -2378,6 +3001,7 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
         cdp.call("Runtime.enable")
         cdp.call("Log.enable")
         cdp.call("Network.enable")
+        cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": TEST_CLOCK_SHIM_JS})
 
         # 1. Desktop 1280x800 Light
         cdp.set_viewport(1280, 800, mobile=False)
@@ -2404,6 +3028,7 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
         if tab_info["posTabindex"] > 0:
             raise CheckFailure(f"found {tab_info['posTabindex']} elements with tabindex > 0")
         assertions["desktopLight"] = {"overflow": light_overflow, **tab_info}
+        scroll_padding_checks["desktop"] = js_inspect_scroll_padding_top(cdp, "desktop-1280x800")
         p_light = shots_dir / "desktop-light.png"
         screenshots.append({"name": p_light.name, "path": str(p_light), "bytes": cdp.screenshot(p_light)})
 
@@ -2610,6 +3235,13 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
                 )
                 time.sleep(0.15)
                 expanded_overflow = js_overflow_check(cdp, "desktop-view-queue-partial-expanded")
+                expanded_bars = js_inspect_progressbars(
+                    cdp,
+                    "queue-batch-expanded",
+                    container_selector="#batch-10-items",
+                    min_count=10,
+                )
+                progressbar_checks["queue-batch-expanded"] = expanded_bars
                 expanded_check = cdp.evaluate(
                     r"""(() => {
                         const panel = Array.from(document.querySelectorAll('[role="tabpanel"]'))
@@ -2617,38 +3249,17 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
                         const toggle = panel.querySelector('[data-action="toggle-batch"]');
                         const list = panel.querySelector('#batch-10-items');
                         if (!toggle || !list) return { ok: false, reason: 'missing toggle or #batch-10-items' };
-                        const bars = Array.from(list.querySelectorAll('[role="progressbar"]'));
-                        const barResults = bars.map((b, idx) => {
-                            const rawNow = b.getAttribute('aria-valuenow');
-                            const valNow = rawNow !== null && rawNow.trim() !== '' ? Number(rawNow) : NaN;
-                            const validNow = Number.isFinite(valNow) && valNow >= 0 && valNow <= 100;
-                            const nodes = [b, ...Array.from(b.querySelectorAll('*'))];
-                            const hasScale = nodes.some(c => {
-                                const inlineT = c.getAttribute('style') || '';
-                                const compT = getComputedStyle(c).transform || '';
-                                return /scaleX\(/i.test(inlineT) || /matrix\(/i.test(compT);
-                            });
-                            return { idx, rawNow, validNow, hasScale, ok: validNow && hasScale };
-                        });
                         const hasForceOverwrite = Array.from(panel.querySelectorAll('button'))
                             .some(btn => (btn.textContent || '').includes('强行覆盖'));
                         const ok = toggle.getAttribute('aria-expanded') === 'true'
                             && !list.hidden
-                            && bars.length >= 10
-                            && barResults.every(r => r.ok)
                             && !hasForceOverwrite;
-                        return {
-                            ok,
-                            barCount: bars.length,
-                            allBarsValid: barResults.length > 0 && barResults.every(r => r.ok),
-                            invalidBars: barResults.filter(r => !r.ok).slice(0, 10),
-                            hasForceOverwrite,
-                        };
+                        return { ok, hasForceOverwrite };
                     })()"""
                 )
                 if not expanded_check["ok"]:
                     raise CheckFailure(
-                        f"queue partial-failure expanded progressbar check failed: {expanded_check}"
+                        f"queue partial-failure expanded state check failed: {expanded_check}"
                     )
                 cdp.evaluate(
                     """(() => {
@@ -2663,30 +3274,18 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
                 view_results["queue"]["partialFailCollapsed"] = collapsed_check
                 view_results["queue"]["partialFailExpanded"] = {
                     "overflow": expanded_overflow,
-                    **expanded_check,
+                    "barCount": expanded_bars["barCount"],
+                    "allBarsValid": expanded_bars["allBarsValid"],
+                    "maxAbsDelta": expanded_bars["maxAbsDelta"],
+                    "tolerance": expanded_bars["tolerance"],
+                    "hasForceOverwrite": expanded_check["hasForceOverwrite"],
+                    "bars": expanded_bars["bars"],
                 }
 
                 js_click_matching_button(cdp, [r"^normal$", r"正常四级进度"])
                 time.sleep(0.1)
-                bar_check = cdp.evaluate(
-                    r"""(() => {
-                        const panel = Array.from(document.querySelectorAll('[role="tabpanel"]'))
-                            .find(p => !p.hidden && getComputedStyle(p).display !== 'none') || document.body;
-                        const bars = Array.from(panel.querySelectorAll('[role="progressbar"]'));
-                        if (bars.length === 0) return { ok: false, reason: 'no role=progressbar' };
-                        let foundScaleX = false;
-                        for (const b of bars) {
-                            for (const c of [b, ...Array.from(b.querySelectorAll('*'))]) {
-                                const inlineT = c.getAttribute('style') || '';
-                                const compT = getComputedStyle(c).transform || '';
-                                if (/scaleX/i.test(inlineT) || /matrix\(/i.test(compT)) foundScaleX = true;
-                            }
-                        }
-                        return { ok: foundScaleX, count: bars.length, foundScaleX };
-                    })()"""
-                )
-                if not bar_check["ok"]:
-                    raise CheckFailure(f"queue normal role=progressbar check failed: {bar_check}")
+                bar_check = js_inspect_progressbars(cdp, "queue-normal", min_count=1)
+                progressbar_checks["queue-normal"] = bar_check
 
                 js_click_matching_button(cdp, [r"^unsupported-fs$", r"DiskPublishUnsupportedFs", r"不支持原子"])
                 time.sleep(0.1)
@@ -2757,6 +3356,9 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
                 mm_text = js_active_panel_text(cdp)
                 if "[≠]" not in mm_text:
                     raise CheckFailure("trust MismatchLocked view missing '[≠]' diff marker")
+                fp_group_overflow_checks["desktop-trust-mismatch"] = js_inspect_fp_groups_overflow(
+                    cdp, "desktop-trust-mismatch"
+                )
                 p_mm = shots_dir / "trust-mismatch.png"
                 screenshots.append({"name": p_mm.name, "path": str(p_mm), "bytes": cdp.screenshot(p_mm)})
                 view_results["trust"]["fingerprintAndMismatchVerified"] = True
@@ -2765,7 +3367,7 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
                 d_text = js_active_panel_text(cdp)
                 if "已观测事实" not in d_text or "未知" not in d_text:
                     raise CheckFailure("R3 diag view missing '已观测事实' or '未知' section")
-                toast_checks["diag-r3"] = js_inspect_toasts(cdp, "diag-r3")
+                toast_checks["diag-r3"] = js_inspect_toasts(cdp, "diag-r3", fail_on_overlap=True)
                 p_diag = shots_dir / "diag-r3.png"
                 screenshots.append({"name": p_diag.name, "path": str(p_diag), "bytes": cdp.screenshot(p_diag)})
                 view_results["diag"]["factsAndUnknownVerified"] = True
@@ -2883,12 +3485,18 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
                     raise CheckFailure("settings view missing trust_pins.json backup exclusion notice")
                 view_results["settings"]["backupIsolationVerified"] = True
 
+            if view != "queue":
+                extra_bars = js_inspect_progressbars(cdp, f"desktop-view-{view}", min_count=0)
+                if extra_bars["barCount"] > 0:
+                    progressbar_checks[f"desktop-view-{view}"] = extra_bars
+
         # 5. Mobile 390x844 Web Portal touch targets + overflow + toast occlusion
         cdp.set_viewport(390, 844, mobile=True)
         cdp.evaluate("window.scrollTo(0, 0)")
         js_select_tab(cdp, "web")
         time.sleep(0.2)
         mob_overflow = js_overflow_check(cdp, "mobile-390x844-web")
+        scroll_padding_checks["mobile"] = js_inspect_scroll_padding_top(cdp, "mobile-390x844")
         touch_check = cdp.evaluate(
             """(() => {
                 const panel = Array.from(document.querySelectorAll('[role="tabpanel"]'))
@@ -2978,17 +3586,125 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
         )
         if not mob_mm_check["hasDiffMarker"] or mob_mm_check["fpCount"] == 0:
             raise CheckFailure(f"mobile-trust-mismatch missing '[≠]' or fingerprints: {mob_mm_check}")
-        toast_checks["mobile-trust-mismatch"] = js_inspect_toasts(cdp, "mobile-trust-mismatch")
+        fp_group_overflow_checks["mobile-trust-mismatch"] = js_inspect_fp_groups_overflow(
+            cdp, "mobile-trust-mismatch"
+        )
+        toast_checks["mobile-trust-mismatch"] = js_inspect_toasts(
+            cdp, "mobile-trust-mismatch", fail_on_overlap=True
+        )
         assertions["mobileTrustMismatch"] = {"overflow": mob_mm_overflow, **mob_mm_check}
         p_mob_mm = shots_dir / "mobile-trust-mismatch.png"
         screenshots.append({"name": p_mob_mm.name, "path": str(p_mob_mm), "bytes": cdp.screenshot(p_mob_mm)})
 
-        # 6. PIN 5-wrong lockout + 60s countdown ring (initial & ~2.5s mid capture)
+        # 5d. Mobile 390x844 scrolled to second fingerprint panel (c742 + [≠])
+        peer2_state = cdp.evaluate(
+            r"""(() => {
+                const panel = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+                    .find(p => !p.hidden && getComputedStyle(p).display !== 'none') || document.body;
+                const fpPanels = Array.from(panel.querySelectorAll('.fp-panel'));
+                const targetIdx = fpPanels.findIndex(p => {
+                    const t = (p.innerText || '').toLowerCase();
+                    return t.includes('c742') && t.includes('[≠]');
+                });
+                const peer2 = targetIdx >= 0 ? fpPanels[targetIdx] : (fpPanels[1] || null);
+                if (!peer2) return { found: false, panelCount: fpPanels.length };
+                peer2.scrollIntoView({ block: 'center', behavior: 'instant' });
+                return { found: true, panelCount: fpPanels.length, targetIdx };
+            })()"""
+        )
+        if not peer2_state.get("found"):
+            raise CheckFailure(f"mobile-trust-mismatch-peer2 panel not found: {peer2_state}")
+        time.sleep(0.15)
+        mob_mm_peer2_overflow = js_overflow_check(cdp, "mobile-390x844-trust-mismatch-peer2")
+        peer2_check = cdp.evaluate(
+            r"""(() => {
+                const panel = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+                    .find(p => !p.hidden && getComputedStyle(p).display !== 'none') || document.body;
+                const fpPanels = Array.from(panel.querySelectorAll('.fp-panel'));
+                const targetIdx = fpPanels.findIndex(p => {
+                    const t = (p.innerText || '').toLowerCase();
+                    return t.includes('c742') && t.includes('[≠]');
+                });
+                const peer2 = targetIdx >= 0 ? fpPanels[targetIdx] : null;
+                if (!peer2) return { ok: false, reason: 'peer2 panel with c742 and [≠] not found' };
+                const pr = peer2.getBoundingClientRect();
+                const topbar = document.querySelector('.lab-topbar, header');
+                const topbarBottom = topbar ? topbar.getBoundingClientRect().bottom : 0;
+                const spPx = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop || '0') || 0;
+                const rawEl = peer2.querySelector('[data-fingerprint-raw]');
+                const rawHex = rawEl ? (rawEl.getAttribute('data-fingerprint-raw') || '').trim().toLowerCase() : '';
+                const visibleText = peer2.innerText || '';
+                const charsHex = Array.from(peer2.querySelectorAll('.fp-chars'))
+                    .map(e => (e.textContent || '').trim())
+                    .join('')
+                    .toLowerCase();
+                const hasEllipsis = visibleText.includes('…') || visibleText.includes('...');
+                const hasFull64Hex = /^[0-9a-f]{64}$/.test(rawHex) && charsHex === rawHex && !hasEllipsis;
+                const hasC742 = visibleText.toLowerCase().includes('c742');
+                const hasDiffMarker = visibleText.includes('[≠]');
+                const fullyVisible = pr.top >= topbarBottom - 1 && pr.bottom <= window.innerHeight + 1
+                    && pr.left >= -1 && pr.right <= window.innerWidth + 1;
+                const groups = Array.from(peer2.querySelectorAll('.fp-group'));
+                const hiddenOverflowGroups = groups.filter(g => {
+                    const cs = getComputedStyle(g);
+                    return [cs.overflow, cs.overflowX, cs.overflowY].some(v => (v || '').toLowerCase() === 'hidden');
+                }).length;
+                const outsideGroups = groups.filter(g => {
+                    const gr = g.getBoundingClientRect();
+                    return gr.left < pr.left - 1 || gr.right > pr.right + 1
+                        || gr.top < pr.top - 1 || gr.bottom > pr.bottom + 1;
+                }).length;
+                const clippedGroups = groups.filter(g => {
+                    const cs = getComputedStyle(g);
+                    return (cs.overflowX || '').toLowerCase() !== 'visible' && g.scrollWidth > g.clientWidth + 1;
+                }).length;
+                const ok = targetIdx === 1 && hasC742 && hasDiffMarker && hasFull64Hex
+                    && fullyVisible && hiddenOverflowGroups === 0 && outsideGroups === 0 && clippedGroups === 0;
+                return {
+                    ok,
+                    targetIdx,
+                    hasC742,
+                    hasDiffMarker,
+                    hasFull64Hex,
+                    hasEllipsis,
+                    fullyVisible,
+                    scrollPaddingTopPx: Math.round(spPx * 100) / 100,
+                    topbarBottomPx: Math.round(topbarBottom * 100) / 100,
+                    panelRect: {
+                        top: Math.round(pr.top * 100) / 100,
+                        bottom: Math.round(pr.bottom * 100) / 100,
+                        left: Math.round(pr.left * 100) / 100,
+                        right: Math.round(pr.right * 100) / 100,
+                        w: Math.round(pr.width * 100) / 100,
+                        h: Math.round(pr.height * 100) / 100,
+                    },
+                    groupCount: groups.length,
+                    hiddenOverflowGroups,
+                    outsideGroups,
+                    clippedGroups,
+                };
+            })()"""
+        )
+        if not peer2_check.get("ok"):
+            raise CheckFailure(f"mobile-trust-mismatch-peer2 assertion failed: {peer2_check}")
+        fp_group_overflow_checks["mobile-trust-mismatch-peer2"] = js_inspect_fp_groups_overflow(
+            cdp, "mobile-trust-mismatch-peer2"
+        )
+        toast_checks["mobile-trust-mismatch-peer2"] = js_inspect_toasts(
+            cdp, "mobile-trust-mismatch-peer2", fail_on_overlap=True
+        )
+        assertions["mobileTrustMismatchPeer2"] = {"overflow": mob_mm_peer2_overflow, **peer2_check}
+        p_mob_mm2 = shots_dir / "mobile-trust-mismatch-peer2.png"
+        screenshots.append({"name": p_mob_mm2.name, "path": str(p_mob_mm2), "bytes": cdp.screenshot(p_mob_mm2)})
+
+        # 6. PIN 5-wrong lockout + 60s countdown ring (initial, ~2.5s mid, and <30s late capture)
         cdp.set_viewport(1280, 800, mobile=False)
         cdp.evaluate("window.scrollTo(0, 0)")
         js_select_tab(cdp, "web")
         time.sleep(0.15)
-        toast_checks["trust-pin-lock-after-tab"] = js_inspect_toasts(cdp, "trust-pin-lock-after-tab")
+        toast_checks["trust-pin-lock-after-tab"] = js_inspect_toasts(
+            cdp, "trust-pin-lock-after-tab", fail_on_overlap=True
+        )
         js_click_matching_button(cdp, [r"^pin-lock-5$", r"错\s*5\s*次", r"5\s*次.*锁", r"触发.*锁"])
         time.sleep(0.25)
         read_ring_js = r"""(() => {
@@ -3037,6 +3753,21 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
                 const d = a.compDeg !== null ? (a.compDeg > 180 ? 360 - a.compDeg : a.compDeg) : 0;
                 return Math.max(mx, d);
             }, 0);
+            const normZero = (deg) => (deg === null || deg >= 359.5) ? 0 : deg;
+            const rightArc = arcStates[0] || null;
+            const leftArc = arcStates[1] || null;
+            let sweepAngleDeg = null;
+            if (rightArc && rightArc.opacity > 0.05 && rightArc.compDeg !== null) {
+                sweepAngleDeg = normZero(rightArc.compDeg);
+            } else if (leftArc && leftArc.opacity > 0.05 && rightArc && rightArc.opacity <= 0.05 && leftArc.compDeg !== null) {
+                sweepAngleDeg = 180 + normZero(leftArc.compDeg);
+            }
+            let inlineSweepAngleDeg = null;
+            if (rightArc && rightArc.opacity > 0.05 && rightArc.inlineDeg !== null) {
+                inlineSweepAngleDeg = normZero(rightArc.inlineDeg);
+            } else if (leftArc && leftArc.opacity > 0.05 && rightArc && rightArc.opacity <= 0.05 && leftArc.inlineDeg !== null) {
+                inlineSweepAngleDeg = 180 + normZero(leftArc.inlineDeg);
+            }
             return {
                 hasRing: !!ring,
                 secText: secText.trim(),
@@ -3044,6 +3775,15 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
                 arcStates,
                 hasNonZeroRotation,
                 maxAngleDeg: Math.round(maxAngleDeg * 100) / 100,
+                rightOpacity: rightArc ? rightArc.opacity : null,
+                leftOpacity: leftArc ? leftArc.opacity : null,
+                rightCompDeg: rightArc ? rightArc.compDeg : null,
+                leftCompDeg: leftArc ? leftArc.compDeg : null,
+                rightInlineDeg: rightArc ? rightArc.inlineDeg : null,
+                leftInlineDeg: leftArc ? leftArc.inlineDeg : null,
+                sweepAngleDeg: sweepAngleDeg !== null ? Math.round(sweepAngleDeg * 100) / 100 : null,
+                inlineSweepAngleDeg: inlineSweepAngleDeg !== null ? Math.round(inlineSweepAngleDeg * 100) / 100 : null,
+                clockOffsetMs: typeof globalThis.__gyTestClockOffsetMs === 'number' ? globalThis.__gyTestClockOffsetMs : 0,
             };
         })()"""
         lock_state = cdp.evaluate(
@@ -3073,7 +3813,9 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
             raise CheckFailure(f"PIN lockout missing [data-pin-locked='true'] panel: {lock_state}")
         if not (lock_state["hasRing"] and lock_state["hasSeconds"]):
             raise CheckFailure(f"PIN lockout missing countdown ring or 60s text: {lock_state}")
-        toast_checks["trust-pin-lock"] = js_inspect_toasts(cdp, "trust-pin-lock")
+        toast_checks["trust-pin-lock"] = js_inspect_toasts(
+            cdp, "trust-pin-lock", fail_on_overlap=True
+        )
         initial_ring = cdp.evaluate(read_ring_js)
         p_lock = shots_dir / "trust-pin-lock.png"
         screenshots.append({"name": p_lock.name, "path": str(p_lock), "bytes": cdp.screenshot(p_lock)})
@@ -3106,6 +3848,63 @@ def check_browser_runtime(root: Path, out_dir: Path) -> dict[str, Any]:
             )
         p_lock_mid = shots_dir / "trust-pin-lock-mid.png"
         screenshots.append({"name": p_lock_mid.name, "path": str(p_lock_mid), "bytes": cdp.screenshot(p_lock_mid)})
+
+        # 6c. Advance isolated CDP session clock into second half (<30s remaining, >180 deg sweep)
+        has_clock_shim = bool(cdp.evaluate("typeof globalThis.__gyAdvanceTestClock === 'function'"))
+        if not has_clock_shim:
+            raise CheckFailure("isolated CDP test clock shim (__gyAdvanceTestClock) not installed")
+        mid_sec = int(mid_ring["secVal"])
+        advance_ms = max(30000, min(40000, (mid_sec - PIN_LOCK_LATE_TARGET_SECONDS) * 1000))
+        cdp.evaluate(f"globalThis.__gyAdvanceTestClock({advance_ms})")
+        wait_for(
+            lambda: cdp.evaluate(
+                r"""(() => {
+                    const panel = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+                        .find(p => !p.hidden && getComputedStyle(p).display !== 'none') || document.body;
+                    const secEl = panel.querySelector('#pin-lock-seconds');
+                    const m = ((secEl ? secEl.textContent : '') || '').match(/(\d+)/);
+                    const secVal = m ? Number.parseInt(m[1], 10) : null;
+                    const ring = panel.querySelector('#pin-countdown-ring, [data-countdown-ring]');
+                    const arcs = ring ? Array.from(ring.querySelectorAll('.ring-arc')) : [];
+                    if (secVal === null || !(secVal > 0 && secVal < 30) || arcs.length < 2) return false;
+                    const rOp = Number.parseFloat(getComputedStyle(arcs[0]).opacity || '1');
+                    const lOp = Number.parseFloat(getComputedStyle(arcs[1]).opacity || '1');
+                    if (rOp > 0.05 || lOp <= 0.9) return false;
+                    const rotM = (arcs[1].style.transform || '').match(/rotate\(\s*(-?\d+(?:\.\d+)?)deg\s*\)/i);
+                    const matM = (getComputedStyle(arcs[1]).transform || '').match(/matrix\(\s*(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)\s*,\s*(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)\s*,/i);
+                    if (!rotM || !matM) return false;
+                    const inDeg = ((Number.parseFloat(rotM[1]) % 360) + 360) % 360;
+                    const cpDeg = ((Math.atan2(Number.parseFloat(matM[2]), Number.parseFloat(matM[1])) * 180 / Math.PI) % 360 + 360) % 360;
+                    const diff = Math.min(Math.abs(cpDeg - inDeg), 360 - Math.abs(cpDeg - inDeg));
+                    return inDeg > 1.0 && inDeg < 179.0 && cpDeg > 1.0 && cpDeg < 179.0 && diff <= 3.0;
+                })()"""
+            ),
+            5.0,
+            "PIN lock late countdown ring settled (<30s, >180 deg)",
+        )
+        toast_checks["trust-pin-lock-late"] = js_inspect_toasts(
+            cdp, "trust-pin-lock-late", fail_on_overlap=True
+        )
+        late_ring = cdp.evaluate(read_ring_js)
+        late_validation = validate_pin_lock_late(
+            late_ring.get("secVal"),
+            late_ring.get("sweepAngleDeg"),
+            right_opacity=late_ring.get("rightOpacity"),
+            left_opacity=late_ring.get("leftOpacity"),
+            inline_sweep_angle_deg=late_ring.get("inlineSweepAngleDeg"),
+        )
+        assertions["pinLockLate"] = {
+            "clockAdvanceMs": advance_ms,
+            "clockMethod": (
+                "Page.addScriptToEvaluateOnNewDocument performance.now() offset shim "
+                "(offset=0 until after trust-pin-lock-mid.png); driven by real "
+                "setInterval(syncCountdownTick, 250) and real CSS .ring-arc transition"
+            ),
+            "late": late_ring,
+            "validated": late_validation,
+        }
+        p_lock_late = shots_dir / "trust-pin-lock-late.png"
+        screenshots.append({"name": p_lock_late.name, "path": str(p_lock_late), "bytes": cdp.screenshot(p_lock_late)})
 
         # Final console / exception / network cleanliness checks
         if cdp.console_errors:
@@ -3658,6 +4457,311 @@ def run_self_test() -> int:
                 "expectedFailId": "browser-dom-smoke",
             }
         )
+
+    # Wave 1 tightened QA validator unit tests (pure-Python, exact production helpers)
+    def _must_fail(fn: Any) -> tuple[bool, str]:
+        try:
+            fn()
+            return False, "expected CheckFailure but passed"
+        except CheckFailure as exc:
+            return True, str(exc)
+
+    def _must_pass(fn: Any) -> tuple[bool, str]:
+        try:
+            fn()
+            return True, ""
+        except CheckFailure as exc:
+            return False, str(exc)
+
+    def _bar(
+        raw_now: Any,
+        *,
+        inline_t: str = "",
+        comp_t: str = "",
+        style_attr: str = "",
+        raw_min: Any = "0",
+        raw_max: Any = "100",
+        inline_w: str = "",
+        inline_h: str = "",
+        trans_prop: str = "transform",
+    ) -> dict[str, Any]:
+        return {
+            "label": "unit-bar",
+            "ariaValueNow": raw_now,
+            "ariaValueMin": raw_min,
+            "ariaValueMax": raw_max,
+            "nodes": [
+                {"isRoot": True, "transitionProperty": "none"},
+                {
+                    "isRoot": False,
+                    "inlineTransform": inline_t,
+                    "inlineStyleAttr": style_attr,
+                    "computedTransform": comp_t,
+                    "inlineWidth": inline_w,
+                    "inlineHeight": inline_h,
+                    "transitionProperty": trans_prop,
+                },
+            ],
+        }
+
+    # Progressbar scaleX <-> aria-valuenow consistency tests
+    ok_pb_match, msg_pb_match = _must_pass(
+        lambda: validate_progressbars(
+            [
+                _bar("75", inline_t="scaleX(0.7500)", comp_t="matrix(0.75, 0, 0, 1, 0, 0)"),
+                _bar(
+                    "85",
+                    raw_min="10",
+                    raw_max="110",
+                    style_attr="transform: scaleX(0.75);",
+                    comp_t="matrix3d(0.75, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)",
+                ),
+                _bar("35", inline_t="scaleX(0.3450)", comp_t="matrix(0.345, 0, 0, 1, 0, 0)"),
+            ],
+            "selftest-pb-match",
+            min_count=3,
+        )
+    )
+    cases.append(
+        {
+            "case": "bonus-progressbar-scalex-match-passes",
+            "ok": ok_pb_match,
+            "expectedExitCode": 0,
+            "actualExitCode": 0 if ok_pb_match else 20,
+            "expectedFailId": None,
+            "detail": msg_pb_match,
+        }
+    )
+
+    ok_pb_mis, msg_pb_mis = _must_fail(
+        lambda: validate_progressbars(
+            [_bar("75", inline_t="scaleX(0.35)", comp_t="matrix(0.35, 0, 0, 1, 0, 0)")],
+            "selftest-pb-mismatch",
+        )
+    )
+    cases.append(
+        {
+            "case": "bonus-progressbar-scalex-mismatch-fails",
+            "ok": ok_pb_mis and "0.35" in msg_pb_mis and "0.75" in msg_pb_mis,
+            "expectedExitCode": 20,
+            "actualExitCode": 20 if ok_pb_mis else 0,
+            "expectedFailId": "browser-dom-smoke",
+        }
+    )
+
+    ok_pb_cp, msg_pb_cp = _must_fail(
+        lambda: validate_progressbars(
+            [_bar("75", inline_t="scaleX(0.75)", comp_t="matrix(0.35, 0, 0, 1, 0, 0)")],
+            "selftest-pb-computed-mismatch",
+        )
+    )
+    cases.append(
+        {
+            "case": "bonus-progressbar-computed-mismatch-fails",
+            "ok": ok_pb_cp and "computed scaleX=0.35" in msg_pb_cp,
+            "expectedExitCode": 20,
+            "actualExitCode": 20 if ok_pb_cp else 0,
+            "expectedFailId": "browser-dom-smoke",
+        }
+    )
+
+    ok_pb_noval, msg_pb_noval = _must_fail(
+        lambda: validate_progressbars(
+            [_bar(None, inline_t="scaleX(0.5)", comp_t="matrix(0.5, 0, 0, 1, 0, 0)")],
+            "selftest-pb-missing-valuenow",
+        )
+    )
+    cases.append(
+        {
+            "case": "bonus-progressbar-missing-valuenow-fails",
+            "ok": ok_pb_noval and "missing aria-valuenow" in msg_pb_noval,
+            "expectedExitCode": 20,
+            "actualExitCode": 20 if ok_pb_noval else 0,
+            "expectedFailId": "browser-dom-smoke",
+        }
+    )
+
+    ok_pb_wh1, msg_pb_wh1 = _must_fail(
+        lambda: validate_progressbars(
+            [_bar("75", inline_t="scaleX(0.75)", comp_t="matrix(0.75, 0, 0, 1, 0, 0)", inline_w="75%")],
+            "selftest-pb-width-driven",
+        )
+    )
+    ok_pb_wh2, msg_pb_wh2 = _must_fail(
+        lambda: validate_progressbars(
+            [_bar("75", inline_t="scaleX(0.75)", comp_t="matrix(0.75, 0, 0, 1, 0, 0)", trans_prop="width")],
+            "selftest-pb-width-transition",
+        )
+    )
+    ok_pb_wh = ok_pb_wh1 and ok_pb_wh2 and "width/height" in msg_pb_wh1 and "width/height" in msg_pb_wh2
+    cases.append(
+        {
+            "case": "bonus-progressbar-width-driven-fails",
+            "ok": ok_pb_wh,
+            "expectedExitCode": 20,
+            "actualExitCode": 20 if ok_pb_wh else 0,
+            "expectedFailId": "browser-dom-smoke",
+        }
+    )
+
+    # Toast overlap strict enforcement tests
+    ok_toast_fail, _ = _must_fail(
+        lambda: validate_toast_inspection(
+            {"label": "t", "visibleCount": 1, "overlapCount": 1, "overlaps": [{"toast": "x"}]},
+            "selftest-toast-overlap",
+            fail_on_overlap=True,
+        )
+    )
+    cases.append(
+        {
+            "case": "bonus-toast-overlap-fails-when-strict",
+            "ok": ok_toast_fail,
+            "expectedExitCode": 20,
+            "actualExitCode": 20 if ok_toast_fail else 0,
+            "expectedFailId": "browser-dom-smoke",
+        }
+    )
+
+    ok_toast_pass, msg_toast_pass = _must_pass(
+        lambda: validate_toast_inspection(
+            {"label": "t", "visibleCount": 0, "overlapCount": 0, "overlaps": []},
+            "selftest-toast-clean",
+            fail_on_overlap=True,
+        )
+    )
+    cases.append(
+        {
+            "case": "bonus-toast-zero-overlap-passes",
+            "ok": ok_toast_pass,
+            "expectedExitCode": 0,
+            "actualExitCode": 0 if ok_toast_pass else 20,
+            "expectedFailId": None,
+            "detail": msg_toast_pass,
+        }
+    )
+
+    # PIN lock late second-half countdown tests
+    ok_late_sec30, _ = _must_fail(lambda: validate_pin_lock_late(30, 216.0))
+    ok_late_sec0, _ = _must_fail(lambda: validate_pin_lock_late(0, 216.0))
+    ok_late_sec = ok_late_sec30 and ok_late_sec0
+    cases.append(
+        {
+            "case": "bonus-pin-lock-late-rejects-high-seconds",
+            "ok": ok_late_sec,
+            "expectedExitCode": 20,
+            "actualExitCode": 20 if ok_late_sec else 0,
+            "expectedFailId": "browser-dom-smoke",
+        }
+    )
+
+    ok_late_a180, _ = _must_fail(lambda: validate_pin_lock_late(24, 180.0))
+    ok_late_a140, _ = _must_fail(lambda: validate_pin_lock_late(24, 140.0))
+    ok_late_a359, _ = _must_fail(lambda: validate_pin_lock_late(24, 359.0))
+    ok_late_rop, _ = _must_fail(
+        lambda: validate_pin_lock_late(24, 216.0, right_opacity=0.4, left_opacity=1.0)
+    )
+    ok_late_ang = ok_late_a180 and ok_late_a140 and ok_late_a359 and ok_late_rop
+    cases.append(
+        {
+            "case": "bonus-pin-lock-late-rejects-first-half-angle",
+            "ok": ok_late_ang,
+            "expectedExitCode": 20,
+            "actualExitCode": 20 if ok_late_ang else 0,
+            "expectedFailId": "browser-dom-smoke",
+        }
+    )
+
+    ok_late_pass, msg_late_pass = _must_pass(
+        lambda: validate_pin_lock_late(
+            24, 216.0, right_opacity=0.0, left_opacity=1.0, inline_sweep_angle_deg=216.0
+        )
+    )
+    cases.append(
+        {
+            "case": "bonus-pin-lock-late-valid-passes",
+            "ok": ok_late_pass,
+            "expectedExitCode": 0,
+            "actualExitCode": 0 if ok_late_pass else 20,
+            "expectedFailId": None,
+            "detail": msg_late_pass,
+        }
+    )
+
+    # .fp-group overflow: hidden silent-clipping tests
+    ok_fp_h1, _ = _must_fail(
+        lambda: validate_fp_groups_overflow(
+            {"groups": [{"text": "c742", "overflow": "hidden", "overflowX": "hidden", "overflowY": "hidden"}]},
+            "selftest-fp-hidden",
+        )
+    )
+    ok_fp_h2, _ = _must_fail(
+        lambda: validate_fp_groups_overflow(
+            {"groups": [{"text": "c742", "overflow": "visible", "overflowX": "hidden", "overflowY": "visible"}]},
+            "selftest-fp-ovx-hidden",
+        )
+    )
+    ok_fp_hid = ok_fp_h1 and ok_fp_h2
+    cases.append(
+        {
+            "case": "bonus-fp-group-overflow-hidden-fails",
+            "ok": ok_fp_hid,
+            "expectedExitCode": 20,
+            "actualExitCode": 20 if ok_fp_hid else 0,
+            "expectedFailId": "browser-dom-smoke",
+        }
+    )
+
+    ok_fp_vis, msg_fp_vis = _must_pass(
+        lambda: validate_fp_groups_overflow(
+            {"groups": [{"text": "c742", "overflow": "visible", "overflowX": "visible", "overflowY": "visible", "scrollWidth": 60, "clientWidth": 60}]},
+            "selftest-fp-visible",
+        )
+    )
+    cases.append(
+        {
+            "case": "bonus-fp-group-overflow-visible-passes",
+            "ok": ok_fp_vis,
+            "expectedExitCode": 0,
+            "actualExitCode": 0 if ok_fp_vis else 20,
+            "expectedFailId": None,
+            "detail": msg_fp_vis,
+        }
+    )
+
+    # scroll-padding-top vs sticky topbar height tests
+    ok_sp_0, _ = _must_fail(
+        lambda: validate_scroll_padding_top({"scrollPaddingTop": "0px", "topbarHeightPx": 56.0}, "sp-0")
+    )
+    ok_sp_auto, _ = _must_fail(
+        lambda: validate_scroll_padding_top({"scrollPaddingTop": "auto", "topbarHeightPx": 56.0}, "sp-auto")
+    )
+    ok_sp_short, _ = _must_fail(
+        lambda: validate_scroll_padding_top({"scrollPaddingTop": "52px", "topbarHeightPx": 92.0}, "sp-short")
+    )
+    ok_sp_fail = ok_sp_0 and ok_sp_auto and ok_sp_short
+    cases.append(
+        {
+            "case": "bonus-scroll-padding-top-too-small-fails",
+            "ok": ok_sp_fail,
+            "expectedExitCode": 20,
+            "actualExitCode": 20 if ok_sp_fail else 0,
+            "expectedFailId": "browser-dom-smoke",
+        }
+    )
+
+    ok_sp_pass, msg_sp_pass = _must_pass(
+        lambda: validate_scroll_padding_top({"scrollPaddingTop": "96px", "topbarHeightPx": 92.0}, "sp-ok")
+    )
+    cases.append(
+        {
+            "case": "bonus-scroll-padding-top-valid-passes",
+            "ok": ok_sp_pass,
+            "expectedExitCode": 0,
+            "actualExitCode": 0 if ok_sp_pass else 20,
+            "expectedFailId": None,
+            "detail": msg_sp_pass,
+        }
+    )
 
     all_ok = all(c["ok"] for c in cases)
     summary = {

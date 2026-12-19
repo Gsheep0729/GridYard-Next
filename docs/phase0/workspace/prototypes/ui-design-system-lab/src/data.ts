@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Static offline fixtures and canonical metadata aligned with DEC-004, DEC-006, DEC-016 and 03-screens spec.
 
+import {
+  getConnTierMeta,
+  isChatAllowedForTier,
+  type ConnTier,
+} from "./components/conn_tier_badge.js";
+import { splitFingerprintGroups } from "./components/fingerprint_grid.js";
+import { getTrustStatePresentation } from "./components/trust_state_view.js";
 import type { IconName } from "./icons.js";
+
+export { splitFingerprintGroups };
 
 export type ViewId = "radar" | "queue" | "trust" | "web" | "diag" | "settings";
 export type ThemeMode = "light" | "dark";
@@ -33,7 +42,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
 export interface PathMeta {
   readonly id: PathPresetId;
-  readonly tier: 0 | 1 | 2 | 3 | 4;
+  readonly tier: ConnTier;
   readonly shortTab: string;
   readonly badgeLabel: string;
   readonly icon: IconName;
@@ -48,9 +57,8 @@ export interface PathMeta {
   readonly peerNote?: string;
 }
 
-export const DEC016_RELAY_COPY = "当前为中继路径，按开发期安全策略在线聊天仅限直连";
-export const DEC016_UNREACHABLE_COPY =
-  "当前尚未建立直连路径，在线聊天已停用；可查看历史记录或打开 R3 诊断卡片。";
+export const DEC016_RELAY_COPY = getConnTierMeta(2).disabledReason ?? "";
+export const DEC016_UNREACHABLE_COPY = getConnTierMeta(4).disabledReason ?? "";
 
 export const PATH_PRESETS: Readonly<Record<PathPresetId, PathMeta>> = {
   "t0-lan": {
@@ -63,7 +71,7 @@ export const PATH_PRESETS: Readonly<Record<PathPresetId, PathMeta>> = {
     transportDesc: "TCP + TLS 1.3 + yamux",
     egressLabel: "同子网 LAN（不出校）",
     egressUnknown: false,
-    chatAllowed: true,
+    chatAllowed: isChatAllowedForTier(0),
     chatLockCopy: "",
     fileHint: "局域网直传，经对方接收确认后原子落盘。",
     relayQuota: "—（直连未启用中继）",
@@ -78,7 +86,7 @@ export const PATH_PRESETS: Readonly<Record<PathPresetId, PathMeta>> = {
     transportDesc: "IPv6 单播 + QUIC",
     egressLabel: "全局 IPv6（留域待核实）",
     egressUnknown: true,
-    chatAllowed: true,
+    chatAllowed: isChatAllowedForTier(0),
     chatLockCopy: "",
     fileHint: "直连可用；因全局 IPv6 无法仅靠前缀证明不出校，受未知留域路径策略约束。",
     relayQuota: "—（直连未启用中继）",
@@ -93,7 +101,7 @@ export const PATH_PRESETS: Readonly<Record<PathPresetId, PathMeta>> = {
     transportDesc: "DCUtR 协同打洞 + QUIC",
     egressLabel: "校内跨网段直连",
     egressUnknown: false,
-    chatAllowed: true,
+    chatAllowed: isChatAllowedForTier(1),
     chatLockCopy: "",
     fileHint: "探测预算 ≤32 pkt/s、≤3s 收敛后已建立端到端直连。",
     relayQuota: "—（直连未启用中继）",
@@ -108,7 +116,7 @@ export const PATH_PRESETS: Readonly<Record<PathPresetId, PathMeta>> = {
     transportDesc: "单层 E2E TLS 1.3（经授权宿主）",
     egressLabel: "经校内临时宿主转发（零落盘）",
     egressUnknown: false,
-    chatAllowed: false,
+    chatAllowed: isChatAllowedForTier(2),
     chatLockCopy: DEC016_RELAY_COPY,
     fileHint: "经临时中继发送文件（限速 / 零落盘）",
     relayQuota: "配额 512 MiB · TTL 30 分钟",
@@ -124,7 +132,7 @@ export const PATH_PRESETS: Readonly<Record<PathPresetId, PathMeta>> = {
     transportDesc: "TCP / WSS 443 · 双角色票据",
     egressLabel: "经 gridyard-server 透传密文",
     egressUnknown: false,
-    chatAllowed: false,
+    chatAllowed: isChatAllowedForTier(3),
     chatLockCopy: DEC016_RELAY_COPY,
     fileHint: "经校内服中继发送文件（双角色票据 / 密文透传）",
     relayQuota: "配额 2 GiB · TTL 60 分钟",
@@ -139,7 +147,7 @@ export const PATH_PRESETS: Readonly<Record<PathPresetId, PathMeta>> = {
     transportDesc: "无可达通道（已耗尽 Tier 0–3）",
     egressLabel: "无法判定",
     egressUnknown: true,
-    chatAllowed: false,
+    chatAllowed: isChatAllowedForTier(4),
     chatLockCopy: DEC016_UNREACHABLE_COPY,
     fileHint: "当前无可达传输路径，请打开 R3 诊断卡片查看已观测事实与未知项。",
     relayQuota: "无可用中继宿主或校内服",
@@ -264,14 +272,6 @@ export const FP_MISMATCH_HEX = "9f86d081884c7d659a2feaa0c55ad015c7424f1b2b0b822c
 export const FP_WEB_CERT_HEX = "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a";
 export const DEMO_WEB_PIN = "482910";
 
-export function splitFingerprintGroups(hex: string): readonly string[] {
-  const groups: string[] = [];
-  for (let i = 0; i < 64; i += 4) {
-    groups.push(hex.slice(i, i + 4));
-  }
-  return groups;
-}
-
 export interface TrustMeta {
   readonly state: TrustState;
   readonly backendState: string;
@@ -293,7 +293,7 @@ export const TRUST_META: Readonly<Record<TrustState, TrustMeta>> = {
   Untrusted: {
     state: "Untrusted",
     backendState: "NotPaired",
-    label: "未信任",
+    label: getTrustStatePresentation("Untrusted").badgeLabel,
     icon: "shield",
     toneClass: "unknown",
     summary: "尚未与该设备核对指纹。不允许免确认接收、业务文件或直连聊天。",
@@ -301,7 +301,7 @@ export const TRUST_META: Readonly<Record<TrustState, TrustMeta>> = {
   Pending: {
     state: "Pending",
     backendState: "NotPaired（核对中）",
-    label: "待确认 · 核对指纹",
+    label: getTrustStatePresentation("Pending").badgeLabel,
     icon: "shield-clock",
     toneClass: "accent",
     summary: "请在对方设备或证书详情中逐行比对全部 64 位小写 hex 指纹并手动勾选确认。",
@@ -309,7 +309,7 @@ export const TRUST_META: Readonly<Record<TrustState, TrustMeta>> = {
   Trusted: {
     state: "Trusted",
     backendState: "TrustedMatch",
-    label: "已信任",
+    label: getTrustStatePresentation("Trusted").badgeLabel,
     icon: "shield-check",
     toneClass: "direct",
     summary: "握手公钥与本地钉扎指纹完全一致。允许发起/接收文件（仍须接收确认）与直连聊天。",
@@ -317,7 +317,7 @@ export const TRUST_META: Readonly<Record<TrustState, TrustMeta>> = {
   Revoked: {
     state: "Revoked",
     backendState: "Revoked（显式吊销）",
-    label: "已吊销",
+    label: getTrustStatePresentation("Revoked").badgeLabel,
     icon: "shield-off",
     toneClass: "warning",
     summary: "该设备信任记录已于 2026-12-18 19:40 被显式吊销，自动重连与业务传输已停用。",
@@ -325,7 +325,7 @@ export const TRUST_META: Readonly<Record<TrustState, TrustMeta>> = {
   MismatchLocked: {
     state: "MismatchLocked",
     backendState: "TrustedMismatch",
-    label: "指纹错配 · 已锁定",
+    label: getTrustStatePresentation("MismatchLocked").badgeLabel,
     icon: "shield-alert",
     toneClass: "danger",
     summary: "检测到对方公钥与本地钉扎记录不一致。全部传输与静默重连已锁定，严禁直通已信任态。",

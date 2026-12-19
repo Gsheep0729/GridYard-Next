@@ -75,6 +75,7 @@
 - **侧栏规则**（`sidebars.md › Best practices`）：最多 2 层导航层级；支持收起/展开（快捷键或 View 菜单命令）；`≥1160px` 展开为 `240px` 侧栏 + 主区 + 可选 `320px` 检查器；`960–1159px` 侧栏自动折叠为图标栏/可呼出抽屉、检查器改为右侧浮层 Sheet；默认启动时侧栏保持可见以便发现（`sidebars.md › Best practices`：“Avoid hiding the sidebar by default”）。
 - **字号与可读性**（`accessibility.md › Vision`）：桌面端正文基准 `13–14px`，最小辅标 `≥ 10px`（关键安全文案 `≥ 12px`）；禁止在小字号上使用 Light/Thin 字重。单栏说明文字默认限制在 `72–80ch` 以内。
 - **控件与间距**（`accessibility.md › Mobility`）：桌面端默认可点击控件 `≥ 28×28px`，最小绝不低于 `20×20px`；带边框控件间距 `≥ 8–12px`。
+- **Sticky 顶栏避让与主按钮克制**：全局 `html` 须配置 `scroll-padding-top` 避让 sticky 顶栏（桌面单行 `calc(env(safe-area-inset-top) + var(--gy-topbar-height) + var(--gy-space-5))`，避免键盘焦点或 `scrollIntoView` 被顶栏遮挡）；每视图主工作区内主操作蓝按钮建议 `≤ 1–2` 个，保持主导任务视觉焦点清晰。
 
 ### 1.2 手机 Web 门户骨架（基准 `390×844`，单手触控）
 
@@ -100,7 +101,8 @@
 - **触控热区底线**（`accessibility.md › Mobility`）：移动端/Web 门户**所有**按钮、PIN 输入格、关闭按钮、复制指纹按钮、复选框点击区必须 **`≥ 44×44px`**；带边框控件间距 `≥ 12px`（无边框纯图标 `≥ 24px`，或用透明内边距扩展热区至 `44×44px`）。
 - **单手可达**：关键确认与发送按钮置于屏幕中下部拇指区；危险确认框同样保证双手/单手都能稳妥点到安全返回项（`保持 HTTPS`）。
 - **字号底线**（`accessibility.md › Vision`）：移动端正文基准 `16–17px`（同时防止 iOS Safari 聚焦输入框自动缩放画面），最小辅标 `≥ 11px`；支持浏览器/系统文字放大至 `200%` 后布局仍可纵向滚动、无文字截断叠压。
-- **安全区适配**：`viewport-fit=cover` 配合 `padding-top: env(safe-area-inset-top)` 与 `padding-bottom: max(16px, env(safe-area-inset-bottom))`，底部虚拟键盘弹出时主输入框与主提交按钮保持可见。
+- **安全区适配**：`viewport-fit=cover` 配合 `padding-top: env(safe-area-inset-top)` 与 `padding-bottom: max(16px, env(safe-area-inset-bottom))`，底部虚拟键盘弹出时主输入框与主提交按钮保持可见；`≤760px` 双行 sticky 顶栏同步放大 `html` 的 `scroll-padding-top`（`calc(env(safe-area-inset-top) + var(--gy-topbar-height) + var(--gy-touch-min) + var(--gy-space-4))`）。
+- **横向滚动导航条 polish**：隐藏原生横向滚动条，按 `data-scroll-left` / `data-scroll-right` 动态展示左右 `mask-image` 渐隐提示（不拦截点击、首尾不遮暗），预留 `≥ 4px`（`var(--gy-space-1)`）内边距防止 `:focus-visible` 焦点环被 `overflow-y: hidden` 裁切；激活项切换/加载时自动 `inline: "center", block: "nearest"` 居中。
 
 ### 1.3 全局拖拽覆盖层（Drag & Drop Overlay）
 
@@ -343,7 +345,7 @@ stateDiagram-v2
 
 ### 4.3 完整 64 位小写 hex DER SHA-256 指纹排版与核验契约
 
-- **零截断硬红线**：在设备详情、配对弹窗、错配对比页与 Web 门户 HTTPS 引导页中，**必须完整显示全部 64 个小写十六进制字符**。**严禁**截断为前 8 位、严禁中间省略号（如 `9f86…0a08`）、严禁 CSS `text-overflow: ellipsis` / `overflow: hidden` 裁切任何一位！
+- **零截断硬红线**：在设备详情、配对弹窗、错配对比页与 Web 门户 HTTPS 引导页中，**必须完整显示全部 64 个小写十六进制字符**。**严禁**截断为前 8 位、严禁中间省略号（如 `9f86…0a08`）、严禁 CSS `text-overflow: ellipsis` / `overflow: hidden` 裁切任何一位！窄屏与 200% 缩放下指纹单元（`.fp-group`）须采用 `flex-wrap: wrap; overflow-wrap: anywhere;` 安全换行以完整保留字符与 `[≠]` 角标。
 - **4×4 等宽分组排版规格**：
   - 字体：`font-family: var(--gy-font-mono)`；数字宽度：`font-variant-numeric: tabular-nums`；字号：桌面 `14–15px`、手机 `14–15px`（`390px` 宽下单行 16 字符 + 3 组间距轻松完整显示不换行！）。
   - 结构：**4 行 × 每行 4 组 × 每组 4 个小写 hex 字符 = 64 位**（组间横向 `column-gap: 12px`，行间 `row-gap: 6px`，视觉等价于 `4×16` 行列矩阵）。

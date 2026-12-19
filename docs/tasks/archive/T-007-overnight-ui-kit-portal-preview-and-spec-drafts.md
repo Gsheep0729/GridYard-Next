@@ -133,3 +133,14 @@
 1. `docs/handoffs/T-007-handoff.md`（≤140 行）：逐波次完成矩阵、全部子智能体 ID + `Model: "inherit"` 确认、各命令与退出码、`node --test` 用例数、浏览器实测与截图路径、3 轨审计结论摘要与诚实未覆盖项。
 2. 仅更新 `docs/STATUS.md` 顶部时间/写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。
+
+---
+
+## 7. 总架构师验收评语（2026-12-19）
+
+- **验收结论**：**`Accepted & Merged`**（合入 `main` 并归档；完整证据见 [T-007-handoff.md](../../handoffs/T-007-handoff.md)）。
+- **独立核验**：
+  - 12 个子智能体全员 `Model: "inherit"`；三轨只读独立复审均 0 `BLOCKING`；主控与非读图审计代理零读 PNG；
+  - 6 份核心基线 SHA-256 零变动；`docs/specs/` 仍仅含 `README.md`（未越权解锁）；`P0-M10` diff 精确仅第 779 行备注；`ui-design-system-lab/` 与 `web-portal-ui-preview/` 零 `any`/零 `@ts-ignore`/零 `innerHTML`/零 `transition: all`/零外链（仅标准 SVG namespace）；零残留进程；
+  - `sync_design_tokens.py --check` `Pass`（`:root` 311 / 暗色 81 双块逐字一致，`tokens.css` 0 行 diff）、`node --test` `43/43`、`verify_phase0_prototypes.py --json` `exit 0`（11/11 Linux Pass）、`portal-preview-w5/result.json` `status=Pass`、`P0-SETUP --safety-only` `18/18` 已归档。
+- **综合决策与下一棒**：诚实记录的可选微抛光（因 `429` 中止）与 `web-portal-ui-preview` 模拟服务端 `429→423 Locked` 对齐、`P0-M10` 第 8/681 行历史措辞清理，连同 **桌面壳 6 视图实时预览（`desktop-tauri-ui-preview`）**、**运行时 DTO Schema 校验原型（`ipc_schemas.ts`）**、**Phase 1 离线依赖/工具链盘点** 与 **统一总验收聚合脚本（`verify_all_phase0_assets.py`）** 一并签发为 `T-008`。

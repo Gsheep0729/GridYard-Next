@@ -1,6 +1,31 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Renderers for all 6 GridYard-Next views (LAB-V1..V6), HTTP alertdialog, mismatch alertdialog, and drop overlay.
 
+import { buildR3Diagnostic } from "./components/conn_tier_badge.js";
+import {
+  FINGERPRINT_GROUP_COUNT,
+  FINGERPRINT_GROUP_SIZE,
+  diffFingerprints,
+} from "./components/fingerprint_grid.js";
+import {
+  PIN_LENGTH,
+  applyPinBackspace,
+  applyPinDigit,
+  applyPinPaste,
+  getPinRemainingSeconds,
+  isPinLocked,
+  submitPinAttempt,
+  type PinState,
+} from "./components/pin_input.js";
+import {
+  createInitialTransferState,
+  quantizeProgress,
+  reduceTransfer,
+} from "./components/transfer_reducer.js";
+import {
+  canTransitionToTrusted,
+  getTrustStatePresentation,
+} from "./components/trust_state_view.js";
 import {
   BATCH_10_FILES,
   DEMO_WEB_PIN,
@@ -15,7 +40,6 @@ import {
   PEER_DEVICES,
   TRUST_META,
   TRUST_STATES,
-  splitFingerprintGroups,
   type DiagScenarioId,
   type DiskStateId,
   type EgressPolicy,
@@ -53,6 +77,7 @@ export interface ViewCallbacks {
   readonly closeHttpDialog: () => void;
   readonly openMismatchDialog: (triggerEl: HTMLElement | null) => void;
   readonly closeMismatchDialog: () => void;
+  readonly tryBackdropCloseModal: () => boolean;
   readonly closeDropOverlay: () => void;
   readonly syncCountdownTick: () => void;
   readonly radarImeGuard: ImeGuardController;
@@ -96,8 +121,7 @@ function buildFingerprintMatrix(
     readonly label?: string;
   },
 ): HTMLElement {
-  const groups = splitFingerprintGroups(rawHex);
-  const compareGroups = opts.compareHex ? splitFingerprintGroups(opts.compareHex) : null;
+  const diffResult = diffFingerprints(rawHex, opts.compareHex ?? null);
   const diffStyle = opts.diffStyle ?? "received";
   const grid = el("div", {
     className: "fp-matrix",
@@ -108,13 +132,18 @@ function buildFingerprintMatrix(
     },
   });
 
-  for (let row = 0; row < 4; row += 1) {
+  if (!diffResult.valid) {
+    grid.appendChild(el("p", { className: "helper-line", text: diffResult.error ?? "指纹格式无效" }));
+    return grid;
+  }
+
+  for (let row = 0; row < FINGERPRINT_GROUP_SIZE; row += 1) {
     const rowEl = el("div", { className: "fp-row" });
-    for (let col = 0; col < 4; col += 1) {
-      const idx = row * 4 + col;
-      const chunk = groups[idx] ?? "";
-      const cmp = compareGroups ? compareGroups[idx] ?? "" : chunk;
-      const isDiff = compareGroups !== null && chunk !== cmp;
+    for (let col = 0; col < FINGERPRINT_GROUP_SIZE; col += 1) {
+      const idx = row * FINGERPRINT_GROUP_SIZE + col;
+      const cellData = diffResult.cells[idx];
+      const chunk = cellData?.value ?? "";
+      const isDiff = cellData?.isDiff ?? false;
       const diffClass = isDiff ? (diffStyle === "pinned" ? " is-diff-peer" : " is-diff") : "";
       const showDiffMark = isDiff && diffStyle === "received";
       const diffAriaSuffix = isDiff
@@ -148,16 +177,16 @@ function buildFingerprintMatrix(
         btn.addEventListener("keydown", (ev) => {
           if (ev.key === "ArrowRight") {
             ev.preventDefault();
-            opts.onFocusGroup?.((idx + 1) % 16);
+            opts.onFocusGroup?.((idx + 1) % FINGERPRINT_GROUP_COUNT);
           } else if (ev.key === "ArrowLeft") {
             ev.preventDefault();
-            opts.onFocusGroup?.((idx + 15) % 16);
+            opts.onFocusGroup?.((idx + FINGERPRINT_GROUP_COUNT - 1) % FINGERPRINT_GROUP_COUNT);
           } else if (ev.key === "ArrowDown") {
             ev.preventDefault();
-            opts.onFocusGroup?.((idx + 4) % 16);
+            opts.onFocusGroup?.((idx + FINGERPRINT_GROUP_SIZE) % FINGERPRINT_GROUP_COUNT);
           } else if (ev.key === "ArrowUp") {
             ev.preventDefault();
-            opts.onFocusGroup?.((idx + 12) % 16);
+            opts.onFocusGroup?.((idx + FINGERPRINT_GROUP_COUNT - FINGERPRINT_GROUP_SIZE) % FINGERPRINT_GROUP_COUNT);
           }
         });
         rowEl.appendChild(btn);
@@ -191,12 +220,11 @@ function buildProgressTrack(
   label: string,
   opts: { readonly trackClass?: string; readonly fillClass?: string } = {},
 ): HTMLElement {
-  const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
-  const pct = Math.round(clamped * 100);
+  const quantized = quantizeProgress(ratio);
   const fill = el("div", {
     className: opts.fillClass ? `progress-fill ${opts.fillClass}` : "progress-fill",
   });
-  setProgressBarScale(fill, clamped);
+  setProgressBarScale(fill, quantized.scaleX);
   return el(
     "div",
     {
@@ -206,7 +234,7 @@ function buildProgressTrack(
         "aria-label": label,
         "aria-valuemin": 0,
         "aria-valuemax": 100,
-        "aria-valuenow": pct,
+        "aria-valuenow": quantized.ariaValueNow,
       },
     },
     [fill],
@@ -282,7 +310,7 @@ export function renderRadarView(state: LabState, cb: ViewCallbacks): HTMLElement
   const reconnectBtn = el(
     "button",
     {
-      className: "btn btn--primary",
+      className: "btn btn--secondary",
       attrs: { type: "button", "data-action": "simulate-reconnect" },
     },
     [createIcon("refresh", 15), el("span", { text: "模拟代次重连" })],
@@ -512,6 +540,7 @@ export function renderRadarView(state: LabState, cb: ViewCallbacks): HTMLElement
       key: ev.key,
       isComposing: ev.isComposing,
       keyCode: ev.keyCode,
+      shiftKey: ev.shiftKey,
     });
     state.radarImeLogs.unshift({
       id: state.nextLogId++,
@@ -807,6 +836,42 @@ export function renderQueueView(state: LabState, cb: ViewCallbacks): HTMLElement
         ]),
       );
     } else {
+      let batchSummary = reduceTransfer(createInitialTransferState(), {
+        type: "START_SESSION",
+        generation: 1,
+        items: BATCH_10_FILES.map((f) => ({ id: f.id, name: f.name })),
+      });
+      for (const f of BATCH_10_FILES) {
+        if (f.status === "saved") {
+          batchSummary = reduceTransfer(batchSummary, {
+            type: "ITEM_COMPLETE",
+            generation: 1,
+            itemId: f.id,
+          });
+        } else if (f.status === "failed") {
+          batchSummary = reduceTransfer(batchSummary, {
+            type: "ITEM_FAIL",
+            generation: 1,
+            itemId: f.id,
+            errorCode: "SourceChanged",
+          });
+        } else if (f.progress > 0) {
+          batchSummary = reduceTransfer(batchSummary, {
+            type: "ITEM_PROGRESS",
+            generation: 1,
+            itemId: f.id,
+            ratio: f.progress,
+          });
+        }
+      }
+      batchSummary = reduceTransfer(batchSummary, {
+        type: "SESSION_PARTIAL_SUMMARY",
+        generation: 1,
+      });
+      const savedCount = batchSummary.savedCount;
+      const failedCount = batchSummary.failedCount;
+      const incompleteCount = batchSummary.incompleteCount;
+
       const expandBtn = el(
         "button",
         {
@@ -823,8 +888,11 @@ export function renderQueueView(state: LabState, cb: ViewCallbacks): HTMLElement
             createIcon("chevron-right", 16),
           ]),
           el("span", { className: "batch-heading-group" }, [
-            el("strong", { text: "实验室数据集_20261219（共 10 个文件 · 3.21 GiB）" }),
-            el("span", { className: "batch-count-pill mono-num", text: "5 已保存 / 1 失败 / 4 未完成" }),
+            el("strong", { text: `实验室数据集_20261219（共 ${BATCH_10_FILES.length} 个文件 · 3.21 GiB）` }),
+            el("span", {
+              className: "batch-count-pill mono-num",
+              text: `${savedCount} 已保存 / ${failedCount} 失败 / ${incompleteCount} 未完成`,
+            }),
           ]),
           iconBadge("alert", "部分失败", "danger"),
         ],
@@ -995,10 +1063,24 @@ export function renderQueueView(state: LabState, cb: ViewCallbacks): HTMLElement
     cancelBtn.addEventListener("click", () => {
       showToast("已删除未发布 .part，原有目录文件零变动");
     });
+    const unsupportedState = reduceTransfer(
+      reduceTransfer(createInitialTransferState(), {
+        type: "START_SESSION",
+        generation: 1,
+        items: [{ id: "probe-file", name: "sentinel.bin" }],
+      }),
+      {
+        type: "ITEM_FAIL",
+        generation: 1,
+        itemId: "probe-file",
+        errorCode: "DiskPublishUnsupportedFs",
+      },
+    );
+    const blockedCode = unsupportedState.lastError ?? "DiskPublishUnsupportedFs";
     contentNodes.push(
       el("div", { className: "card queue-card alert-card alert-card--danger", attrs: { role: "alert", "aria-live": "assertive" } }, [
         el("div", { className: "queue-row-head" }, [
-          iconBadge("shield-alert", "DiskPublishUnsupportedFs · 已阻断", "danger"),
+          iconBadge("shield-alert", `${blockedCode} · 已阻断`, "danger"),
         ]),
         el("h2", { className: "card-title", text: "当前接收目录不支持安全的无覆盖原子写入" }),
         el("p", {
@@ -1092,6 +1174,9 @@ export function renderTrustView(state: LabState, cb: ViewCallbacks): HTMLElement
 
   const isMismatch = state.trustState === "MismatchLocked";
 
+  const presentation = getTrustStatePresentation(
+    state.storeCorrupt ? "StoreCorruptOrUnreadable" : state.trustState,
+  );
   const mainCardChildren: (Node | null | false)[] = [
     el("div", { className: "trust-head" }, [
       el("div", {}, [
@@ -1100,20 +1185,20 @@ export function renderTrustView(state: LabState, cb: ViewCallbacks): HTMLElement
           el("span", { className: "meta-chip mono-num", text: `后端态：${meta.backendState}` }),
         ]),
         el("h2", { className: "card-title trust-title", text: "教学楼笔记本-A2 · DER SHA-256 公钥指纹" }),
-        el("p", { className: "body-copy", text: meta.summary }),
+        el("p", {
+          className: "body-copy",
+          attrs: {
+            "data-fail-closed": presentation.isFailClosed ? "true" : "false",
+            "data-auto-accept": presentation.allowsAutoAccept ? "true" : "false",
+          },
+          text: meta.summary,
+        }),
       ]),
     ]),
   ];
 
   if (isMismatch) {
-    const pinnedGroups = splitFingerprintGroups(FP_PINNED_HEX);
-    const receivedGroups = splitFingerprintGroups(FP_MISMATCH_HEX);
-    const diffIndices = pinnedGroups.reduce<number[]>((acc, g, idx) => {
-      if (g !== (receivedGroups[idx] ?? "")) {
-        acc.push(idx);
-      }
-      return acc;
-    }, []);
+    const mismatchDiff = diffFingerprints(FP_PINNED_HEX, FP_MISMATCH_HEX);
     mainCardChildren.push(
       el("div", { className: "mismatch-banner", attrs: { role: "alert", "aria-live": "assertive" } }, [
         createIcon("shield-alert", 20),
@@ -1121,7 +1206,7 @@ export function renderTrustView(state: LabState, cb: ViewCallbacks): HTMLElement
           el("strong", { text: "检测到密钥变更，已阻断全部传输与静默重连" }),
           el("span", {
             className: "inline-banner-sub",
-            text: `以下两组指纹存在不一致（存在差异的 ${diffIndices.length} 个 4 位字符组已加危险底色、下划线与 [≠] 标记）。严禁一键跳过直通 Trusted。`,
+            text: `以下两组指纹存在不一致（存在差异的 ${mismatchDiff.diffCount} 个 4 位字符组已加危险底色、下划线与 [≠] 标记）。严禁一键跳过直通 Trusted。`,
           }),
         ]),
       ]),
@@ -1233,10 +1318,11 @@ export function renderTrustView(state: LabState, cb: ViewCallbacks): HTMLElement
         confirmBtn.setAttribute("aria-disabled", checkbox.checked ? "false" : "true");
       });
       confirmBtn.addEventListener("click", () => {
-        if (!state.fpVerifiedChecked) {
+        const check = canTransitionToTrusted(state.trustState, state.fpVerifiedChecked);
+        if (!check.allowed || check.nextState !== "Trusted") {
           return;
         }
-        state.trustState = "Trusted";
+        state.trustState = check.nextState;
         state.trustStatusNote = "已完成 64 位指纹核对并钉扎公钥（TrustedMatch）。";
         showToast("已确认信任（TrustedMatch）", "success");
         cb.rerender();
@@ -1329,12 +1415,33 @@ export function renderTrustView(state: LabState, cb: ViewCallbacks): HTMLElement
 // =========================================================================
 
 export function renderWebView(state: LabState, cb: ViewCallbacks): HTMLElement {
-  const isLocked = state.pinLockedUntilMs !== null && performance.now() < state.pinLockedUntilMs;
+  const buildPinSnapshot = (): PinState => ({
+    digits: [...state.pinDigits],
+    failedAttempts: state.pinAttemptsUsed,
+    lockedUntilMs: state.pinLockedUntilMs,
+    lockNonce: state.pinShakeNonce,
+    lastError:
+      state.pinLockedUntilMs !== null && performance.now() < state.pinLockedUntilMs
+        ? "locked"
+        : state.pinMessageKind === "error"
+          ? "wrong_pin"
+          : null,
+    verified: state.pinMessageKind === "success",
+  });
+  const syncPinSnapshot = (next: PinState): void => {
+    state.pinDigits = [...next.digits];
+    state.pinAttemptsUsed = next.failedAttempts;
+    state.pinLockedUntilMs = next.lockedUntilMs;
+    state.pinShakeNonce = next.lockNonce;
+  };
+  const nowRenderMs = performance.now();
+  const initialPinSnapshot = buildPinSnapshot();
+  const isLocked = isPinLocked(initialPinSnapshot, nowRenderMs);
   const remainingMs =
     isLocked && state.pinLockedUntilMs !== null
-      ? Math.max(0, state.pinLockedUntilMs - performance.now())
+      ? Math.max(0, state.pinLockedUntilMs - nowRenderMs)
       : 0;
-  const remainingSec = Math.ceil(remainingMs / 1000);
+  const remainingSec = getPinRemainingSeconds(initialPinSnapshot, nowRenderMs);
 
   const httpActiveBanner = state.httpCompatEnabled
     ? el("div", { className: "card alert-card alert-card--danger", attrs: { role: "alert" } }, [
@@ -1402,15 +1509,26 @@ export function renderWebView(state: LabState, cb: ViewCallbacks): HTMLElement {
   const pinInputs: HTMLInputElement[] = [];
 
   const handlePinFailure = (count: number): void => {
-    state.pinAttemptsUsed = Math.min(PIN_MAX_ATTEMPTS, state.pinAttemptsUsed + count);
-    if (state.pinAttemptsUsed >= PIN_MAX_ATTEMPTS) {
-      state.pinLockedUntilMs = performance.now() + PIN_LOCK_MS;
+    const nowMs = performance.now();
+    const preservedDigits = [...state.pinDigits];
+    let current: PinState = {
+      ...buildPinSnapshot(),
+      digits: Array.from({ length: PIN_LENGTH }, () => "0"),
+    };
+    const steps = Math.max(1, count);
+    for (let s = 0; s < steps; s += 1) {
+      if (isPinLocked(current, nowMs)) {
+        break;
+      }
+      current = submitPinAttempt(current, "999999", nowMs).state;
+    }
+    syncPinSnapshot(current);
+    if (current.lastError === "locked") {
       state.pinUnlockWallTime = formatUnlockWallTime(PIN_LOCK_MS);
-      state.pinShakeNonce += 1;
       state.pinMessage = `连续错误 ${PIN_MAX_ATTEMPTS} 次，已锁定 60 秒并作废当前令牌（${state.pinUnlockWallTime} 可重试）`;
       state.pinMessageKind = "error";
-      state.pinDigits = ["", "", "", "", "", ""];
     } else {
+      state.pinDigits = preservedDigits;
       const left = PIN_MAX_ATTEMPTS - state.pinAttemptsUsed;
       state.pinMessage = `PIN 不正确，还可以尝试 ${left} 次`;
       state.pinMessageKind = "error";
@@ -1420,28 +1538,39 @@ export function renderWebView(state: LabState, cb: ViewCallbacks): HTMLElement {
   };
 
   const verifyPin = (): void => {
-    if (isLocked) {
+    const nowMs = performance.now();
+    const res = submitPinAttempt(buildPinSnapshot(), DEMO_WEB_PIN, nowMs);
+    if (res.state.lastError === "locked" && isLocked) {
       return;
     }
-    const code = state.pinDigits.join("");
-    if (code.length < 6) {
+    syncPinSnapshot(res.state);
+    if (res.state.lastError === "invalid_format") {
       state.pinMessage = "请输入完整 6 位数字 PIN";
       state.pinMessageKind = "error";
       cb.rerender();
       return;
     }
-    if (code === DEMO_WEB_PIN) {
-      state.pinAttemptsUsed = 0;
+    if (res.state.verified) {
       state.pinMessage = "PIN 验证通过（演示）。请记住浏览器端传输中断后暂不支持断点续传（≤500ms 清理 .part）。";
       state.pinMessageKind = "success";
       showToast("Web 门户 PIN 验证通过", "success");
       cb.rerender();
+    } else if (res.state.lastError === "locked") {
+      state.pinUnlockWallTime = formatUnlockWallTime(PIN_LOCK_MS);
+      state.pinMessage = `连续错误 ${PIN_MAX_ATTEMPTS} 次，已锁定 60 秒并作废当前令牌（${state.pinUnlockWallTime} 可重试）`;
+      state.pinMessageKind = "error";
+      cb.rerender();
+      cb.syncCountdownTick();
     } else {
-      handlePinFailure(1);
+      const left = PIN_MAX_ATTEMPTS - state.pinAttemptsUsed;
+      state.pinMessage = `PIN 不正确，还可以尝试 ${left} 次`;
+      state.pinMessageKind = "error";
+      cb.rerender();
+      cb.syncCountdownTick();
     }
   };
 
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < PIN_LENGTH; i += 1) {
     const input = el("input", {
       className: `pin-cell mono-num${state.pinMessageKind === "error" ? " is-error" : ""}`,
       attrs: {
@@ -1450,7 +1579,7 @@ export function renderWebView(state: LabState, cb: ViewCallbacks): HTMLElement {
         pattern: "[0-9]*",
         maxlength: 1,
         autocomplete: "one-time-code",
-        "aria-label": `PIN 第 ${i + 1} 位，共 6 位`,
+        "aria-label": `PIN 第 ${i + 1} 位，共 ${PIN_LENGTH} 位`,
         "data-pin-index": i,
         disabled: isLocked,
         "aria-disabled": isLocked ? "true" : "false",
@@ -1464,21 +1593,20 @@ export function renderWebView(state: LabState, cb: ViewCallbacks): HTMLElement {
         return;
       }
       const raw = ev.clipboardData ? ev.clipboardData.getData("text") : "";
-      const digits = raw.replace(/\D/g, "").slice(0, 6);
-      if (!digits) {
+      const prev = buildPinSnapshot();
+      const pasted = applyPinPaste(prev, 0, raw, performance.now());
+      if (pasted.state === prev) {
         return;
       }
       ev.preventDefault();
-      for (let k = 0; k < 6; k += 1) {
-        const ch = digits.charAt(k);
-        state.pinDigits[k] = ch;
+      syncPinSnapshot(pasted.state);
+      for (let k = 0; k < PIN_LENGTH; k += 1) {
         const cell = pinInputs[k];
         if (cell) {
-          cell.value = ch;
+          cell.value = pasted.state.digits[k] ?? "";
         }
       }
-      const targetIdx = Math.min(5, digits.length - 1);
-      pinInputs[targetIdx]?.focus();
+      pinInputs[pasted.focusIndex]?.focus();
     });
 
     input.addEventListener("compositionstart", () => {
@@ -1498,24 +1626,16 @@ export function renderWebView(state: LabState, cb: ViewCallbacks): HTMLElement {
       if (cb.pinImeGuard.isComposing() || (ev instanceof InputEvent && ev.isComposing)) {
         return;
       }
-      const digits = input.value.replace(/\D/g, "");
-      if (digits.length > 1) {
-        for (let k = 0; k < digits.length && i + k < 6; k += 1) {
-          const ch = digits.charAt(k);
-          state.pinDigits[i + k] = ch;
-          const cell = pinInputs[i + k];
-          if (cell) {
-            cell.value = ch;
-          }
+      const res = applyPinDigit(buildPinSnapshot(), i, input.value, performance.now());
+      syncPinSnapshot(res.state);
+      for (let k = 0; k < PIN_LENGTH; k += 1) {
+        const cell = pinInputs[k];
+        if (cell) {
+          cell.value = res.state.digits[k] ?? "";
         }
-        const nextFocus = Math.min(5, i + digits.length - 1);
-        pinInputs[nextFocus]?.focus();
-        return;
       }
-      state.pinDigits[i] = digits;
-      input.value = digits;
-      if (digits && i < 5) {
-        pinInputs[i + 1]?.focus();
+      if (res.focusIndex !== i) {
+        pinInputs[res.focusIndex]?.focus();
       }
     });
 
@@ -1530,12 +1650,15 @@ export function renderWebView(state: LabState, cb: ViewCallbacks): HTMLElement {
       }
       if (ev.key === "Backspace" && !input.value && i > 0) {
         ev.preventDefault();
-        state.pinDigits[i - 1] = "";
-        const prev = pinInputs[i - 1];
-        if (prev) {
-          prev.value = "";
-          prev.focus();
+        const res = applyPinBackspace(buildPinSnapshot(), i, performance.now());
+        syncPinSnapshot(res.state);
+        for (let k = 0; k < PIN_LENGTH; k += 1) {
+          const cell = pinInputs[k];
+          if (cell) {
+            cell.value = res.state.digits[k] ?? "";
+          }
         }
+        pinInputs[res.focusIndex]?.focus();
       } else if (ev.key === "ArrowLeft" && i > 0) {
         ev.preventDefault();
         pinInputs[i - 1]?.focus();
@@ -1717,6 +1840,7 @@ export function renderWebView(state: LabState, cb: ViewCallbacks): HTMLElement {
 
 export function renderDiagView(state: LabState, cb: ViewCallbacks): HTMLElement {
   const scenario = DIAG_SCENARIOS[state.diagScenario];
+  const diagModel = buildR3Diagnostic(scenario.facts, scenario.unknowns);
 
   const switcher = el("div", {
     className: "segmented-strip",
@@ -1753,9 +1877,9 @@ export function renderDiagView(state: LabState, cb: ViewCallbacks): HTMLElement 
       `采样时间: ${scenario.timestamp}`,
       `探测边界: 速率 <=32 pkt/s, 超时 3000ms, 零公网包`,
       `已观测事实:`,
-      ...scenario.facts.map((f) => `- ${f}`),
+      ...diagModel.observedFacts.map((f) => `- ${f}`),
       `未知（无法从本地判定）:`,
-      ...scenario.unknowns.map((u) => `- ${u}`),
+      ...diagModel.unknownItems.map((u) => `- ${u}`),
     ].join("\n");
     const res = await copyTextSafely(summary);
     state.diagSummaryNote =
@@ -1785,7 +1909,7 @@ export function renderDiagView(state: LabState, cb: ViewCallbacks): HTMLElement 
         el(
           "ul",
           { className: "diag-list" },
-          scenario.facts.map((fact) => el("li", { text: fact })),
+          diagModel.observedFacts.map((fact) => el("li", { text: fact })),
         ),
       ]),
       el("div", { className: "card diag-col diag-col--unknown" }, [
@@ -1799,7 +1923,7 @@ export function renderDiagView(state: LabState, cb: ViewCallbacks): HTMLElement 
         el(
           "ul",
           { className: "diag-list" },
-          scenario.unknowns.map((item) => el("li", { text: item })),
+          diagModel.unknownItems.map((item) => el("li", { text: item })),
         ),
         el("p", {
           className: "helper-line",
@@ -2136,7 +2260,11 @@ export function renderHttpRiskDialog(state: LabState, cb: ViewCallbacks): HTMLEl
   // Clicking backdrop MUST NOT close or confirm HTTP risk dialog!
   backdrop.addEventListener("click", (ev) => {
     if (ev.target === backdrop) {
-      showToast("请显式选择“保持 HTTPS 安全模式”或勾选风险后确认");
+      if (cb.tryBackdropCloseModal()) {
+        cb.closeHttpDialog();
+      } else {
+        showToast("请显式选择“保持 HTTPS 安全模式”或勾选风险后确认");
+      }
     }
   });
 
@@ -2231,7 +2359,11 @@ export function renderMismatchDialog(state: LabState, cb: ViewCallbacks): HTMLEl
   });
   backdrop.addEventListener("click", (ev) => {
     if (ev.target === backdrop) {
-      showToast("请显式选择“保持锁定”或确认吊销重配");
+      if (cb.tryBackdropCloseModal()) {
+        cb.closeMismatchDialog();
+      } else {
+        showToast("请显式选择“保持锁定”或确认吊销重配");
+      }
     }
   });
 

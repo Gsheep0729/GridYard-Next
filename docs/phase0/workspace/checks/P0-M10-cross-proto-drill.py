@@ -776,7 +776,7 @@ def main(argv: list[str] | None = None) -> int:
         "fatalError": fatal_error,
         "notCovered": [
             "跨主机校园实网/AP 隔离与多级 NAT（待 P0-A）",
-            "m3a-https RFC 9112 §6.3 TE+CL 缺陷 M3A-HTTP-TE-CL-001（由 P0-M9 诚实记录为 Fail / exit 20，未在本演练中篡改或屏蔽）",
+            "m3a-https RFC 9112 §6.3 TE+CL 缺陷 M3A-HTTP-TE-CL-001 已在 T-005 修复闭环（P0-M3a tlsHolCheck=Pass，见 docs/phase0/results/20261218T194235769013Z-P0-M3a-attempt-3-e9d428c7ed0d/gate.json；P0-M9 复验 Pass / exit 0、securityFindings=[]，见 target/phase0/t005-runs/m9/result.json）；本演练不重复探测 TE+CL",
             "Windows/macOS 实机与真实 rusqlite SQLite 引擎（Phase 1）",
         ],
     }

@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Strict, zero-`any`, zero-unsafe-cast DOM helpers, toast manager, and modal focus trap.
 
+import { createModalState, openModal, trapModalTab } from "./components/modal_sheet.js";
+import {
+  TOAST_AUTO_DISMISS_MS,
+  TOAST_MAX_VISIBLE,
+  createToastQueue,
+  dismissToast,
+  pushToast,
+  switchToastView,
+  type ToastQueueState,
+} from "./components/toast_queue.js";
+import { quantizeProgress } from "./components/transfer_reducer.js";
 import { createIcon, type IconName } from "./icons.js";
 
 export type AttrValue = string | number | boolean | undefined;
@@ -75,18 +86,20 @@ export function iconBadge(
 }
 
 interface ToastEntry {
+  readonly id: string;
   readonly node: HTMLDivElement;
   hideTimerId: number;
 }
 
-const TOAST_MAX_VISIBLE = 2;
-const TOAST_AUTO_DISMISS_MS = 2600;
 const TOAST_EXIT_MS = 180;
+let toastQueueState: ToastQueueState = createToastQueue("radar");
+let toastIdSeq = 0;
 const activeToasts: ToastEntry[] = [];
 const pendingToastRemoveTimers = new Set<number>();
 
 function evictToastEntry(entry: ToastEntry, immediate: boolean): void {
   window.clearTimeout(entry.hideTimerId);
+  toastQueueState = dismissToast(toastQueueState, entry.id);
   const idx = activeToasts.indexOf(entry);
   if (idx >= 0) {
     activeToasts.splice(idx, 1);
@@ -104,6 +117,7 @@ function evictToastEntry(entry: ToastEntry, immediate: boolean): void {
 }
 
 export function clearTransientToasts(): void {
+  toastQueueState = createToastQueue(toastQueueState.viewKey);
   while (activeToasts.length > 0) {
     const entry = activeToasts.shift();
     if (entry) {
@@ -121,24 +135,39 @@ export function clearTransientToasts(): void {
   }
 }
 
+export function syncToastView(nextViewKey: string): void {
+  const nextQueue = switchToastView(toastQueueState, nextViewKey);
+  if (nextQueue.items.length === 0 && activeToasts.length > 0) {
+    clearTransientToasts();
+  }
+  toastQueueState = nextQueue;
+}
+
 export function showToast(message: string, tone: "neutral" | "success" = "neutral"): void {
   const region = document.getElementById("toast-region");
   if (!region) {
     return;
   }
-  // Keep at most 2 lightweight toasts visible, evicting oldest and cancelling its timer.
-  while (activeToasts.length >= TOAST_MAX_VISIBLE) {
-    const oldest = activeToasts[0];
-    if (!oldest) {
-      break;
+  toastIdSeq += 1;
+  const id = `toast-${toastIdSeq}`;
+  const nowMs = Date.now();
+  toastQueueState = pushToast(
+    toastQueueState,
+    { id, message, tone: tone === "success" ? "success" : "info" },
+    nowMs,
+    { maxVisible: TOAST_MAX_VISIBLE, ttlMs: TOAST_AUTO_DISMISS_MS },
+  );
+  const keptIds = new Set(toastQueueState.items.map((item) => item.id));
+  for (const existing of [...activeToasts]) {
+    if (!keptIds.has(existing.id)) {
+      evictToastEntry(existing, true);
     }
-    evictToastEntry(oldest, true);
   }
   const toast = el(
     "div",
     {
       className: `toast-item toast-item--${tone}`,
-      attrs: { role: "status" },
+      attrs: { role: "status", "data-toast-id": id },
     },
     [
       createIcon(tone === "success" ? "check" : "info", 15),
@@ -152,6 +181,7 @@ export function showToast(message: string, tone: "neutral" | "success" = "neutra
     }
   });
   const entry: ToastEntry = {
+    id,
     node: toast,
     hideTimerId: 0,
   };
@@ -191,28 +221,33 @@ export function handleFocusTrapKeydown(event: KeyboardEvent, container: HTMLElem
     event.preventDefault();
     return;
   }
+  const ids = focusable.map((_, idx) => String(idx));
+  const active = document.activeElement;
+  const activeIdx = active instanceof HTMLElement ? focusable.indexOf(active) : -1;
+  const seeded = openModal(
+    createModalState(),
+    {
+      modalId: container.id || "active-dialog",
+      riskLevel: container.getAttribute("role") === "alertdialog" ? "high_risk" : "standard",
+      role: container.getAttribute("role") === "alertdialog" ? "alertdialog" : "dialog",
+      focusableIds: ids,
+      safeButtonId: activeIdx >= 0 ? String(activeIdx) : (event.shiftKey ? (ids[0] ?? "0") : (ids[ids.length - 1] ?? "0")),
+    },
+    null,
+  );
+  const next = trapModalTab(seeded, event.shiftKey);
+  const targetIdx = next.activeFocusId !== null ? Number(next.activeFocusId) : -1;
+  const targetEl = targetIdx >= 0 ? focusable[targetIdx] : undefined;
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
-  if (!first || !last) {
-    return;
-  }
-  const active = document.activeElement;
-  if (event.shiftKey) {
-    if (active === first || !(active instanceof Node) || !container.contains(active)) {
-      event.preventDefault();
-      last.focus();
-    }
-  } else {
-    if (active === last || !(active instanceof Node) || !container.contains(active)) {
-      event.preventDefault();
-      first.focus();
-    }
+  if (activeIdx < 0 || (event.shiftKey && active === first) || (!event.shiftKey && active === last)) {
+    event.preventDefault();
+    (targetEl ?? (event.shiftKey ? last : first))?.focus();
   }
 }
 
 export function setProgressBarScale(fillEl: HTMLElement, ratio: number): void {
-  const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
-  fillEl.style.transform = `scaleX(${clamped.toFixed(4)})`;
+  fillEl.style.transform = quantizeProgress(ratio).cssTransform;
 }
 
 export function applyCountdownRingAngles(
@@ -220,7 +255,8 @@ export function applyCountdownRingAngles(
   leftArc: HTMLElement,
   remainingFraction: number,
 ): void {
-  const f = Math.max(0, Math.min(1, remainingFraction));
+  const safe = Number.isFinite(remainingFraction) ? remainingFraction : 0;
+  const f = Math.max(0, Math.min(1, safe));
   const rightDeg = f > 0.5 ? (1 - f) * 360 : 180;
   const leftDeg = f > 0.5 ? 0 : (0.5 - f) * 360;
   rightArc.style.transform = `rotate(${rightDeg.toFixed(2)}deg)`;
