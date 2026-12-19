@@ -70,7 +70,7 @@ import {
 } from "@gy-kit/trust_state_view.js";
 
 import { DesktopMockBridge } from "./bridge.js";
-import { createIcon, type IconName } from "./icons.js";
+import { createIcon, SVG_NS, type IconName } from "./icons.js";
 
 type ViewId = "peers" | "transfers" | "chat" | "portal" | "backup" | "settings";
 type ThemeMode = "light" | "dark";
@@ -115,6 +115,8 @@ const SAMPLE_TLS_CERT_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca49
 
 const FOLD_THRESHOLD = 10;
 const COUNTDOWN_CIRCUMFERENCE = 2 * Math.PI * 22;
+// Fingerprint grid layout: 8 groups x 4 hex chars per role="row" (2 rows = 16 groups = 64 hex).
+const FP_GRID_COLUMNS = 8;
 
 const NAV_ITEMS: readonly NavItemDef[] = [
   {
@@ -1209,9 +1211,18 @@ class DesktopPreviewApp {
     const fpGrid = makeEl("div", "fp-grid-8x4");
     fpGrid.setAttribute("role", "grid");
     fpGrid.setAttribute("aria-label", "64 位 SHA-256 设备指纹网格");
+    let fpRow: HTMLElement | null = null;
     for (const cell of diff.cells) {
+      // Every 8 groups are wrapped in one role="row" (grid > row > gridcell).
+      if (fpRow === null || cell.index % FP_GRID_COLUMNS === 0) {
+        fpRow = makeEl("div", "fp-row");
+        fpRow.setAttribute("role", "row");
+        fpRow.setAttribute("aria-rowindex", String(Math.floor(cell.index / FP_GRID_COLUMNS) + 1));
+        fpGrid.appendChild(fpRow);
+      }
       const cellEl = makeEl("div", `fp-cell mono-text${cell.isDiff ? " is-diff" : ""}`);
       cellEl.setAttribute("role", "gridcell");
+      cellEl.setAttribute("aria-colindex", String((cell.index % FP_GRID_COLUMNS) + 1));
       cellEl.setAttribute(
         "aria-label",
         cell.isDiff
@@ -1225,7 +1236,7 @@ class DesktopPreviewApp {
         const marker = makeEl("span", "fp-diff-mark", "[≠]");
         cellEl.appendChild(marker);
       }
-      fpGrid.appendChild(cellEl);
+      fpRow.appendChild(cellEl);
     }
     fpWrap.append(fpMeta, fpGrid);
 
@@ -1843,15 +1854,14 @@ class DesktopPreviewApp {
   // -------------------------------------------------------------------------
 
   private createCountdownRingSvg(remainingSeconds: number): SVGSVGElement {
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(ns, "svg");
+    const svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("width", "56");
     svg.setAttribute("height", "56");
     svg.setAttribute("viewBox", "0 0 56 56");
     svg.setAttribute("class", "countdown-ring");
     svg.setAttribute("aria-hidden", "true");
 
-    const bg = document.createElementNS(ns, "circle");
+    const bg = document.createElementNS(SVG_NS, "circle");
     bg.setAttribute("cx", "28");
     bg.setAttribute("cy", "28");
     bg.setAttribute("r", "22");
@@ -1859,7 +1869,7 @@ class DesktopPreviewApp {
     bg.setAttribute("stroke", "var(--gy-surface-muted)");
     bg.setAttribute("stroke-width", "4");
 
-    const arc = document.createElementNS(ns, "circle");
+    const arc = document.createElementNS(SVG_NS, "circle");
     arc.id = "portal-lock-arc";
     arc.setAttribute("cx", "28");
     arc.setAttribute("cy", "28");

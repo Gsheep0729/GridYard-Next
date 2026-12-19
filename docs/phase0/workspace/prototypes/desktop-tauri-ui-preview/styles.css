@@ -711,6 +711,12 @@ textarea {
 
 .fp-grid-8x4 {
   display: grid;
+  gap: var(--gy-fp-group-gap);
+}
+
+/* One role="row" per 8 groups; the column template lives on the row, never display: contents. */
+.fp-row {
+  display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: var(--gy-fp-group-gap);
 }
@@ -1458,7 +1464,7 @@ textarea {
 
 /* ===== Responsive Fallback (<960px) ===== */
 @media (max-width: 960px) {
-  .fp-grid-8x4 {
+  .fp-row {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .kpi-strip,
@@ -1468,6 +1474,53 @@ textarea {
   .two-col-grid,
   .three-col-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Narrow-window zero-overflow fallback (below the supported 960x640 minimum).
+     Nothing is clipped or hidden to achieve zero overflow; the shell itself keeps
+     its two-column layout down to the stacked-shell breakpoint further below. */
+  /* The fixed minimum track widths (220/140/150) overflowed narrow rows: keep the
+     1.4fr : 1fr : content split, but let the tracks shrink instead. */
+  .transfer-row {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, auto);
+  }
+  /* A vertical scrollbar steals width from the log list: let the 150px label track give
+     way instead of pushing the detail track out of the row. */
+  .diag-log-row {
+    grid-template-columns: 36px minmax(0, 150px) auto minmax(0, 1fr);
+  }
+}
+
+/* ===== Stacked Shell Fallback (<720px) ===== */
+/* Below the supported 960x640 minimum the two-column shell still fits down to here;
+   narrower than this the fixed sidebar leaves too little room for content, so it
+   stacks on top as a wrapping bar. Nothing is clipped or hidden to achieve zero overflow. */
+@media (max-width: 720px) {
+  .desktop-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .desktop-sidebar {
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--gy-border-subtle);
+  }
+  .sidebar-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .nav-item {
+    width: auto;
+  }
+  .desktop-topbar {
+    flex-wrap: wrap;
+  }
+  /* Six PIN cells do not fit a narrow card on one line: keep every cell at the
+     touch-minimum size (--gy-pin-cell-width) and wrap them 3 + 3 instead of shrinking. */
+  .pin-cells {
+    display: grid;
+    grid-template-columns: repeat(3, var(--gy-pin-cell-width));
+    justify-content: start;
   }
 }
 

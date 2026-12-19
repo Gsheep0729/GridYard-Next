@@ -90,3 +90,16 @@
 1. `docs/handoffs/T-009-handoff.md`（≤140 行）：逐波次完成矩阵、全部子智能体 ID + `Model: "inherit"` 确认、各命令退出码、10 项模拟 E2E 映射表、磁盘只读分析摘要、3 轨审计结论与诚实未覆盖项，以及醒目提示**“Phase 0 Linux 软件筹备已全部收官，下一步仅余 6 项外部实机/校园实网门禁 + 4 项离线 P0 缺口 + Batch 2 拍板单”**。
 2. 仅更新 `docs/STATUS.md` 顶部时间/写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。
+
+---
+
+## 8. 总架构师验收与中止备案（2026-12-19，选项 B）
+
+- **验收结论**：**`Partial Accepted & Closed at Wave 1 (Option B)`**（用户暂停 `T-009` 并指示立即合入已完成部分、转入终局架构决策回填）。
+- **备案勘误（正式追认）**：
+  1. 特批 `docs/phase0/workspace/prototypes/desktop-tauri-ui-preview/src/icons.ts:4` 单行导出 `export const SVG_NS`，`desktop.ts` 改为 `import { SVG_NS }` 复用；
+  2. `.fp-grid-8x4` `role="row"` 实际位于 `desktop-tauri-ui-preview/src/desktop.ts` 与 `styles.css`（每 8 组包 `<div class="fp-row" role="row">` + `≤960px` 4 列 + `≤720px` 堆叠壳回退，未使用 `display: contents`），门户 `.fp-matrix` 保持只读。
+- **独立复核与诚实五态**：
+  - Wave 1 `Pass`：`docs/handoffs/batch2-decision-sheet.md`（26 项裁决 + 6 项非裁决，114 行）与 `error_catalog.ts` / `tests/error_catalog.test.mjs` 实跑 `node --test` **`16 suites / 82 tests / 82 pass / 0 fail`**（exit `0`）；
+  - Wave 2a `Pass`：`icons.ts`/`desktop.ts`/`styles.css`（`+71/-8`）实跑 `tsc --noEmit` `DESKTOP_TSC_OK`（exit `0`），既有交接记录 `verify_desktop_ui_preview.py --self-test` `53/53` + 实跑 `Pass`、窄窗探针 `156/156`（收据 `target/phase0/t009-runs/desktop-preview-w2-final/`）；
+  - Wave 2b / 2c / Wave 3 / Wave 4 诚实记为 **`NotRun`**（随 `DEC-017–DEC-021` 架构冻结与 `Phase 1-α` 分级解锁直接跃迁，不再重开 Phase 0 软件批次）。
