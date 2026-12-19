@@ -1,6 +1,6 @@
 # GridYard-Next 代理工程宪章（AGENTS.md）
 
-> **当前阶段门禁**：本仓库处于 **Phase 0（实网摸底与宿主/微原型定型门）**。未完成 Phase 0 全部签收（`Pass`；若触发宿主 `Pivot`，须对新宿主跑完同等全套复验）并取得用户明确开工批复前，**仅允许执行 Phase 0 探针、空壳原型与微原型验证，不得启动 Phase 1 全量业务编码**。
+> **当前阶段门禁（`DEC-017` 分级解锁，2026-12-19 修订）**：本仓处于 **`Phase 0 → Phase 1-α` 过渡门**——补齐 `clippy`/`rustfmt`/`rusqlite`/`libsqlite3-sys` 并冻结 `docs/specs/` 后，即可启动 **`Phase 1-α`**（纯 Rust 核心 crate 与 Linux Web 门户）；`Phase 1-β`（桌面壳 Linux+Win 与 React 前端）须 `P0-B2` 通过并补齐 npm 离线缓存；`GA` 须闭环其余外部实机/校园实网门禁；`macOS` 与 `T3` 归 `1.x`，`T1`/`quinn`/`mdns-sd`/`keyring`/`spake2` 归 `Phase 2`。
 
 ## 每次新会话启动顺序（Startup Protocol）
 
@@ -37,27 +37,28 @@
 
 ### 2.2 内存安全与跨平台原子发布
 - 所有 Rust 业务 crate 顶层声明 **`#![forbid(unsafe_code)]`**，禁止通过 `unsafe` 绕过编译器检查。
-- 操作系统原生无覆盖原子发布与系统调用**全部集中隔离在 `crates/gridyard-fs-atomic`**（唯一允许受审小范围 `unsafe`/OS FFI 的 crate）：
-  - Linux：`renameat2(..., RENAME_NOREPLACE)`，遇不支持返回 `EINVAL` 时回退 `hard_link + unlink`；
-  - macOS：`renamex_np(..., RENAME_EXCL)` + `F_FULLFSYNC`，不支持时回退 `link + unlink`；
+- 操作系统原生无覆盖原子发布与系统调用**全部集中隔离在 `crates/gridyard-fs-atomic`**（唯一允许受审小范围 `unsafe`/OS FFI 的 crate；统一用 **`libc` + `windows-sys`（钉死与 `tokio` 相同单一版本）**）：
+  - Linux：`libc::syscall(libc::SYS_renameat2, ..., RENAME_NOREPLACE)`，遇不支持返回 `EINVAL` 时回退 `hard_link + unlink`；
+  - macOS：`libc::renamex_np(..., RENAME_EXCL)` + `F_FULLFSYNC`，不支持时回退 `link + unlink`；
   - Windows：`MoveFileExW(src, dst, 0)`（不传 `MOVEFILE_REPLACE_EXISTING`），仅对杀毒软件导致的短暂 `ERROR_SHARING_VIOLATION` 做有界重试。
-- 若目标文件系统既不支持原子无覆盖改名也不支持硬链，**必须 fail-closed 返回 `DiskPublishUnsupportedFs` 并提示更换本地目录**；严禁调用覆写型 `std::fs::rename` 或使用协作式应用锁降级充当防覆盖保证。
+- 若目标文件系统既不支持原子无覆盖改名也不支持硬链，**默认必须 fail-closed 返回 `DiskPublishUnsupportedFs` 并提示更换本地目录**；可选**默认关闭、用户显式开启的「兼容发布模式」**（`create_new(true)` + 复制 `.part` + 删除 `.part`；UI 明示非原子可见，崩溃遗留半成品须告警且绝不自动删用户侧文件名，重试递增 `name (n)`）。
+- **应用自有状态文件例外 API（`DEC-020`）**：`replace_owned_state_file()`（临时文件 + `fsync` + 原子替换 + 目录 `fsync`）仅允许更新应用数据目录下的 `trust_pins.json`、`.part.meta`、`secrets.json`，配 lint/审计严禁用于用户发布目标。
 
 ### 2.3 Rust 异步并发与错误纪律
 - 全局 `[workspace.lints.clippy]` 强制拒绝生产代码中的 `unwrap_used`、`expect_used`、`panic`（仅测试允许）；所有外部输入、网络帧与磁盘错误走显式 `Result` 传播。
 - 采用 **Tokio Actor + 有界 `mpsc` 通道** 管理会话与传输任务，禁止以巨型 `Arc<Mutex<AppState>>` 贯穿异步 IO，禁止跨 `.await` 持有 `std::sync::Mutex`。
 - `CancellationToken` 仅用于发出取消信号，**本身不使 `tokio::select!` 分支具备取消安全性**。每个 `select!` 分支必须：要么仅调用真正取消安全（cancellation-safe）的帧/缓冲封装以保留部分读写进度，要么在取消触发时立即执行确定性拆除（关闭受影响流/连接并丢弃半帧状态，绝不在已失同步流上继续读写）。全部后台任务注册到 `TaskTracker`，停机按 **停止新接入 → 网络任务有界超时汇合 → 存储 FIFO 队列排空 → UI 销毁** 顺序收敛，禁止以任务 `drop` 替代显式 `join`/排空。
-- 每个会话绑定单调递增 `generation`（数据流绑定于不可变流头，控制帧显式携带）；进入取消、拒绝或失败终态后，迟到回调与跨连接旧事件一律按代次丢弃，绝不复活会话。
+- 每个传输绑定单调递增 `generation`（`FileData` 流绑定于不可变 `31 B` `GYS2` 流头，`Control`/`Chat` 流头为连接级代次，跨传输控制帧在消息体携带 `transfer_generation`）；进入取消、拒绝或失败终态后，迟到回调与跨连接旧事件一律按代次丢弃，绝不复活会话。
 
-### 2.4 TypeScript 与 Web 门户边界
-- `apps/web-ui` 开启 `"strict": true` 与 `noUncheckedIndexedAccess: true`，禁用 `any` 与无校验类型断言。
+### 2.4 TypeScript 与 Web 门户边界（`DEC-021`）
+- 桌面端 **`React 19 + zod (v4) + tokens.css`（不引 Tailwind）+ `esbuild`**；手机门户 **零框架严格 TS + `zod/mini` + `esbuild`**；退役自研 `ipc_schemas.ts`，保留 `error_catalog.ts`。全量开启 `"strict": true` 与 `noUncheckedIndexedAccess: true`，禁用 `any` 与无校验类型断言；**IPC `u64` 一律用十进制字符串**。
 - 所有 Tauri Command 入参与 `axum` HTTP/WebSocket 载荷在边界层全量经过 `Zod` Schema 校验；**大文件字节流绝不经过 JS/IPC 内存**。
-- Web 门户默认运行在本地自签 HTTPS（`rcgen`+`rustls`）+ 一次性 6 位 PIN（错 5 次锁定），`Origin`/`Host` 严格校验；HTTP 兼容模式默认关闭，开启须经显式红字风险确认；明确保证本地桌面端即 Web 互传终点。
+- Web 门户默认运行在本地自签 HTTPS（`rcgen`+`rustls`，私钥持久化）+ 分级指纹核验（16+16 hex=已核验 / 未核验诚实标注，同时展示完整 64-hex）+ 一次性 6 位 PIN（错 5 次锁 60s，`256-bit` Token，15 min 滑动 + 12h 绝对上限），`Host`/`Origin`/分级 `Sec-Fetch-Site` 严格校验；HTTP 兼容模式默认关闭，开启须红字确认、**限 10 分钟自动关闭且禁沿用 PIN**（iOS 优先引导未核验 HTTPS）；明确保证本地桌面端即 Web 互传终点。
 
 ### 2.5 数据隔离、安全留域与许可
-- SQLite 历史库（`rusqlite` bundled + WAL + FIFO 单写 Actor）与 `trust_pins.json`（原子写 + 严格四态 fail-closed）物理隔离；业务备份导出天然排除本机私钥、身份密钥与 `trust_pins.json`。
-- 严守**断外网纯内网可用、零公网控制面/STUN/中继/DNS/遥测**；网络探测仅面向获准对端并在有界包速率与超时内收敛，停止时诚实汇报已观测事实，不猜填根因。
-- 原创源码文件遵循 `MIT OR Apache-2.0`；引入新 crate 或 npm 包必须同步登记并经 `cargo-deny` / npm 许可审查。
+- **强制启用 OS 级进程单实例锁**。SQLite 历史库（`rusqlite` bundled + WAL/`FULL` + FIFO 单写 Actor）与 `trust_pins.json`（`replace_owned_state_file()` + 严格四态 fail-closed）物理隔离；业务备份导出天然排除本机私钥、身份密钥与 `trust_pins.json`。
+- 严守**断外网纯内网可用、零公网控制面/STUN/中继/DNS/遥测**；网络探测仅面向获准对端并在有界包速率与超时内收敛，停止时诚实汇报已观测事实，不猜填根因；`DEC-016` 中继禁聊由**端点侧**执行。
+- 原创源码文件遵循 `MIT OR Apache-2.0`；严禁**静态链接或 vendored** 的 GPL/AGPL/LGPL；系统动态库（WebKitGTK、`libayatana-appindicator` 等 LGPL）按 `DEC-009` 履行随包声明；引入新 crate 或 npm 包必须同步登记并经 `cargo-deny` / npm 许可审查。
 
 ---
 
@@ -69,5 +70,5 @@
 4. **单写入者与先冻后写**：同一时间仅允许一个写入代理操作同一模块；禁止在未冻结 `docs/specs/` 契约前擅自变更线协议字段或错误码枚举。
 5. **Git 提交与推送经 SSH 进行**：由用户通过 SSH 远程 `origin`（`git@github.com:Gsheep0729/GridYard-Next.git`）完成提交与推送。
 6. **决策变更先登记后实施**：需求口径、技术选型、协议或门禁阈值变更必须先在 [docs/decisions/DECISION-REGISTER.md](docs/decisions/DECISION-REGISTER.md) 登记并获用户确认，再更新对应 ADR 或规格文件，保留历史演进可追溯性。
-7. **仓库卫生、看板精简与分支纪律**：[docs/STATUS.md](docs/STATUS.md) 保持精简实时仪表盘（结论与交接索引），长过程日志归档至 `docs/handoffs/`；禁止将海量中间预检/重试原始目录批量提交入 Git（仅保留里程碑正式验收摘要与索引）；禁止将无法构建的 WIP 半成品直接提交至 `main` 分支。
+7. **仓库卫生、看板精简与分支纪律**：[docs/STATUS.md](docs/STATUS.md) 保持精简实时仪表盘（SHA 指纹表仅留 `AGENTS.md` 与 `ADR-001`，Phase 1 以 CI 日志作主收据）；长过程日志归档至 `docs/handoffs/`；禁止将海量中间预检/重试原始目录批量提交入 Git；禁止将无法构建的 WIP 半成品直接提交至 `main` 分支。
 8. **任务卡驱动与只读派单契约（DEC-015）**：执行代理仅依 `docs/tasks/active/T-NNN-*.md` 在特性分支施工并交接至 `docs/handoffs/T-NNN-handoff.md`，**严禁修改任务卡正文**以防篡改验收口径；中断续跑只需沿同一任务卡核查并接续；验收合并入 `main` 后由总架构师附评语归档至 `docs/tasks/archive/`。

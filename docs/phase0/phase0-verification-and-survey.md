@@ -1,9 +1,9 @@
-# GridYard-Next Phase 0 验证清单与校园拓扑摸底手册（v1.2 收口版）
+# GridYard-Next Phase 0 验证清单与校园拓扑摸底手册（v1.3 分级解锁版）
 
-- **文档版本与状态**：**v1.2（B1–B6 与第二轮 R1–R3/C1 闭环版；Phase 0 门禁执行手册，不含 Phase 1 全量业务开发授权）**
-- **生成日期**：2026-12-13
-- **关联方案**：[ADR-001-architecture.md](../adr/ADR-001-architecture.md) | [B1-B6-closure-matrix.md](../reviews/B1-B6-closure-matrix.md)
-- **时间盒与门禁原则**：**2～3 天**预算窗口（时间预算仅用于触发是否 Pivot，**不等于自动通过**）。未取得各项真实实测收据（`Pass`；若宿主发生 `Pivot`，须对新宿主完成同等全套复验）与用户明确开工批复前，**绝不启动 Phase 1 全量业务重构**。
+- **文档版本与状态**：**v1.3（2026-12-19 终局复核对齐版；按 `DEC-017` 实行 `α / β / GA / 1.x / Phase 2` 分级解锁，`OPEN-02` 阈值与 `OPEN-03` 预置策略已锁定）**
+- **生成日期**：2026-12-13（v1.3 修订：2026-12-19）
+- **关联方案**：[ADR-001-architecture.md](../adr/ADR-001-architecture.md) | [B1-B6-closure-matrix.md](../reviews/B1-B6-closure-matrix.md) | [DECISION-REGISTER.md](../decisions/DECISION-REGISTER.md)
+- **分级门禁原则（`DEC-017`）**：不再因 6 项外部实机门禁阻塞纯核心开发。`Phase 1-α` 补齐 4 项离线依赖并冻结 `docs/specs/` 即开工；`Phase 1-β` 待 `P0-B2` 通过；`GA` 待剩余外部门禁闭环。
 
 ---
 
@@ -58,17 +58,18 @@
 
 ### 2.4 P0-B4 真实目标浏览器兼容与安全上下文门（B1 选项 A + R1 闭环必测）
 使用真实 **Android Chrome / iOS Safari / 桌面 Chrome & Firefox** 连接本机 `axum` 门户，逐项实测：
-- [ ] **WEB-TLS-01（默认自签 HTTPS 完整指纹核验 + Secure Context）**：扫码打开 `https://<LAN-IP>:<port>`，在点击继续后、**输入 PIN 或上传文件之前**，在浏览器证书详情中核对 **完整 DER SHA-256 64 位小写指纹** 与桌面界面显示一致；核对 `window.isSecureContext === true` 且文件上传、WebSocket 双向通信与剪贴板功能正常。**若某手机浏览器无法查看自签证书指纹，则该浏览器记为 `Blocked`，严禁以“能打开且 PIN 正确”签收可信引导**。
+- [ ] **WEB-TLS-01（`DEC-019` 分级指纹核验 + Secure Context）**：扫码打开 `https://<LAN-IP>:<port>`，展示完整 64-hex DER SHA-256 指纹；前 16 + 后 16 hex（128 bit）一致标「**已核验**」，未核验继续标「**加密·未核验**」（绝不显示“安全”）；核对 `window.isSecureContext === true`、上传、WS 与剪贴板。**iOS Safari 若可接受自签证书则优先引导未核验 HTTPS（优于明文 HTTP）**。
 - [ ] **WEB-TLS-02（替换证书/指纹不匹配负向拒绝）**：模拟中间人替换自签证书导致指纹与桌面展示不匹配时，流程必须中断拒绝继续输入 PIN 与上传。
-- [ ] **WEB-AUTH-01（PIN 锁定与边界防护）**：错输 6 位 PIN 连续 **5 次立即锁定 60 秒并轮换令牌**；伪造非法 `Host` 头或跨站 `Origin` 请求及无令牌 WebSocket 升级均被 `403` 拒绝。
-- [ ] **WEB-HTTP-01（默认关闭 + 显式警示兼容档）**：确认出厂默认不监听明文 HTTP；开启 HTTP 兼容档前桌面端弹出不可绕过的红字风险警告（披露非 Secure Context 与无防篡改加密），关闭后立即停止 HTTP 监听。
+- [ ] **WEB-AUTH-01（PIN 锁定与边界防护）**：错输 6 位 PIN 连续 **5 次立即锁定 60 秒并轮换令牌**（桌面端展示锁定事件并提供一键换 PIN/端口）；`Host`/`Origin`/分级 `Sec-Fetch-Site` 校验与无令牌 WS 升级 `403` 拒绝；**15 分钟滑动过期 + 12 小时绝对上限**。
+- [ ] **WEB-HTTP-01（默认关闭 + 10 分钟限时红字兼容档）**：确认出厂默认不监听明文 HTTP；开启 HTTP 兼容档前弹出红字警告，**单次开启最多 10 分钟自动关闭、双端红字横幅、PIN 不得沿用**（仅作最后兜底）。
 
-### 2.5 P0-B-ALT 宿主逃生阈值与 Electron 等效复验门（B5 收口）
+### 2.5 P0-B-ALT 宿主逃生阈值与 Electron 等效复验门（`OPEN-02` 量化定版）
 
-**触发 Pivot 到 Electron 的硬性阈值**（满足任一即停 Tauri 2 切 Electron，复用 100% `gridyard-core` 与 `apps/web-ui`）：
-1. Linux 目标发行版 X11/Wayland 下中文 IME 预编辑出现不可配置规避的候选窗错位、吞字或回车误发；
-2. WebKitGTK 存在白屏/渲染崩溃、拖拽无法阻断页面跳转，或无法干净打进 `.deb`/`.rpm` 在无开发环境机运行；
-3. 上述排障在 2～3 天窗口内无明确收敛把握。
+**触发 Pivot 到 Electron 的硬性阈值**（满足任一即停 Tauri 2 切 Electron，复用 100% `gridyard-core` 与 React 前端）：
+1. **Linux Wayland 中文 IME**：在 Ubuntu 24.04 / Fedora 最新版 Wayland 下，`fcitx5` 与 `ibus` 均不可输入中文，**且 `GDK_BACKEND=x11`（XWayland）回落亦失效**；
+2. **Linux 干净机 WebKitGTK**：在 Ubuntu 22.04/24.04、Debian 12 或 Fedora 干净机白屏/崩溃，**且 `WEBKIT_DISABLE_DMABUF_RENDERER=1` 亦失效**；
+3. **Windows WebView2**：出现阻断级故障。
+> **不触发 Pivot、仅降级**：KDE 托盘失败→常驻窗口可选托盘；Dolphin 拖拽失败→退回文件选择器；rpm/AppImage 缺失→以 `.deb`+Flatpak 为主。Linux 默认设置 `WEBKIT_DISABLE_DMABUF_RENDERER=1` + `solid` 材质。
 
 **触发 Pivot 后必须全部复验通过（否则宿主门仍为 Fail，绝不放行 Phase 1）**：
 - [ ] **E-LIN / E-WIN / E-MAC**：Electron 在 Linux（X11+Wayland fcitx5/IBus/ksni 托盘/拖拽）、Windows、macOS（含 `NSLocalNetworkUsageDescription`）全部通过同等交互门；
@@ -112,5 +113,8 @@
 | **P0-M3a** `axum` Web 3 GB 流式上传与清理 | 浏览器/流客户端 | RSS 增量=___ MiB / 清理=___ ms | `NotRun` |
 | **P0-M3b** 原生 3 GB 块压缩续传与错配拒绝 | 强杀重启对比 | | `NotRun` |
 
-### 放行裁决规则
-- 仅当 **P0-A、P0-B1/2/3（或触发 Pivot 后的 P0-B-ALT 全套）、P0-B4、P0-B5 及 P0-M1/M2/M3a/M3b 全部状态为 `Pass`** 时，方可进入 **Batch 2 规格冻结（`docs/specs/`）与 Phase 1 全量业务编码**。
+### 分级放行裁决规则（`DEC-017`）
+- **`Phase 1-α`**：补齐 `clippy`/`rustfmt`/`rusqlite`/`libsqlite3-sys` 并冻结 `docs/specs/` → 立即开工纯 Rust 核心 crate（`proto`/`storage`/`fs-atomic`/`core`/`net` T0+T2+T4）与 Linux Web 门户；
+- **`Phase 1-β`**：`P0-B2` 通过 + 离线缓存 npm 依赖并核验 `tsc 7.0.2` 兼容性 → 开工桌面壳（Linux+Win）与 React 前端；
+- **`GA`**：`P0-A`（专测宿舍→教学楼 L3）、`P0-B1` 余项、`P0-B4` iOS（允许以 `Blocked` + 未核验 HTTPS / 10 min HTTP 兜底文档化闭环）、默认参数锁定与聊天中继每会话开关就绪；
+- **`1.x`**：macOS（`P0-B3`）、`T3` `gridyard-server`（视 `P0-A`）；**`Phase 2`**：`T1`/`quinn`/`mdns-sd`/`keyring`/`spake2`。

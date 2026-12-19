@@ -1,6 +1,6 @@
 # Batch 2 全仓跨文档 `TBD` 裁决单（Wave 1 · `W1-Decision-Sheet`）
 
-> **状态：`PENDING OWNER SIGN-OFF` / 待负责人签收。** 本单只是"推荐默认值 + 勾选框"，**不冻结任何项、不构成 Phase 1 开工批复**：未勾选即保持 `TBD`；勾选后仍须按 `AGENTS.md:71`（§3.6 先登记后实施）写入 `DECISION-REGISTER.md` 并取得确认，再升格 `docs/specs/`（现仍 `Locked Pending Phase 0 Pass`，`docs/specs/README.md:3`）。
+> **状态：`SIGNED OFF & RATIFIED`（2026-12-19，负责人确认“全采纳 + 选项 B”，已登记入 `DECISION-REGISTER.md` v2.0 的 `DEC-017`–`DEC-021`）。** 本单拍板结果驱动 `ADR-001` v1.3 与 `AGENTS.md` v1.6 同步修订；`docs/specs/` 待补齐 `clippy`/`rustfmt`/`rusqlite`/`libsqlite3-sys` 并冻结最终契约后解锁（Phase 1-α）。
 > 只读派生：未修改任何源文档、规格预稿、原型、`docs/tasks/`；全部 `文件:行号` 经 `grep`/原文逐条核对（分支 `feat/t009-batch2-reconciliation-e2e-mock-and-release-prep`，2026-12-19）。
 
 - **签收方式**：在 §8 对每个决策 ID 勾选一行；`B2-D01–D06` 相互耦合（帧布局/编号/标志/编码），建议整组同向勾选；`B2-N01–N06` 为非裁决项，不入勾选框。
@@ -84,33 +84,33 @@
 
 逐行勾选即完成拍板；**未勾选＝保持 `TBD`（不视为采纳）**。`B2-N01–N06` 不入本框（见 §6）。
 
-- **B2-D01** ☑ 采纳推荐（`GYP2` + `Version(2B: 0x0200)`）　☐ 备选（m4 原样 `GYP2` + `Ver(1)=2` / ADR 无魔数）　☐ 另议：____
-- **B2-D02** ☑ 采纳推荐（`22 B`：`GYP2` / `Ver(2)` / `Type(2)` / `Flags(2)` / `Gen(8)` / `Len(4)`）　☐ 备选（m4 `18 B` 原样 / ADR `10 B` 原样）　☐ 另议：____
-- **B2-D03** ☑ 采纳推荐（ADR §5.2 分区 `u16` 码表为骨架 + 补新码位）　☐ 备选（m4 `MsgType 1..13` 扩展）　☐ 另议：____
-- **B2-D04** ☑ 采纳推荐（ADR：补 `Probe=0x04` + `FileData` 附 `session_id(16B)`，定长流头）　☐ 备选（m4 `14 B` 原样，无 `session_id`/`Probe`）　☐ 另议：____
-- **B2-D05** ☑ 采纳推荐（ADR `Flags(2B)` bit0/bit1 + 保留位清零）　☐ 备选（不设 `Flags`，信息放消息体）　☐ 另议：____
-- **B2-D06** ☑ 采纳推荐（控制帧 JSON / 数据帧二进制混合）　☐ 备选（全定长二进制 / 全 JSON）　☐ 另议：`deny_unknown_fields` 范围须与次版本前向兼容策略在 SPEC-01 协同定义
-- **B2-D07** ☐ 采纳推荐（默认 `1,000,000 B`，区间 `64 KiB–4 MiB`）　☑ 备选（`1 MiB`，仍保持合法协商区间 `64 KiB–4 MiB`）　☐ 另议：____
-- **B2-D08** ☑ 采纳推荐（跳过名单 + 逐块回退，默认 1 级）　☐ 备选（白名单仅压缩已知类型）　☐ 另议：____
-- **B2-D09** ☑ 采纳推荐（不分配数字码，线上字符串码）　☐ 备选（分配 `u16` 数字码表）　☐ 另议：____
-- **B2-D10** ☑ 采纳推荐（canonical `ChatRelayForbidden`）　☐ 备选（canonical `ChatRelayDisallowed`，须重验三原型）　☐ 另议：____
-- **B2-D11** ☑ 采纳推荐（状态 `StoreCorruptOrUnreadable` / 错误码 `TrustPinsCorrupted` 分层）　☐ 备选（统一为单一名，须改 ADR 不变量文字）　☐ 另议：____
-- **B2-D12** ☑ 采纳推荐（态 `TrustedMismatch` / UI `MismatchLocked` / 错误码 `TrustMismatch`（+`…PersistFailed`）分层）　☐ 备选（统一为单一名）　☐ 另议：____
-- **B2-D13** ☑ 采纳推荐（`unknownItems` + `retentionStatus` 两值 `lan`/`unknown`）　☐ 备选（`unknowns`）　☐ 另议：____
-- **B2-D14** ☑ 采纳推荐（测试/审计护栏域，不进生产码）　☐ 备选（列为生产错误码）　☐ 另议：____
-- **B2-D15** ☑ 采纳推荐（`error_catalog.ts` 为 SPEC-02 查表器雏形与迁入物）　☐ 备选（框架定型后在 `apps/web-ui` 内实现）　☐ 另议：____
-- **B2-D16** ☑ 采纳推荐（WAL / `FULL` / `foreign_keys=ON` / `5000 ms` / `1000` 页）　☐ 备选（`synchronous=NORMAL` 性能优先）　☐ 另议：____
-- **B2-D17** ☑ 采纳推荐（`<db>`、`-wal`、`-shm` 三元组同序号隔离）　☐ 备选（仅隔离主库，副文件直接删除）　☐ 另议：____
-- **B2-D18** ☑ 采纳推荐（封闭键集 + 备份白名单键）　☐ 备选（开放键集）　☐ 另议：____
-- **B2-D19** ☑ 采纳推荐（维持直接 FFI）　☐ 备选（改用 `rustix`，ADR 原文）　☐ 另议：Win/macOS 实机门若遇 ABI 维护阻力则切回 `rustix`/标准绑定
-- **B2-D20** ☑ 采纳推荐（`256` 位）　☐ 备选（ADR 原文 `128` 位）　☐ 另议：____
-- **B2-D21** ☑ 采纳推荐（滑动闲置 `15 min` + 逐会话令牌表 + `generation+1` 一键吊销）　☐ 备选（自签发起算绝对 `15 min` 时限）　☐ 另议：建议在 SPEC-04 补绝对生存上限（如 12h/24h）
-- **B2-D22** ☑ 采纳推荐（分级矩阵：带凭据路由仅 `same-origin`）　☐ 备选（全路由放行 `same-origin`/`none`，SPEC-04 原文提案）　☐ 另议：____
-- **B2-D23** ☑ 采纳推荐（`gridyard-portal.v1` + `gridyard-portal-token.v1.<token>`）　☐ 备选（沿用 `p0` / `p0-token.<token>`）　☐ 另议：____
-- **B2-D24** ☐ 采纳推荐（框架层零依赖严格 TS + 仅保留 `zod`）　☑ 备选（React 19 + Tailwind CSS + Zod，ADR 原文；复用 Phase 0 纯 TS 逻辑层）　☐ 另议：____
-- **B2-D25** ☑ 采纳推荐（手写双份 + 双向契约测试）　☐ 备选（Rust `serde` 单一源生成 Zod，须引入生成器 crate）　☐ 另议：____
-- **B2-D26** ☐ 采纳推荐（相对路径导入 + `sync_design_tokens.py --check`）　☑ 备选（打包器别名，随 B2-D24 备选，同步接入 `sync_design_tokens.py --check`）　☐ 另议：____
+- **B2-D01** ☑ **最终定稿：ADR 原文无帧魔数 + `Ver(2B: 0x0200)`**（魔数仅放流头 `GYS2`；推翻原 ④）　☐ 备选　☐ 另议
+- **B2-D02** ☑ **最终定稿：`10 B` 帧头 `Ver(2)|Type(2)|Flags(2)|Len(4)`**（先校验 `Len` 再分配内存；推翻原 ④ `22 B`）　☐ 备选　☐ 另议
+- **B2-D03** ☑ 采纳推荐（ADR §5.2 分区 `u16` 码表为骨架 + 补新码位）　☐ 备选　☐ 另议
+- **B2-D04** ☑ **最终定稿：定长 `31 B` 流头 `GYS2(4)|Ver(2)|Kind(1)|session_id(16)|generation(8)`**（补 `0x04 Probe`；**细化**：`FileData` 携带不可变 `(session_id, transfer_generation)`，`Control`/`Chat` 的流头 `generation` 为连接级代次，跨传输控制帧在消息体带 `transfer_generation`，非 `FileData` 流 `session_id` 全零）
+- **B2-D05** ☑ 采纳推荐（ADR `Flags(2B)` `bit0=COMPRESSED_ZSTD`、`bit1=LAST_CHUNK` + 其余 14 位非零即 `ProtocolViolation`）
+- **B2-D06** ☑ 采纳推荐（控制帧 JSON / 数据帧二进制混合）＋ **前向兼容规则**：`Hello` 协商 `minor = min(双方)` 与 `caps`（**`Hello` 为唯一宽松解析点，需 fuzz 单独覆盖**）；发送方只发协商版本已定义字段，其余帧可放心 `deny_unknown_fields`；新字段一律 `Option` 且默认不出现
+- **B2-D07** ☑ **最终定稿：`1 MiB`（`1,048,576 B`）**，合法区间 `64 KiB–4 MiB` 且**必须是 `4096` 字节整数倍**（推翻原推荐 `1,000,000 B`）
+- **B2-D08** ☑ **修订定稿**：跳过名单（魔数+后缀）+ 1 级 + 逐块膨胀回退，且 **LAN 直连默认不压缩、T2/T3 中继路径默认压缩**（解压长度严禁超 `uncompressed_len`，防压缩炸弹）
+- **B2-D09** ☑ 采纳推荐（不分配数字码，线上稳定 ASCII 字符串码；Rust 枚举加 `Unknown(String)` 兜底）
+- **B2-D10** ☑ 采纳推荐（canonical `ChatRelayForbidden`；UX 文案另行映射；**执行侧更正为端点侧拒开 `Chat` 流**）
+- **B2-D11** ☑ 采纳推荐（状态 `StoreCorruptOrUnreadable` / 错误码 `TrustPinsCorrupted` 分层）
+- **B2-D12** ☑ 采纳推荐（态 `TrustedMismatch` / UI `MismatchLocked` / 错误码 `TrustMismatch`（+`TrustMismatchPersistFailed`）分层）
+- **B2-D13** ☑ 采纳推荐（`unknownItems` + `retentionStatus` 两值 `lan`/`unknown`）
+- **B2-D14** ☑ 采纳推荐（`NonLoopbackForbidden` 归测试/审计护栏域，不进生产码；`m8` 补 `cfg(test)`/feature 门控）
+- **B2-D15** ☑ 采纳推荐（保留 `error_catalog.ts` 雏形，以共享 JSON fixture 与 Rust 枚举双向校验）
+- **B2-D16** ☑ 采纳推荐（`WAL` / `synchronous=FULL` / `foreign_keys=ON` / `5000 ms` / `1000` 页）
+- **B2-D17** ☑ 采纳推荐（`<db>`、`-wal`、`-shm` 三元组同序号隔离，绝不触碰 `trust_pins.json`）
+- **B2-D18** ☑ 采纳推荐（封闭键集 + 备份白名单键）
+- **B2-D19** ☑ **最终定稿：`libc`（Linux/macOS）+ `windows-sys`（Win，钉死与 `tokio` 相同的单一版本，防 4 版本膨胀）**（推翻原推荐直接 `extern "C"`；Linux 用 `libc::syscall(libc::SYS_renameat2, ...)`）
+- **B2-D20** ☑ 采纳推荐（`256` 位，修订 ADR 原文 `128` 位）
+- **B2-D21** ☑ **修订定稿**：滑动闲置 `15 min` + **12 小时绝对上限（仅在请求开始时检查，进行中上传允许完成）** + 逐会话令牌表 + `generation+1` 一键吊销
+- **B2-D22** ☑ 采纳推荐（分级矩阵：带凭据路由仅 `same-origin`；HTTP 兼容档缺失头时回落 `Origin` 必带校验）
+- **B2-D23** ☑ 采纳推荐（`gridyard-portal.v1` 回选 + `gridyard-portal-token.v1.<token>`；`tracing` 脱敏 `Sec-WebSocket-Protocol`）
+- **B2-D24** ☑ **最终定稿：桌面端 `React 19 + zod (v4) + tokens.css`（不引 Tailwind）；门户端零框架严格 TS + `zod/mini`；打包器 `esbuild`（不用 Vite）；退役自研 `ipc_schemas.ts`（25 项测试转为 `zod` 契约 fixture）**（Phase 1-β 前核验离线 `tsc 7.0.2` 与 `zod v4` / `@types/react` 兼容性；推翻 W1 推荐与原预回填的 Tailwind）
+- **B2-D25** ☑ 采纳推荐（手写双份 + 共享 JSON 样例双向契约测试；**IPC 中 `u64` 一律用十进制字符串**；消息类型 >40 再评估 `ts-rs`）
+- **B2-D26** ☑ **最终定稿：源码树相对路径（`shared/tokens.generated.ts`）+ `sync_design_tokens.py --check`**（推翻原预回填打包器别名）
 
-负责人签收：__________　日期：__________　签收后动作（非本单执行）：总架构师按 `AGENTS.md:71` 先登记 `DECISION-REGISTER.md` → 修订 ADR → 升格 `docs/specs/`；`error_catalog` 的 `canonicalStatus` 在此之后方可翻转。
+负责人签收：**已批准（“全采纳 + 选项 B”）**　日期：**`2026-12-19`**　登记落位：`DECISION-REGISTER.md` v2.0（`DEC-017`–`DEC-021`）、`ADR-001` v1.3、`AGENTS.md` v1.6。
 
-> **回填注（2026-12-19，非签收/非冻结）**：本框勾选按负责人转发的复核建议回填，**尚未签字、未冻结、不构成 Phase 1 开工批复**；`B2-D24` 框架选型（此处填 React 19）仍待负责人最终确认。偏离 ADR 字面须先登记项：`B2-D01`/`D02`/`D06`/`D19`/`D20`（`D24` 选备选后与 ADR 对齐、不再偏离）；`D16`/`D17` 受 `B2-N01`（`rusqlite` 离线缓存与许可核验）约束暂不定稿。登记 → ADR → 升格 specs → 翻转 `canonicalStatus` 仍由总架构师按 `AGENTS.md` §3.6 执行。
+> **终局签收注（2026-12-19）**：本框已按负责人最终批复（采纳独立架构复核报告及总架构师 5 项修正）正式签收；`B2-D16/D17` 具体参数待 `B2-N01`（`rusqlite` bundled 离线缓存）就绪后实测复核；`error_catalog.ts` 的 `canonicalStatus` 待 `docs/specs/` 冻结升格时统一翻转。

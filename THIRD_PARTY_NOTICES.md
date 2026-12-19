@@ -3,11 +3,12 @@
 ## 1. 自有原创代码许可与第三方许可边界
 
 - **GridYard-Next 原创源代码**：采用 **`MIT OR Apache-2.0`** 双重开源许可（见根目录 [LICENSE-MIT](LICENSE-MIT) 与 [LICENSE-APACHE](LICENSE-APACHE)），任何人可依二者之一使用、修改和再分发本项目自有源码。
-- **第三方组件与运行环境**：根许可证**不能重新授权或覆盖上游第三方版权**。本项目引入的 Rust crates、npm 包、系统或内置浏览器引擎及相关运行库，均继续受各自上游许可证约束：
-  - **Linux 系统 WebKitGTK / WebKit**：包含 LGPL 与 BSD 等许可证组件（见 <https://webkit.org/licensing-webkit/>）；
+- **第三方组件与运行环境（`DEC-009` / `DEC-014` 2026-12-19 澄清）**：根许可证**不能重新授权或覆盖上游第三方版权**。本项目**严禁静态链接或 vendored 的 GPL/AGPL/LGPL 组件**；系统动态运行库与随包合规声明如下：
+  - **Linux 系统动态库（LGPL）**：`libwebkit2gtk-4.1` / WebKit（见 <https://webkit.org/licensing-webkit/>）与 `libayatana-appindicator3` 等系统动态链接库按 `DEC-009` 履行随包声明义务；
+  - **`rusqlite` bundled SQLite**：内嵌 SQLite 源码属公有领域（Public Domain）；
   - **Windows WebView2 / macOS WKWebView**：受各自操作系统/SDK 分发条款约束；
-  - **若 Phase 0 触发逃生舱切换为 Electron**：须遵守 Electron 及内置 Chromium 全部上游许可与随包通知义务；
-  - **Rust / npm 传递依赖**：受各包 `MIT`、`Apache-2.0`、`BSD-2/3-Clause`、`ISC`、`MPL-2.0`、`Unicode-3.0` 等上游条款约束。
+  - **若触发逃生舱切换为 Electron**：须同步补齐 Electron 及内置 Chromium / ffmpeg（LGPL 动态库）全部上游许可与随包通知义务；
+  - **Rust / npm 传递依赖**：受各包 `MIT`、`Apache-2.0`、`BSD-2/3-Clause`、`ISC`、`MPL-2.0`（`DEC-014` 未修改文件）、`Unicode-3.0` 等上游条款约束。
 
 ## 2. 净室重写与旧仓代码继承纪律
 

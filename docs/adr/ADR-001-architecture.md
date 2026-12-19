@@ -1,7 +1,7 @@
-# ADR-001：GridYard-Next 零沉没成本重构技术架构总方案（v1.2 收口版）
+# ADR-001：GridYard-Next 零沉没成本重构技术架构总方案（v1.3 终局复核定版）
 
-- **文档版本与状态**：**v1.2（B1–B6 与第二轮 R1–R3/C1 红队查收问题全量文档闭环版；非实施授权，须经 Phase 0 实测签收与用户正式批复后进入业务编码）**
-- **生成日期**：2026-12-13
+- **文档版本与状态**：**v1.3（2026-12-19 终局独立架构复核签收版；对齐 `DECISION-REGISTER.md` v2.0 的 `DEC-017`–`DEC-021` 与 `OPEN-02`/`OPEN-03` 闭环；`Phase 1-α` 补齐 4 项离线依赖并冻结 `docs/specs/` 后解锁）**
+- **生成日期**：2026-12-13（v1.3 修订：2026-12-19）
 - **适用仓库**：`/home/gy_ubuntu/QT_Code_gy/GridYard-Next`（净室重构新仓；同步镜像至旧仓 `.local.md`）
 - **修订依据**：
   - 前置草案（v1.0）：`GridYard零沉没成本重构技术架构总方案-ADR草案-20261213.local.md`（SHA-256：`02784221798b8e165fd7e8a8a90d2a75d736e9b5011cdf84b7313abab86776ee`）
@@ -59,7 +59,7 @@
 
 ### 2.1 总体组合拍板
 
-> **最终选型**：**独立无 UI Rust 核心与服务端（`gridyard-proto` + `gridyard-fs-atomic` + `gridyard-net` + `gridyard-storage` + `gridyard-web-portal` + `gridyard-core` + `gridyard-server`）+ TypeScript 共享前端（React 19 / Vue 3 + Tailwind CSS + Zod）+ Tauri 2 三端桌面宿主（保留 Electron 零核心返工逃生舱）**。
+> **最终选型（`DEC-021` 定版）**：**独立无 UI Rust 核心与服务端（`gridyard-proto` + `gridyard-fs-atomic` + `gridyard-net` + `gridyard-storage` + `gridyard-web-portal` + `gridyard-core` + `gridyard-server`）+ TypeScript 前端（桌面端 `React 19 + zod v4 + tokens.css`，不引 Tailwind；手机门户零框架严格 TS + `zod/mini`；打包器 `esbuild`）+ Tauri 2 桌面宿主（Linux+Windows 先 GA，macOS 1.x 跟进；保留量化阈值 Electron 逃生舱）**。
 
 **选型逻辑**：
 1. **Rust** 承担全部高并发网络、五级连通引擎、密码认证、3 GB 流水线、三端无覆盖原子系统调用、内嵌 `axum` Web 门户与 SQLite 存储：靠编译器所有权与枚举穷尽把大量并发/生命周期错误拦截在编译期，同时避免 OpenSSL 动态库分发复杂度并控制常驻内存。
@@ -103,7 +103,9 @@
 | **Syncthing** | 本地与全局发现分离 + 私有 Relay 池 | 偏重后台同步，缺乏交互式接收前确认与单次任务取消 |
 | **LocalSend & croc** | LocalSend 的零配置局域网互见体验；**`croc` 的 SPAKE2 PAKE 短口令零知识配对** | LocalSend 无力跨 AP 隔离；`croc` 默认依赖公网中继 |
 
-### 3.3 拍板：GridYard 五级智能连通引擎（`gridyard-net`）
+### 3.3 拍板：GridYard 五级智能连通引擎（`gridyard-net`；`DEC-018` 分期范围）
+
+> **v1.3 分期裁定**：Phase 1-α/β 一期仅实施 **Tier 0 + Tier 2 + Tier 4**（及 `OPEN-03` 参数化初值：单候选 `3s` / Happy Eyeballs `250ms` / T0 总预算 `8s` / T2 建链 `10s`）；**Tier 3 `gridyard-server` 移至 Phase 1.5（视 `P0-A` 跨 VLAN 实测需求）**；**Tier 1 `DCUtR` 与 `quinn` QUIC 移至 Phase 2**。**零公网红线绝对不动。**
 
 ```text
   发现候选 (UDP双脉冲 + mDNS + 邀请码/目录) ──► 收集 [校园合规IPv6/多网卡IPv4 + 端口]
@@ -145,15 +147,15 @@
 
 ### 3.4 八类校园场景下的五级连通能力速查
 
-| 校园场景 | 发现/定位 | 文件传输（Tier 0–4） | 聊天（默认直连优先；支持显式策略开启 E2E 中继） |
+| 校园场景 | 发现/定位 | 文件传输（一期 T0+T2+T4；T3=1.5；T1=P2） | 聊天（`DEC-016`：**端点侧执行**，α/β 禁中继；GA 前每会话开关默认关） |
 | :--- | :--- | :--- | :--- |
-| **1. 同广播域且互通** | UDP 广播 + `mdns-sd`（≤1s） | Tier 0 直连（TCP/TLS 或 QUIC） | Tier 0 同复用连接直聊 |
-| **2. 广播过滤、L3 互通** | 邀请码/二维码、IP/目录 | Tier 0 候选遍历直连 | Tier 0 同复用连接直聊 |
-| **3. 跨 VLAN 仅放少数端口** | 目录（443）/邀请码 | 端点端口通则 Tier 0；否则 Tier 3（TCP/WSS 443） | 直连通则直聊；否则按授权走 E2E 密文中继 |
-| **4. 禁 UDP、TCP 可用** | 邀请码/TCP 目录（零 UDP） | **Tier 0 TCP+TLS 1.3 直传（无需中继）** | **Tier 0 TCP+TLS 1.3 直聊** |
-| **5. 宿舍/多级 NAT 阻入站** | 辅助节点/目录交换候选 | **Tier 1 DCUtR 协同打洞**；失败退 Tier 2/3 | 随 Tier 1 打洞后直聊；否则按策略处理 |
-| **6. AP 隔离+无校内服务器** | 邀请码/临时宿主房间码 | **仅当存在双方均可达且已授权的有线临时宿主时**走 Tier 2；否则 Tier 4 | 同左（受 Peer Relay 低带宽配额保护） |
-| **7. 断外网纯内网** | 全内置（广播/mDNS/邀请码/内网服） | **100% 可用**，零公网包 | **100% 可用** |
+| **1. 同广播域且互通** | UDP 广播 / 邀请码（`mdns-sd` 移 P2） | Tier 0 直连（TCP/TLS+`yamux`） | Tier 0 同复用连接直聊 |
+| **2. 广播过滤、L3 互通** | 邀请码/二维码、手动 IP | Tier 0 候选遍历直连 | Tier 0 同复用连接直聊 |
+| **3. 跨 VLAN 仅放少数端口** | 邀请码/目录（1.5） | 端点端口通则 Tier 0；否则 Tier 3（Phase 1.5，TCP/WSS 443） | 直连通则直聊；中继路径 α/β 返回 `ChatRelayForbidden`，GA 按每会话开关（常驻徽章） |
+| **4. 禁 UDP、TCP 可用** | 邀请码/手动 IP（零 UDP） | **Tier 0 TCP+TLS 1.3 直传（无需中继）** | **Tier 0 TCP+TLS 1.3 直聊** |
+| **5. 宿舍/多级 NAT 阻入站** | 辅助节点/邀请码 | 一期退 Tier 2/T3(1.5)/T4 诚实报错（**Tier 1 DCUtR 移 Phase 2**，`P0-A` 须专测宿舍→教学楼 L3） | 同上（α/β 仅直连；GA 按每会话开关） |
+| **6. AP 隔离+无校内服务器** | 邀请码/临时宿主房间码 | **仅当存在双方均可达且已授权的有线临时宿主时**走 Tier 2；否则 Tier 4 | 同上（中继仅见 E2E 密文，**端点侧拒开 `Chat` 流**） |
+| **7. 断外网纯内网** | 全内置（广播/邀请码/内网服） | **100% 可用**，零公网包 | **100% 可用** |
 | **8. 无任何共同可达路径** | 历史离线视图 | **Tier 4 汇报观测事实并明确失败** | **明确失败**（保留历史可读） |
 
 ---
@@ -163,9 +165,9 @@
 ### 模块 1：核心并发架构
 - **拍板**：`crates/gridyard-core` 采用 **Tokio Actor + 有界 `mpsc` 通道**，零 GUI 依赖，`#![forbid(unsafe_code)]`。
 
-### 模块 2：传输承载与多路复用（**B5 收口**）
-- **拍板**：`TransportStream` 抽象层以 **TCP + `rustls`（TLS 1.3）+ `yamux`** 为第一主力，UDP 畅通时并发竞争 **`quinn`（QUIC）**，严控出口下挂 **`WSS over 443`**。
-- **精确技术边界**：`yamux` 在单条 TCP 连接上提供**应用层多流并发调度与公平复用**（消除控制流与聊天流在应用队列里的互相阻塞，取代旧连接 glare 裁决），**但不能消除底层 TCP 丢包重传造成的传输层队头阻塞（HoL）**——仅在 UDP 畅通切换到 `quinn` QUIC 时才获得传输层无 HoL 收益。
+### 模块 2：传输承载与多路复用（**B5 + `DEC-018` 收口**）
+- **拍板**：`TransportStream` 抽象层一期统一使用 **TCP + `rustls`（TLS 1.3）+ `yamux`**；**`quinn`（QUIC）延后至 Phase 2**，严控出口下挂 **`WSS over 443`（Phase 1.5）**。
+- **精确技术边界**：`yamux` 在单条 TCP 连接上提供**应用层多流并发调度与公平复用**（消除控制流与聊天流在应用队列里的互相阻塞，取代旧连接 glare 裁决），**但不能消除底层 TCP 丢包重传造成的传输层队头阻塞（HoL）**——Phase 2 引入 `quinn` 后按需启用。
 
 ### 模块 3：安全双配置架构（**B1 收口——已按用户选项 A 锁定**）
 
@@ -174,16 +176,16 @@
 | 维度 | 配置一：原生 P2P 与独立服务端（`gridyard-net`） | 配置二：局域网免安装 Web 门户（`gridyard-web-portal`，选项 A） |
 | :--- | :--- | :--- |
 | **传输与身份基础** | **TLS 1.3 RFC 7250 Raw Public Key（`rustls 0.23`）**：双方仅凭 32 字节 Ed25519 裸公钥完成双向认证（零 X.509 过期与 OpenSSL 依赖）。 | **独立桌面终点**：明确定位**本地桌面端自身就是 Web 互传的应用层终点**（Phase 1 Web 端仅支持“浏览器 ↔ 本地桌面端”直传，不借桌面端转接远端而虚称跨跳 E2E）。 |
-| **传输加密与页面可信源** | 全程强制双向 RPK TLS 1.3；中继节点仅见不透明密文。 | **默认档（HTTPS 自签 + 完整指纹核验，R1 收口）**：内嵌 `rcgen` 生成绑到本机 LAN IP SAN 的本地自签 X.509 证书（纯 Rust `rustls`，零 OpenSSL），满足浏览器 Secure Context；桌面端弹窗同时展示二维码与该证书的 **完整 DER SHA-256（64 位小写十六进制，按 `4×16` 分组）**。用户在浏览器点击信任继续后、**输入 PIN 或上传任何文件前，必须在浏览器证书详情中核对完整 SHA-256 指纹与桌面界面完全一致**（指纹不匹配须立刻中止并拒绝提交 PIN）。若特定手机浏览器无法查看自签证书指纹，则该浏览器的“首次可信引导”记为 **`Blocked`**（不得宣称防中间人，须更换可核验浏览器或由用户显式降级为未核验兼容档）。<br>**可选兼容档（HTTP，默认关闭）**：须在桌面端通过**显式红字确认弹窗**开启，明确披露：LAN 明文 HTTP 非 Secure Context（`crypto.subtle` 不可用）、无加密且不防同网段主动篡改/嗅探，仅限可信近距离临时互传。 |
-| **首次配对与准入** | 未配对设备走 KDE 式完整指纹核对或一次性 **SPAKE2 PAKE** 短口令验证，通过后写入 `trust_pins.json` 四态锁定。 | 一次性 **6 位随机 PIN + 128 位作用域 Session Token**（PIN 连续错误 **5 次即锁定 60 秒并作废轮换当前令牌**）；严格校对 `Host` 与 `Origin` 白名单（防跨站请求伪造与 DNS 重绑定）；WebSocket 升级须携带有效认证令牌；闲置 15 分钟自动过期，支持桌面端一键吊销全部分发会话。 |
+| **传输加密与页面可信源** | 全程强制双向 RPK TLS 1.3；中继节点仅见不透明密文（**`DEC-016` 聊天限制由端点侧执行，中继无法识别密文帧**）。 | **默认档（HTTPS 自签 + 分级指纹核验，`DEC-019` 修订）**：内嵌 `rcgen` 生成含全部 LAN IP 与 `<host>.local` SAN 的自签 X.509 证书（**私钥按安装实例持久化**，IP 变化仍须重签并重核对）；桌面弹窗同时展示二维码与**完整 64-hex DER SHA-256 指纹**。核验分级：①「**已核验**」＝前 16 + 后 16 hex（128 bit）一致（亦可核对完整 64-hex）；② 未核验允许继续但诚实标「**加密·未核验**」（绝不显示“安全”）。**iOS Safari 若允许信任自签证书则优先引导「加密·未核验 HTTPS」，优于明文 HTTP。**<br>**可选兼容档（HTTP，默认关闭）**：须红字确认弹窗开启，**单次开启最多 10 分钟自动关闭、双端常驻红色横幅、PIN 不得沿用**（仅作最后兜底）。 |
+| **首次配对与准入** | **一期配对改用 6 位 SAS**：`BLAKE3(TLS exporter ‖ 排序双公钥)` 截断，两端屏幕比对，**单次失败即断会话、连续错 3 次冷却锁定**（`spake2` 移至 Phase 2）；通过后写入 `trust_pins.json` 四态锁定。 | 一次性 **6 位随机 PIN + 256 位（32 B）作用域 Session Token**（PIN 错 5 次锁 60s 并轮换令牌，桌面端显式展示锁定事件并提供一键换 PIN/端口）；`Host`/`Origin`/分级 `Sec-Fetch-Site` 严格校验；WS 子协议 `gridyard-portal.v1` + `gridyard-portal-token.v1.<token>`（日志脱敏）；**15 分钟逐会话滑动过期 + 12 小时绝对上限（仅请求开始检查，进行中上传允许完成）**，支持一键吊销全部会话。 |
 
 ### 模块 4：3 GB 大文件流水线、断点续传与三端原子无覆盖发布（**B2 + B3 收口**）
 
-1. **压缩、校验与偏移定义（B2 收口）**：
-   - `offset` 一律定义为**原始未压缩文件的字节偏移（`0..file_size`）**；
-   - `zstd`（1–3 级，按文件头/后缀跳过已压缩媒体归档）严格按**独立分块（per-chunk）**压缩：每个 `DataChunk` 独立解压并核对未压缩块字节的 `chunk_blake3(32B)`，从而保证任意块边界均可独立校验与断点恢复；
-   - 全部块写入 `.part` 完毕后，另行计算整文件 `blake3_root` 与 `TransferReq` 清单核对，通过后方可执行原子发布（明确区分“逐块校验”与“全文件发布前总校验”）。
-   - **续传错配防线**：`.part.meta` 持久化绑定 `(manifest_id, file_index, file_size, chunk_size, blake3_root)`；续传恢复前发端校验源文件的 `(size, mtime_ns)`，若源文件在断连期间已被修改则 `manifest_id` 变化，收端直接拒绝接续并重新开始。
+1. **压缩、两级校验与偏移定义（B2 + `DEC-018` 收口）**：
+   - `offset` 一律定义为**原始未压缩文件的字节偏移（`0..file_size`）**；默认 **`chunk_size = 1 MiB`（`1,048,576 B`）**，合法协商区间 `64 KiB–4 MiB` 且**必须为 `4096` 整数倍**；
+   - **`zstd`（1 级，按魔数/后缀跳过已压缩媒体归档，逐块膨胀回退 `bit0=0`）**：**LAN 直连默认不压缩，T2/T3 中继路径默认压缩**；解压长度严禁超过 `uncompressed_len`（防压缩炸弹）；
+   - **两级哈希**：逐块核对未压缩块 `chunk_blake3(32B)`，整文件根摘要定义为 **`blake3_root = BLAKE3(按顺序拼接的各块哈希)`**（续传时直接从 `.part.meta` 持久化块哈希计算，免重读 3 GB；不使用 Bao）。
+   - **续传错配防线**：`.part.meta` 持久化绑定 `(manifest_id, file_index, file_size, chunk_size, blake3_root)`；续传恢复前发端校验源文件的 `(size, mtime_ns)`，变更即拒接并重新开始。
 2. **明确分离原生与 Web 半成品生命周期（B2 收口）**：
 
 | 触发事件 | 会话终态 | 原生 P2P 磁盘 `.part` 与 `.part.meta` | 局域网 Web 门户（Phase 1）磁盘 `.part` | 对端可观察结果 |
@@ -193,19 +195,18 @@
 | **可恢复断网 / 进程强杀** | `Interrupted`（原生）/ `Failed`（Web） | **保留 `.part` 与 `.part.meta` 供续传**（受本地总暂存配额如 10 GiB 与 24h TTL 约束，超限按 LRU 清理） | **一期明确不支持浏览器断点续传**；连接断开/超时 **≤500 ms 内清理 `.part`** | 原生端显示“已中断，可重连续传”；Web 端显示“传输中断，已清理半成品” |
 | **全部文件发布完成 + `TransferDoneAck`** | `Completed` | `.part` 已逐个原子改名为最终目标，`.part.meta` 清理 | 同左 | 双方各自按真实结果展示“对端已保存” |
 
-3. **三端原语级无覆盖发布 `crates/gridyard-fs-atomic`（B3 收口）**：
+3. **三端原语级无覆盖发布 `crates/gridyard-fs-atomic`（B3 + `DEC-020` 收口）**：
    - 未完成文件一律以 `OpenOptions::create_new(true)` 独占创建 `<目标名>.part.<rand>`。
-   - 最终发布**绝不调用协作式应用锁或覆写型 `std::fs::rename()`**：
-     - **Linux**：`rustix::fs::renameat_with(..., RenameFlags::NOREPLACE)`；仅当底层明确不支持（返回 `EINVAL`）时，尝试原子不覆写等价原语 `hard_link + unlink`；
-     - **macOS**：`libc::renamex_np(src, dst, libc::RENAME_EXCL)`（APFS/HFS+ 原生不覆写）+ 提交前 `fcntl(fd, F_FULLFSYNC)`；不支持 `renamex_np` 时尝试 `link + unlink`；
-     - **Windows**：Win32 `MoveFileExW(src, dst, 0)`（不传 `MOVEFILE_REPLACE_EXISTING`），仅对杀毒软件导致的短暂 `ERROR_SHARING_VIOLATION` 做有界短退避重试；
-   - 若返回“目标已存在（`EEXIST`/`ERROR_FILE_EXISTS`）”，按 `name (n)` 递增重试（至多 64 次后显式报错）；**若底层文件系统既不支持无覆盖原子改名也不支持硬链（如某些网络挂载或特殊虚拟文件系统），必须立刻 fail-closed 返回 `DiskPublishUnsupportedFs` 并引导用户更换本地接收目录，绝不静默降级**。
+   - **依赖选型**：统一使用 **`libc`（Linux/macOS）+ `windows-sys`（Windows，钉死与 `tokio` 相同单一版本）**，严禁手抄 syscall 常量；Linux 通过 `libc::syscall(libc::SYS_renameat2, ..., RENAME_NOREPLACE)` 调用，不支持（`EINVAL`）回退 `hard_link + unlink`；macOS 用 `libc::renamex_np(src, dst, libc::RENAME_EXCL)` + `F_FULLFSYNC`（不支持回退 `link + unlink`）；Windows 用 `MoveFileExW(src, dst, 0)`（仅短暂共享冲突有限重试）。
+   - 若返回 `EEXIST`/`ERROR_FILE_EXISTS` 按 `name (n)` 递增重试（至多 64 次）；**默认 fail-closed 返回 `DiskPublishUnsupportedFs`**。
+   - **可选「兼容发布模式」（默认关，用户显式开启）**：针对 exFAT/FAT32 U 盘等不支持原语场景，采用 `create_new(true)` 独占创建最终文件名 + 复制 `.part` + 删除 `.part`（仍禁覆写但不保证原子可见；**复制中途崩溃遗留的半成品须 UI 明确告警且绝不自动删用户侧文件名，重试递增 `name (n)`**）。
+   - **应用自有状态例外 API**：`replace_owned_state_file()`（临时文件 + `fsync` + 原子替换 + 目录 `fsync`）仅允许更新应用数据目录下的 `trust_pins.json`、`.part.meta`、`secrets.json`，配 lint/审计禁用于用户发布目标。
 
 ### 模块 5–9：发现、Web、桌面宿主、存储与可观测性
-- **发现与服务端**：UDP 双脉冲广播 + `mdns-sd`（macOS 配置 `NSLocalNetworkUsageDescription` 与 `_gridyard._tcp`）+ 邀请码 + 客户端一键【临时 Peer Relay 宿主】+ 独立 `gridyard-server`（分区目录、限流、双角色一次性票据、TCP/WSS 443）。
-- **Web 门户**：内嵌 `axum` 流式 `BodyStream`/`Multipart` 直写 `.part`（3 GB 上传主进程 RSS 增量 ≤ 64 MiB）。
-- **桌面前端与宿主**：TS（`strict` + `noUncheckedIndexedAccess`）+ React 19/Vue 3 + Tailwind + `@tanstack/virtual` + `Zod`；Tauri 2（Win WebView2 / macOS WKWebView Universal `.dmg` + 公证 / Linux WebKitGTK + `linux-ksni` 托盘，主推 `.deb`/`.rpm`/Flatpak），并保留 **Electron 等效可验证逃生舱**（详情与复验门见 [Phase 0 验证清单](../phase0/phase0-verification-and-survey.md)）。
-- **存储与凭据**：`rusqlite`（`bundled` WAL FIFO 单写 Actor）+ 物理隔离 `trust_pins.json` + `keyring` 三端钥匙串（无头降级 `0600` 文件）+ `tracing` 脱敏滚动日志。
+- **发现与服务端**：一期靠 UDP 双脉冲广播 + 邀请码 + 手动 IP + 客户端一键【临时 Peer Relay 宿主】；**`mdns-sd` 移至 Phase 2**；**`gridyard-server`（TCP/WSS 443）移至 Phase 1.5（视 `P0-A`）**。
+- **Web 门户**：内嵌 `axum` 流式 `BodyStream`/`Multipart` 直写 `.part`（3 GB 上传主进程 RSS 增量 ≤ 64 MiB）；前端采用 **零框架严格 TS + `zod/mini` + `esbuild`**。
+- **桌面前端与宿主**：桌面端采用 **`React 19 + zod (v4) + tokens.css`（不引 Tailwind）+ `esbuild`**（不用 Vite）；退役自研 `ipc_schemas.ts`，保留 `error_catalog.ts`；`@tanstack/react-virtual` 可选（先分页 200 条）；**IPC `u64` 一律用十进制字符串**；`shared/tokens.generated.ts` 走相对路径导入；Tauri 2（**Linux+Win 先 GA，macOS 1.x 跟进**；Linux 默认 `WEBKIT_DISABLE_DMABUF_RENDERER=1` + `solid` 材质），量化 Pivot 阈值见 `OPEN-02`。
+- **存储与凭据**：**OS 级进程单实例锁**强制启用；`rusqlite`（`bundled` WAL/`FULL`/`foreign_keys=ON`/`busy_timeout=5000`/`autocheckpoint=1000`、`-wal`/`-shm` 同序号隔离）+ 物理隔离 `trust_pins.json`（JSON + `replace_owned_state_file()`）；一期私钥存 `0600` 文件（Win 用户目录 ACL），**`keyring` 移至 Phase 2**；`tracing` 脱敏滚动日志（必须脱敏 `Sec-WebSocket-Protocol`）。
 
 ---
 
@@ -219,18 +220,20 @@
 [密码认证层] TLS 1.3 RFC 7250 Raw Public Key Ed25519 (原生)  |  本地自签 HTTPS (Web 默认)
       │  └─ 握手确定 PeerId = BLAKE3(Ed25519_PubKey_32B)；未入 trust_pins 前禁投业务帧
       ▼
-[流复用层]   yamux 多路复用 (TCP) / QUIC 原生双向流
-      │  每个新建数据/控制流必带不可变流头 (StreamHeader):
-      │    StreamKind(1B): 0x01 Control | 0x02 FileData | 0x03 Chat | 0x04 Probe
-      │    [当 StreamKind == FileData 时紧跟不可变上下文]: session_id(16B) | generation(u64)
-      │  → 同一 FileData 流内的所有 DataChunk 与 FileVerifyAck 自动绑定该 (session_id, generation)，
-      │    既无需每块重复携带，又彻底隔离跨连接/跨重启后的旧流迟到数据！
+[流复用层]   yamux 多路复用 (TCP) / (QUIC 移至 Phase 2)
+      │  每个新建流必带定长 31 B 不可变流头 (StreamHeader):
+      │    GYS2(4) | Ver(2: 0x0200) | Kind(1: 0x01 Control | 0x02 FileData | 0x03 Chat | 0x04 Probe)
+      │    | session_id(16B, 非 FileData 全零) | generation(u64, 8B)
+      │  → 细化语义：FileData 流绑定不可变 (session_id, transfer_generation)；
+      │    Control/Chat 流头 generation 为连接级代次，跨传输控制帧在消息体携带 transfer_generation。
       ▼
-[帧封装格式] 大端序 10 字节帧头:
+[帧封装格式] 大端序 10 字节帧头（无帧魔数；先校验 Len 再分配内存）:
              Version(2B: 0x0200) | Type(2B) | Flags(2B) | Length(4B) | Payload
-             • Flags bit 0: COMPRESSED_ZSTD (单块独立压缩)
-             • Flags bit 1: LAST_CHUNK (当前文件末块)
-             • 控制帧上限: 1 MiB；数据块未压缩上限: 4 MiB
+             • Flags bit 0: COMPRESSED_ZSTD (LAN 默认 0；中继默认 1)
+             • Flags bit 1: LAST_CHUNK (当前文件末块)；其余 14 位非零即 ProtocolViolation
+             • 控制帧上限: 1 MiB (JSON)；数据块未压缩上限: 4 MiB (二进制，解压禁超 uncompressed_len)
+             • D06 前向兼容：Hello 协商 minor=min(双方) 与 caps（唯一宽松解析点，需 fuzz 覆盖）；
+               发送方只发协商版本已定义字段，其余控制帧启用 deny_unknown_fields；新字段一律 Option 默认不出现。
 ```
 
 ### 5.2 核心消息类型骨架

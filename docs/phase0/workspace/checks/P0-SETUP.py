@@ -37,12 +37,12 @@ SELF = WORKSPACE / "checks/P0-SETUP.py"
 PYTHON = "/usr/bin/python3"
 CODES = {"Pass": 0, "Blocked": 10, "Fail": 20}
 BASELINES = {
-    "AGENTS.md": "9c6dff6943a88e0d251aa13382ee32227717625d005ff486b3554478daa493e8",
-    "docs/adr/ADR-001-architecture.md": "79239c438d7aa5525b7895d2ba5c8ff7ae46270f6531f6c6f4d71decacecf146",
-    "docs/phase0/phase0-verification-and-survey.md": "03ef264b4d1e39e90ce11a3c93c541ddfdf9fd27f5fa1e6d5dcc828bccd7a024",
+    "AGENTS.md": "5b2df536d80afc2a81d93f675493219c0528d8498b4ec579e0f93d643d14bbd7",
+    "docs/adr/ADR-001-architecture.md": "62f4116c78c335f87cfbe1686644fb5cd797c1ca1f7cfe8f4f34739c79595638",
+    "docs/phase0/phase0-verification-and-survey.md": "46815bc150cdc133aa2678fdfd63df241b1ebee58df5d3031edb17deb6e01cdf",
     "docs/reviews/B1-B6-closure-matrix.md": "218e638aad5b33cd716684cf79d582856ad57100c7c18b54a4460bd8694a0996",
     "tests/e2e-oracle/README.md": "5609c9804f6f7901cc6e63aa3deb18717c1e8138d6a665a6ff1d5906518b4a75",
-    "THIRD_PARTY_NOTICES.md": "ef5348c6b6e0934191c659f8a7a90ed50d656a9e71988c06e0d84f10e71553ce",
+    "THIRD_PARTY_NOTICES.md": "09e0a9019a44f0088312f8733f12985bd0bc7d25748ab3743de6ed0145442d98",
 }
 # 仅对此次实际读过的候选源码允许有界负向测试；变更后必须再次独立复核。
 TESTABLE_SOURCE_SHA256 = {
