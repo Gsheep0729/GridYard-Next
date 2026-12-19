@@ -2,8 +2,8 @@
 
 - **最后更新**：2026-12-19
 - **当前阶段**：`Phase 0 → Phase 1-α 分级解锁筹备（DEC-017–DEC-021 已签收登记，OPEN-02/03 已闭环）`
-- **活跃单写入者**：空闲（`T-009` 已按选项 B 于 Wave 1 + Wave 2a 收口归档；全部终局决策已回填至 `batch2-decision-sheet.md` / `DECISION-REGISTER.md` v2.0 / `ADR-001` v1.3 / `AGENTS.md` v1.6 / `phase0-verification-and-survey.md` v1.3 / `THIRD_PARTY_NOTICES.md` v1.2）
-- **当前活跃任务卡**：无（下一步：补齐 `clippy`/`rustfmt`/`rusqlite`/`libsqlite3-sys`、安全清理 `target/phase0/` 可重建构建子目录〔严禁删 `cargo-home`/`tools`/`tool-installs`/`field-bundles`/`b5-sbom`〕并冻结 `docs/specs/`，随即启动 **`Phase 1-α`**）
+- **活跃单写入者**：空闲（`T-009` 已归档，`DEC-017–021` 已冻结；待主控按 **`T-010`** 启动 **`Phase 1-α`**：4 项离线 P0 补齐 + 安全腾空间 + 冻结 `docs/specs/` + Oracle 同步 + Workspace 与首批 3 核心 crate）
+- **当前活跃任务卡**：[T-010-phase1a-unblock-specs-and-core-crates.md](tasks/active/T-010-phase1a-unblock-specs-and-core-crates.md)（`Phase 1-α` 首卡，主控 + 同模型多智能体 4 波次版）
 - **桌面宿主选择**：`Tauri 2`（`OPEN-02` 量化 Pivot 阈值已锁定；Linux 默认 `WEBKIT_DISABLE_DMABUF_RENDERER=1` + `solid` 材质；Linux+Win 先 GA，macOS 1.x 跟进）
 - **Web 门户决策**：`DEC-019`（默认 HTTPS + 持久化私钥 + 分级指纹 `16+16`/未核验诚实标注 + `256-bit` Token + `15m`/`12h` 上限；HTTP 兼容档限 `10 min` 禁沿用 PIN；iOS 优先引导未核验 HTTPS）
 
