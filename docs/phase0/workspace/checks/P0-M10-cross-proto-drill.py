@@ -4,8 +4,8 @@
 
 Pure Python 3 standard library (safe under `python3 -I`). Zero Cargo calls and
 zero new dependencies. Verifies end-to-end invariants across the existing Phase 0
-release binaries without mutating any prototype source or masking `P0-M9` finding
-`M3A-HTTP-TE-CL-001`.
+release binaries without mutating any prototype source (TE+CL check is covered by `P0-M9`;
+`M3A-HTTP-TE-CL-001` was resolved in `T-005`).
 """
 
 from __future__ import annotations
@@ -678,7 +678,7 @@ def step_web_portal_and_clean_stop(
             "m3aStopped": stopped_ready["stopped"],
             "m3aTasksAfterStop": stopped_ready["tasks"],
             "m3aStopElapsedMs": m3a_stop_ms,
-            "m3aTeClNote": "Not probed in M10; tracked honestly as Fail (M3A-HTTP-TE-CL-001) in P0-M9.",
+            "m3aTeClNote": "Not probed in M10; M3A-HTTP-TE-CL-001 fixed in T-005 and verified Pass in P0-M9 (securityFindings=[]).",
             "m6CommittedAtSigterm": ready_sd.get("committedAtSignalReady"),
             "m6NetDrainMs": sd["netDrainMs"],
             "m6StorageDrainMs": sd["storageDrainMs"],

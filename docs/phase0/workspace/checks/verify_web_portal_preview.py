@@ -479,7 +479,7 @@ class MockPortalBackend:
                 snap = self._pin_snapshot_locked(now, include_mock_pin=False)
                 snap["ok"] = False
                 snap["error"] = "locked"
-                return 429, snap
+                return 423, snap
             cleaned = raw_pin.strip() if isinstance(raw_pin, str) else ""
             if not re.fullmatch(r"[0-9]{6}", cleaned):
                 snap = self._pin_snapshot_locked(now, include_mock_pin=False)
@@ -506,7 +506,7 @@ class MockPortalBackend:
                 snap["ok"] = False
                 snap["rotated"] = True
                 snap["error"] = "locked"
-                return 429, snap
+                return 423, snap
             snap = self._pin_snapshot_locked(now, include_mock_pin=False)
             snap["ok"] = False
             snap["error"] = "wrong_pin"
@@ -952,6 +952,7 @@ class CDPClient:
         self.ws_origin = allowed_origin.replace("http://", "ws://").replace("https://", "wss://")
         self.allow_expected_pin_reject = False
         self.expected_pin_reject_count = 0
+        self.expected_pin_reject_statuses: list[int] = []
         self.console_errors: list[str] = []
         self.console_warnings: list[str] = []
         self.page_exceptions: list[str] = []
@@ -983,7 +984,7 @@ class CDPClient:
                 if (
                     self.allow_expected_pin_reject
                     and url.endswith("/api/pin/verify")
-                    and ("status of 401" in text or "status of 429" in text)
+                    and ("status of 401" in text or "status of 423" in text)
                 ):
                     self.expected_pin_reject_count += 1
                     return
@@ -1002,7 +1003,8 @@ class CDPClient:
             status = int(resp.get("status", 0))
             url = str(resp.get("url", ""))
             if status >= 400:
-                if self.allow_expected_pin_reject and url.endswith("/api/pin/verify") and status in (401, 429):
+                if self.allow_expected_pin_reject and url.endswith("/api/pin/verify") and is_expected_pin_reject_status(status):
+                    self.expected_pin_reject_statuses.append(status)
                     return
                 self.failed_requests.append(f"HTTP {status} {url}")
         elif method == "Network.loadingFailed":
@@ -1025,7 +1027,7 @@ class CDPClient:
                 raise CheckFailure(f"CDP {method} error: {msg['error']}")
             return msg.get("result", {})
 
-    def evaluate(self, expression: str) -> Any:
+    def evaluate(self, expression: str, *, include_command_line_api: bool = False) -> Any:
         result = self.call(
             "Runtime.evaluate",
             {
@@ -1033,6 +1035,7 @@ class CDPClient:
                 "awaitPromise": True,
                 "returnByValue": True,
                 "userGesture": True,
+                "includeCommandLineAPI": include_command_line_api,
             },
         )
         if "exceptionDetails" in result:
@@ -1263,6 +1266,102 @@ def validate_progressbar_record(rec: dict[str, Any], *, tolerance: float = PROGR
     if has_active_dur and any(p in bad_trans for p in ("width", "height", "all")):
         return False, f"forbidden progress transition-property={bad_trans!r} duration={raw_dur!r}"
     return True, f"delta={delta:.5f}"
+
+
+def is_expected_pin_reject_status(status: int) -> bool:
+    return status in (401, 423)
+
+
+def classify_abort_cleanup(part_cleaned: bool, remaining_part_files: int) -> bool:
+    return bool(part_cleaned) and not isinstance(remaining_part_files, bool) and remaining_part_files == 0
+
+
+def has_duplicate_toasts(items: list[dict[str, str]]) -> bool:
+    seen: set[tuple[str, str]] = set()
+    for item in items:
+        key = (str(item.get("tone", "")), str(item.get("message", "")).strip())
+        if key in seen:
+            return True
+        seen.add(key)
+    return False
+
+
+def rects_overlap(a: dict[str, float], b: dict[str, float]) -> bool:
+    return (
+        a["left"] < b["right"] - 0.5
+        and a["right"] > b["left"] + 0.5
+        and a["top"] < b["bottom"] - 0.5
+        and a["bottom"] > b["top"] + 0.5
+    )
+
+
+def check_toast_rects_no_overlap(
+    toast_rects: list[dict[str, float]],
+    target_rects: list[dict[str, float]],
+) -> tuple[bool, str]:
+    for ti, tr in enumerate(toast_rects):
+        for bi, br in enumerate(target_rects):
+            if rects_overlap(tr, br):
+                return False, f"toast[{ti}]={tr} overlaps target[{bi}]={br}"
+    return True, "no_overlap"
+
+
+def validate_countdown_ring_label(text: str, expected_sec: int) -> tuple[bool, str]:
+    if isinstance(expected_sec, bool) or expected_sec < 0:
+        return False, f"invalid expected_sec: {expected_sec!r}"
+    cleaned = text.strip()
+    expected = f"{expected_sec}s"
+    if cleaned != expected:
+        return False, f"expected {expected!r}, got {cleaned!r}"
+    return True, cleaned
+
+
+def validate_metrics_grid_2_plus_1(cell_rects: list[dict[str, float]], grid_width: float) -> tuple[bool, str]:
+    if len(cell_rects) != 3:
+        return False, f"expected 3 metric cells, got {len(cell_rects)}"
+    c0, c1, c2 = cell_rects
+    if abs(c0["top"] - c1["top"]) > 2.0:
+        return False, f"first two cells not on same row: c0.top={c0['top']} c1.top={c1['top']}"
+    if c0["right"] > c1["left"] + 2.0:
+        return False, f"first two cells overlap horizontally: c0.right={c0['right']} c1.left={c1['left']}"
+    row1_bottom = max(c0["bottom"], c1["bottom"])
+    if c2["top"] < row1_bottom - 1.0:
+        return False, f"third cell not below row 1: c2.top={c2['top']} row1_bottom={row1_bottom}"
+    if abs(c2["width"] - grid_width) > 4.0:
+        return False, f"third cell not full width: c2.width={c2['width']} grid_width={grid_width}"
+    return True, f"row1_y={c0['top']:.1f} c2_w={c2['width']:.1f}/{grid_width:.1f}"
+
+
+def check_portal_polish_css(css_text: str) -> list[str]:
+    nc = strip_css_comments(css_text)
+    errs: list[str] = []
+    if not re.search(r"\bbody\s*\{[^}]*overflow-x\s*:\s*clip\b", nc, flags=re.S):
+        errs.append("body must declare overflow-x: clip")
+    if re.search(r"\bbody\s*\{[^}]*overflow-x\s*:\s*hidden\b", nc, flags=re.S):
+        errs.append("body must not declare overflow-x: hidden")
+    if not re.search(r"\.byte-unit\s*\{[^}]*white-space\s*:\s*nowrap\b", nc, flags=re.S):
+        errs.append(".byte-unit must declare white-space: nowrap")
+    if not re.search(r"\.metrics-grid\s+\.metric-cell:nth-child\(3\)\s*\{[^}]*grid-column\s*:\s*1\s*/\s*-1\b", nc, flags=re.S):
+        errs.append(".metrics-grid .metric-cell:nth-child(3) must span grid-column: 1 / -1")
+    if not re.search(r"\.step-tablist\s*\{[^}]*padding-block\s*:\s*(?:var\(--gy-space-2\)|[678]px)(?=\s|;|\}|$)", nc, flags=re.S):
+        errs.append(".step-tablist narrow rule must set padding-block to 6-8px (var(--gy-space-2))")
+    return errs
+
+
+def check_portal_polish_ts(ts_text: str) -> list[str]:
+    nc = strip_js_comments(ts_text)
+    errs: list[str] = []
+    if "partCleaned &&" not in nc or "remainingPartFiles === 0" not in nc:
+        errs.append("abort cleanup copy must branch on partCleaned && remainingPartFiles === 0")
+    if 'document.addEventListener("keydown"' not in nc or 'document.removeEventListener("keydown"' not in nc:
+        errs.append("alertdialog focus trap must attach/detach keydown listener on document")
+    if 'dialog.addEventListener("keydown"' in nc:
+        errs.append("alertdialog keydown listener must not be attached only on dialog node")
+    if "fp-oob-check" not in nc:
+        errs.append("Step 1 must render explicit out-of-band fingerprint checkbox #fp-oob-check")
+    if "resp.status === 423" not in nc:
+        errs.append("submitPin must explicitly recognize HTTP 423 Locked")
+    return errs
 
 
 # ---------------------------------------------------------------------------
@@ -1557,21 +1656,32 @@ def run_self_test(root: Path) -> dict[str, Any]:
     check("origin_reject_cross", not is_allowed_origin("https://evil.example", 8123))
     check("fetch_site_reject_cross", not is_allowed_fetch_site("cross-site"))
 
-    # 3. PIN 5-failures -> 60s lock + rotate preserves lock + advance unlocks
+    # 3. PIN 5-failures -> 60s lock (423 Locked, never 429) + rotate preserves lock + advance unlocks
     with tempfile.TemporaryDirectory(prefix="gy-selftest-pin-") as td:
         be = MockPortalBackend(Path(td), initial_pin="135790")
         statuses = []
         for _ in range(5):
             st, body = be.verify_pin("000000")
             statuses.append((st, body.get("locked")))
-        check("pin_5_wrong_locks_60s", statuses[-1] == (429, True) and statuses[0] == (401, False), str(statuses))
+        check(
+            "pin_5_wrong_locks_60s",
+            statuses[:4] == [(401, False)] * 4 and statuses[4] == (423, True) and all(s != 429 for s, _ in statuses),
+            str(statuses),
+        )
         rot = be.rotate_pin()
         check("pin_rotate_preserves_lock", rot["locked"] is True, str(rot))
         st_during, _ = be.verify_pin(rot["mockPin"])
-        check("pin_locked_rejects_even_valid_pin", st_during == 429, f"status={st_during}")
+        check("pin_locked_rejects_even_valid_pin", st_during == 423, f"status={st_during}")
         be.advance_clock_ms(60_500)
         st_after, body_after = be.verify_pin(rot["mockPin"])
         check("pin_unlocks_after_60s", st_after == 200 and body_after.get("ok") is True, f"status={st_after}")
+    check(
+        "pin_reject_matcher_423_only",
+        is_expected_pin_reject_status(401)
+        and is_expected_pin_reject_status(423)
+        and not is_expected_pin_reject_status(429)
+        and not is_expected_pin_reject_status(500),
+    )
 
     # 4. Upload chunk + abort cleans .part and leaves 0 remaining
     with tempfile.TemporaryDirectory(prefix="gy-selftest-up-") as td:
@@ -1638,6 +1748,70 @@ def run_self_test(root: Path) -> dict[str, Any]:
     bad_errs = scan_css_rules(bad_css, "bad.css")
     check("css_scan_rejects_violations", len(bad_errs) >= 3, str(bad_errs))
 
+    # 9. Abort cleanup branch (requires partCleaned && remainingPartFiles === 0)
+    check("abort_cleanup_true_zero_is_clean", classify_abort_cleanup(True, 0))
+    check("abort_cleanup_true_nonzero_not_clean", not classify_abort_cleanup(True, 1))
+    check("abort_cleanup_false_zero_not_clean", not classify_abort_cleanup(False, 0))
+    check("abort_cleanup_false_nonzero_not_clean", not classify_abort_cleanup(False, 2))
+
+    # 10. Toast dedup & overlap validators
+    check("toast_dedup_accepts_distinct", not has_duplicate_toasts([{"tone": "info", "message": "a"}, {"tone": "success", "message": "a"}]))
+    check("toast_dedup_rejects_duplicate", has_duplicate_toasts([{"tone": "success", "message": "dup"}, {"tone": "success", "message": "dup"}]))
+    ok_ov, d_ov = check_toast_rects_no_overlap(
+        [{"left": 12, "right": 378, "top": 780, "bottom": 820}],
+        [{"left": 12, "right": 378, "top": 420, "bottom": 500}],
+    )
+    check("toast_overlap_accepts_clear", ok_ov, d_ov)
+    bad_ov, d_bov = check_toast_rects_no_overlap(
+        [{"left": 12, "right": 378, "top": 470, "bottom": 520}],
+        [{"left": 12, "right": 378, "top": 420, "bottom": 500}],
+    )
+    check("toast_overlap_rejects_hit", not bad_ov, d_bov)
+
+    # 11. Countdown ring 's' unit validator
+    check("countdown_label_accepts_23s", validate_countdown_ring_label("23s", 23)[0])
+    check("countdown_label_rejects_missing_unit", not validate_countdown_ring_label("23", 23)[0])
+    check("countdown_label_rejects_mismatch", not validate_countdown_ring_label("22s", 23)[0])
+
+    # 12. 390px 2+1 metrics grid validator
+    ok_m21, d_m21 = validate_metrics_grid_2_plus_1(
+        [
+            {"left": 0, "right": 146, "top": 0, "bottom": 60, "width": 146},
+            {"left": 154, "right": 300, "top": 0, "bottom": 60, "width": 146},
+            {"left": 0, "right": 300, "top": 68, "bottom": 128, "width": 300},
+        ],
+        300.0,
+    )
+    check("metrics_2plus1_accepts_valid", ok_m21, d_m21)
+    bad_m21_hole, d_mh = validate_metrics_grid_2_plus_1(
+        [
+            {"left": 0, "right": 146, "top": 0, "bottom": 60, "width": 146},
+            {"left": 154, "right": 300, "top": 0, "bottom": 60, "width": 146},
+            {"left": 0, "right": 146, "top": 68, "bottom": 128, "width": 146},
+        ],
+        300.0,
+    )
+    check("metrics_2plus1_rejects_orphan_half_cell", not bad_m21_hole, d_mh)
+    bad_m21_row, d_mr = validate_metrics_grid_2_plus_1(
+        [
+            {"left": 0, "right": 95, "top": 0, "bottom": 60, "width": 95},
+            {"left": 103, "right": 198, "top": 0, "bottom": 60, "width": 95},
+            {"left": 206, "right": 300, "top": 0, "bottom": 60, "width": 94},
+        ],
+        300.0,
+    )
+    check("metrics_2plus1_rejects_single_row", not bad_m21_row, d_mr)
+
+    # 13. Polish CSS & TS contract scanners positive/negative
+    good_polish_css = "body { overflow-x: clip; } .byte-unit { white-space: nowrap; } .metrics-grid .metric-cell:nth-child(3) { grid-column: 1 / -1; } @media (max-width: 600px) { .step-tablist { padding-block: var(--gy-space-2); } }"
+    check("polish_css_accepts_valid", len(check_portal_polish_css(good_polish_css)) == 0)
+    bad_polish_css = "body { overflow-x: hidden; } .byte-unit { white-space: normal; }"
+    check("polish_css_rejects_hidden_and_missing", len(check_portal_polish_css(bad_polish_css)) >= 4)
+    good_polish_ts = 'const ok = a.partCleaned && a.remainingPartFiles === 0; document.addEventListener("keydown", fn); document.removeEventListener("keydown", fn); const id = "fp-oob-check"; if (resp.status === 423) {}'
+    check("polish_ts_accepts_valid", len(check_portal_polish_ts(good_polish_ts)) == 0)
+    bad_polish_ts = 'dialog.addEventListener("keydown", fn); const old = 429;'
+    check("polish_ts_rejects_dialog_trap_and_missing", len(check_portal_polish_ts(bad_polish_ts)) >= 4)
+
     passed = all(c["status"] == "Pass" for c in cases)
     return {
         "suite": "web-portal-ui-preview-self-test",
@@ -1665,14 +1839,19 @@ def run_static_checks(root: Path) -> dict[str, Any]:
             continue
         rel = str(p.relative_to(root))
         ext = p.suffix.lower()
+        content = p.read_text(encoding="utf-8", errors="replace")
         if ext in URL_SCAN_EXTS:
-            e, ex = scan_file_for_urls(p.read_text(encoding="utf-8", errors="replace"), rel, ext)
+            e, ex = scan_file_for_urls(content, rel, ext)
             url_errors.extend(e)
             exemptions.extend(ex)
         if ext == ".ts":
-            ts_errors.extend(scan_ts_source(p.read_text(encoding="utf-8", errors="replace"), rel))
+            ts_errors.extend(scan_ts_source(content, rel))
+            if rel.endswith("src/portal.ts"):
+                ts_errors.extend(f"{rel}: {err}" for err in check_portal_polish_ts(content))
         if ext == ".css":
-            css_errors.extend(scan_css_rules(p.read_text(encoding="utf-8", errors="replace"), rel))
+            css_errors.extend(scan_css_rules(content, rel))
+            if rel.endswith("styles.css"):
+                css_errors.extend(f"{rel}: {err}" for err in check_portal_polish_css(content))
 
     errors = url_errors + ts_errors + css_errors
     return {
@@ -1840,8 +2019,80 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
             raise CheckFailure(f"reduced-motion altered --gy-dur-countdown: {cd_dur!r}")
         metrics["reducedMotionCountdownDur"] = cd_dur
 
-        # Confirm fingerprint -> Step 2 (verifies trust_state_view + toast clear on step switch)
-        cdp.evaluate("document.querySelector('#panel-fingerprint .btn--primary').click()")
+        # 2.5 Check body overflow-x: clip, narrow nav padding-block 6-8px, toast dedup, and Step 1 OOB checkbox gate
+        mobile_polish = cdp.evaluate(
+            """(() => {
+                const bodyOvX = getComputedStyle(document.body).overflowX;
+                const tablist = document.querySelector('.step-tablist');
+                const tcs = tablist ? getComputedStyle(tablist) : null;
+                const oob = document.getElementById('fp-oob-check');
+                const confirmBtn = document.getElementById('fp-confirm-btn');
+                return {
+                    bodyOvX,
+                    navPadTop: tcs ? parseFloat(tcs.paddingTop) : -1,
+                    navPadBottom: tcs ? parseFloat(tcs.paddingBottom) : -1,
+                    oobChecked: Boolean(oob?.checked),
+                    confirmDisabled: Boolean(confirmBtn?.disabled),
+                    confirmAriaDisabled: confirmBtn?.getAttribute('aria-disabled') || '',
+                };
+            })()"""
+        )
+        if mobile_polish["bodyOvX"] != "clip":
+            raise CheckFailure(f"body overflow-x must be clip, got {mobile_polish['bodyOvX']!r}")
+        if not (6.0 <= mobile_polish["navPadTop"] <= 8.0 and 6.0 <= mobile_polish["navPadBottom"] <= 8.0):
+            raise CheckFailure(f"mobile nav padding-block out of 6-8px range: {mobile_polish}")
+        if mobile_polish["oobChecked"] or not mobile_polish["confirmDisabled"] or mobile_polish["confirmAriaDisabled"] != "true":
+            raise CheckFailure(f"Step 1 OOB gate must block confirm before check: {mobile_polish}")
+        metrics["mobilePolish"] = mobile_polish
+
+        # Toast deduplication: clicking copy twice quickly keeps only 1 identical toast
+        toast_dup_check = cdp.evaluate(
+            """(() => {
+                const copyBtn = document.querySelector('button[aria-label="复制 64 位完整 SHA-256 指纹"]');
+                copyBtn.click();
+                copyBtn.click();
+                return Array.from(document.querySelectorAll('#toast-region .toast-item')).map(n => ({
+                    tone: n.className,
+                    message: (n.textContent || '').trim(),
+                }));
+            })()"""
+        )
+        if len(toast_dup_check) != 1 or has_duplicate_toasts(toast_dup_check):
+            raise CheckFailure(f"toast deduplication failed: {toast_dup_check}")
+        metrics["toastDedupCheck"] = toast_dup_check
+
+        # Verify Step 2 unlock button is gated while Step 1 fingerprint is unconfirmed
+        cdp.evaluate("document.getElementById('tab-pin').click()")
+        wait_for_selector(cdp, "#panel-pin")
+        gate_check = cdp.evaluate(
+            """(() => ({
+                submitDisabled: Boolean(document.getElementById('pin-submit-btn')?.disabled),
+                gateNotice: Boolean(document.querySelector('[data-pin-fp-gate="blocked"]')),
+            }))()"""
+        )
+        if not gate_check["submitDisabled"] or not gate_check["gateNotice"]:
+            raise CheckFailure(f"Step 2 must block PIN submit before Step 1 OOB check: {gate_check}")
+        metrics["pinPreConfirmGate"] = gate_check
+
+        # Go back to Step 1, test mismatch demo keeps OOB checkbox disabled & unchecked, then confirm OOB checkbox -> Step 2
+        cdp.evaluate("document.getElementById('tab-fingerprint').click()")
+        wait_for_selector(cdp, "#fp-oob-check")
+        mismatch_gate = cdp.evaluate(
+            """(() => {
+                const btn = Array.from(document.querySelectorAll('#panel-fingerprint button')).find(b => (b.textContent || '').includes('预览错配对比'));
+                btn.click();
+                const oob = document.getElementById('fp-oob-check');
+                const confirmBtn = document.getElementById('fp-confirm-btn');
+                const state = { oobDisabled: Boolean(oob?.disabled), oobChecked: Boolean(oob?.checked), confirmDisabled: Boolean(confirmBtn?.disabled) };
+                btn.click();
+                return state;
+            })()"""
+        )
+        if not mismatch_gate["oobDisabled"] or mismatch_gate["oobChecked"] or not mismatch_gate["confirmDisabled"]:
+            raise CheckFailure(f"mismatch demo must lock OOB checkbox and confirm: {mismatch_gate}")
+        cdp.evaluate("document.getElementById('fp-oob-check').click()")
+        wait_for(lambda: cdp.evaluate("!document.getElementById('fp-confirm-btn')?.disabled"), 4.0, "fp confirm enabled after OOB check")
+        cdp.evaluate("document.getElementById('fp-confirm-btn').click()")
         wait_for_selector(cdp, "#panel-pin")
         wait_for(lambda: cdp.evaluate("(document.querySelector('[data-mock-pin]')?.getAttribute('data-mock-pin') || '').length === 6"), 8.0, "mock pin fetched")
         # Verify toast cleared on step switch
@@ -1866,7 +2117,8 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
         if paste_res != "482910":
             raise CheckFailure(f"PIN paste cleaning failed: got {paste_res!r}")
 
-        # Trigger 5 wrong PINs -> 60s lock
+        # Trigger 5 wrong PINs -> 60s lock (HTTP 423 Locked, never 429)
+        cdp.expected_pin_reject_statuses.clear()
         cdp.allow_expected_pin_reject = True
         mock_pin = cdp.evaluate("document.querySelector('[data-mock-pin]')?.getAttribute('data-mock-pin') || ''")
         wrong_pin = "000000" if mock_pin != "000000" else "999999"
@@ -1886,6 +2138,9 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
             else:
                 wait_for(lambda: cdp.evaluate("Boolean(document.querySelector('[data-pin-locked=\"true\"]'))"), 5.0, "PIN locked after 5 fails")
         cdp.allow_expected_pin_reject = False
+        if cdp.expected_pin_reject_statuses != [401, 401, 401, 401, 423]:
+            raise CheckFailure(f"expected [401,401,401,401,423] for 5 wrong PINs, got {cdp.expected_pin_reject_statuses}")
+        metrics["pinLockHttpStatuses"] = list(cdp.expected_pin_reject_statuses)
 
         # Reload page and verify lockout CANNOT be bypassed!
         cdp.call("Page.reload", {"ignoreCache": True})
@@ -1894,13 +2149,25 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
         wait_for_selector(cdp, '[data-pin-locked="true"]')
         lock_reload = cdp.evaluate(
             """(() => {
-                const sec = Number(document.querySelector('[data-pin-countdown-sec]')?.getAttribute('data-seconds'));
+                const secEl = document.querySelector('[data-pin-countdown-sec]');
+                const ringEl = document.querySelector('[data-pin-countdown-ring]');
+                const sec = Number(secEl?.getAttribute('data-seconds'));
+                const label = (secEl?.textContent || '').trim();
+                const ringRole = ringEl?.getAttribute('role') || '';
+                const ringAria = ringEl?.getAttribute('aria-label') || '';
                 const disabledCount = Array.from({ length: 6 }, (_, i) => document.getElementById('pin-cell-' + i)?.disabled).filter(Boolean).length;
-                return { sec, disabledCount };
+                return { sec, label, ringRole, ringAria, disabledCount };
             })()"""
         )
-        if lock_reload["disabledCount"] != 6 or not (0 < lock_reload["sec"] <= 60):
-            raise CheckFailure(f"reload bypassed PIN lock: {lock_reload}")
+        ok_cd1, d_cd1 = validate_countdown_ring_label(lock_reload["label"], lock_reload["sec"])
+        if (
+            lock_reload["disabledCount"] != 6
+            or not (0 < lock_reload["sec"] <= 60)
+            or not ok_cd1
+            or lock_reload["ringRole"] != "timer"
+            or f"{lock_reload['sec']} 秒" not in lock_reload["ringAria"]
+        ):
+            raise CheckFailure(f"reload bypassed PIN lock or bad countdown ring label: {lock_reload} ({d_cd1})")
         metrics["pinLockAfterReload"] = lock_reload
         metrics["screenshots"]["portal-mobile-locked.png"] = cdp.screenshot(shots_dir / "portal-mobile-locked.png")
 
@@ -1917,26 +2184,45 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
         )
         late_ring = cdp.evaluate(
             """(() => {
-                const sec = Number(document.querySelector('[data-pin-countdown-sec]')?.getAttribute('data-seconds'));
+                const secEl = document.querySelector('[data-pin-countdown-sec]');
+                const ringEl = document.querySelector('[data-pin-countdown-ring]');
+                const sec = Number(secEl?.getAttribute('data-seconds'));
+                const label = (secEl?.textContent || '').trim();
+                const ringAria = ringEl?.getAttribute('aria-label') || '';
                 const rArc = document.querySelector("[data-ring-arc='right']");
                 const lArc = document.querySelector("[data-ring-arc='left']");
                 const rOp = rArc ? Number(getComputedStyle(rArc).opacity) : -1;
                 const lOp = lArc ? Number(getComputedStyle(lArc).opacity) : -1;
                 const m = (lArc?.style.transform || '').match(/rotate\\(([0-9.]+)deg\\)/);
                 const lDeg = m ? Number(m[1]) : -1;
-                return { sec, rOp, lOp, lDeg, sweepDeg: 180 + lDeg };
+                return { sec, label, ringAria, rOp, lOp, lDeg, sweepDeg: 180 + lDeg };
             })()"""
         )
-        if not (0 < late_ring["sec"] <= 30) or late_ring["rOp"] > 0.05 or late_ring["lOp"] <= 0.5 or not (180 < late_ring["sweepDeg"] < 359):
-            raise CheckFailure(f"late countdown ring invalid: {late_ring}")
+        ok_cd2, d_cd2 = validate_countdown_ring_label(late_ring["label"], late_ring["sec"])
+        if (
+            not (0 < late_ring["sec"] <= 30)
+            or not ok_cd2
+            or f"{late_ring['sec']} 秒" not in late_ring["ringAria"]
+            or late_ring["rOp"] > 0.05
+            or late_ring["lOp"] <= 0.5
+            or not (180 < late_ring["sweepDeg"] < 359)
+        ):
+            raise CheckFailure(f"late countdown ring invalid: {late_ring} ({d_cd2})")
         metrics["pinLockLateRing"] = late_ring
 
-        # Advance past lock expiry (another 30s) + reload -> unlock with fresh mock PIN
+        # Advance past lock expiry (another 30s) + reload -> confirm Step 1 OOB gate again -> unlock with fresh mock PIN
         server.backend.advance_clock_ms(30_000)
         cdp.call("Page.reload", {"ignoreCache": True})
         wait_for_selector(cdp, "#tab-pin")
         cdp.evaluate("document.getElementById('tab-pin').click()")
         wait_for(lambda: cdp.evaluate("Boolean(document.getElementById('pin-cell-0') && !document.getElementById('pin-cell-0').disabled)"), 6.0, "PIN unlocked after 60s")
+        if not cdp.evaluate("Boolean(document.getElementById('pin-submit-btn')?.disabled)"):
+            raise CheckFailure("after reload, PIN submit must stay disabled until Step 1 OOB checkbox is confirmed")
+        cdp.evaluate("document.getElementById('tab-fingerprint').click()")
+        wait_for_selector(cdp, "#fp-oob-check")
+        cdp.evaluate("document.getElementById('fp-oob-check').click(); document.getElementById('fp-confirm-btn').click();")
+        wait_for_selector(cdp, "#panel-pin")
+        wait_for(lambda: cdp.evaluate("(document.querySelector('[data-mock-pin]')?.getAttribute('data-mock-pin') || '').length === 6"), 6.0, "fresh mock pin fetched")
         fresh_pin = cdp.evaluate("document.querySelector('[data-mock-pin]')?.getAttribute('data-mock-pin') || ''")
         cdp.evaluate(
             """((pin) => {
@@ -1950,11 +2236,38 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
         )
         wait_for(lambda: cdp.evaluate("document.querySelector('[data-pin-state]')?.getAttribute('data-pin-state') === 'verified'"), 6.0, "PIN verified")
 
-        # 3. Step 3: Chunk upload mid-flight scaleX check + abort cleanup
+        # 3. Step 3: 2+1 metrics grid, KiB nowrap, chunk upload mid-flight scaleX check + abort cleanup
         cdp.evaluate("document.getElementById('tab-upload').click()")
         wait_for_selector(cdp, "#btn-start-upload")
         metrics["mobileStep3Overflow"] = check_overflow_and_touch(cdp, "mobile-step3", check_touch=True)
+        m21_info = cdp.evaluate(
+            """(() => {
+                const grid = document.querySelector('.metrics-grid');
+                const gRect = grid.getBoundingClientRect();
+                const cells = Array.from(grid.querySelectorAll('.metric-cell')).map(el => {
+                    const r = el.getBoundingClientRect();
+                    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+                });
+                const units = Array.from(document.querySelectorAll('.byte-unit')).map(el => ({
+                    text: (el.textContent || '').trim(),
+                    whiteSpace: getComputedStyle(el).whiteSpace,
+                    rects: el.getClientRects().length,
+                }));
+                return { gridWidth: gRect.width, cells, units };
+            })()"""
+        )
+        ok_m21, d_m21 = validate_metrics_grid_2_plus_1(m21_info["cells"], m21_info["gridWidth"])
+        if not ok_m21:
+            raise CheckFailure(f"mobile 390px metrics grid must be 2+1: {d_m21} ({m21_info['cells']})")
+        bad_units = [u for u in m21_info["units"] if u["whiteSpace"] != "nowrap" or u["rects"] != 1]
+        if not m21_info["units"] or bad_units:
+            raise CheckFailure(f"byte-unit nowrap check failed: {m21_info['units']}")
+        metrics["mobileMetricsGrid2Plus1"] = {"detail": d_m21, **m21_info}
+
         cdp.evaluate("document.getElementById('btn-start-upload').click()")
+        toast_on_upload_start = cdp.evaluate("document.querySelectorAll('#toast-region .toast-item').length")
+        if toast_on_upload_start != 0:
+            raise CheckFailure(f"stale toast not cleared on startUpload: count={toast_on_upload_start}")
         wait_for(
             lambda: cdp.evaluate("Number(document.querySelector('[data-upload-progressbar]')?.getAttribute('aria-valuenow') || '0') >= 20"),
             6.0,
@@ -1986,24 +2299,100 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
         metrics["mobileUploadProgress"] = {**pb_rec, "detail": pb_detail}
         metrics["screenshots"]["portal-mobile-uploading.png"] = cdp.screenshot(shots_dir / "portal-mobile-uploading.png")
 
-        # Abort mid-flight -> verify .part cleaned on BOTH UI and disk!
+        # Abort mid-flight -> verify .part cleaned on BOTH UI and disk, zero toast overlap!
         cdp.evaluate("document.getElementById('btn-abort-upload').click()")
         wait_for_selector(cdp, '[data-abort-cleaned="true"]')
         abort_info = cdp.evaluate(
             """(() => {
                 const el = document.querySelector('[data-abort-cleaned]');
+                const er = el?.getBoundingClientRect();
+                const badgeTxt = (document.querySelector('[data-upload-state]')?.textContent || '').trim();
+                const toastNodes = Array.from(document.querySelectorAll('#toast-region .toast-item'));
+                const toastRects = toastNodes.map(n => {
+                    const r = n.getBoundingClientRect();
+                    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+                });
                 return {
                     cleaned: el?.getAttribute('data-abort-cleaned'),
+                    rawCleaned: el?.getAttribute('data-raw-part-cleaned'),
                     remaining: Number(el?.getAttribute('data-remaining-part-files')),
+                    badgeText: badgeTxt,
                     text: (el?.textContent || '').trim(),
+                    bannerRect: er ? { left: er.left, right: er.right, top: er.top, bottom: er.bottom } : null,
+                    toastCount: toastNodes.length,
+                    toastRects,
                 };
             })()"""
         )
         disk_parts = server.backend.remaining_part_files()
-        if abort_info["cleaned"] != "true" or abort_info["remaining"] != 0 or disk_parts != 0:
-            raise CheckFailure(f"abort cleanup failed: ui={abort_info} diskParts={disk_parts}")
-        metrics["uploadAbortCleanup"] = {**abort_info, "diskRemainingParts": disk_parts}
+        ov_ok, ov_detail = check_toast_rects_no_overlap(
+            abort_info["toastRects"],
+            [abort_info["bannerRect"]] if abort_info["bannerRect"] else [],
+        )
+        if (
+            abort_info["cleaned"] != "true"
+            or abort_info["remaining"] != 0
+            or disk_parts != 0
+            or "已清理" not in abort_info["text"]
+            or not ov_ok
+        ):
+            raise CheckFailure(f"abort cleanup failed: ui={abort_info} diskParts={disk_parts} ov={ov_detail}")
+        metrics["uploadAbortCleanup"] = {**abort_info, "diskRemainingParts": disk_parts, "toastOverlapCheck": ov_detail}
         metrics["screenshots"]["portal-mobile-aborted-cleaned.png"] = cdp.screenshot(shots_dir / "portal-mobile-aborted-cleaned.png")
+
+        # Negative runtime abort-branch checks: partCleaned=true&remaining=2 and partCleaned=false&remaining=0 must NOT say 已清理
+        neg_abort_cases = cdp.evaluate(
+            """(async () => {
+                const origFetch = window.fetch.bind(window);
+                const runCase = async (mockPayload, expectAttr) => {
+                    window.fetch = async (input, init) => {
+                        const url = typeof input === 'string' ? input : (input instanceof Request ? input.url : '');
+                        if (url.includes('/api/upload/abort')) {
+                            return new Response(JSON.stringify(mockPayload), {
+                                status: 200,
+                                headers: { 'Content-Type': 'application/json' },
+                            });
+                        }
+                        return origFetch(input, init);
+                    };
+                    document.getElementById('btn-abort-upload').click();
+                    for (let i = 0; i < 40; i += 1) {
+                        const node = document.querySelector('[data-abort-cleaned]');
+                        if (node && node.getAttribute('data-remaining-part-files') === String(mockPayload.remainingPartFiles)
+                            && node.getAttribute('data-raw-part-cleaned') === String(mockPayload.partCleaned)) {
+                            return {
+                                attr: node.getAttribute('data-abort-cleaned'),
+                                rawAttr: node.getAttribute('data-raw-part-cleaned'),
+                                rem: Number(node.getAttribute('data-remaining-part-files')),
+                                badgeText: (document.querySelector('[data-upload-state]')?.textContent || '').trim(),
+                                text: (node.textContent || '').trim(),
+                                expectAttr,
+                            };
+                        }
+                        await new Promise(r => setTimeout(r, 25));
+                    }
+                    return null;
+                };
+                try {
+                    const c1 = await runCase({ aborted: true, partCleaned: true, bytesWritten: 65536, remainingPartFiles: 2 }, 'false');
+                    const c2 = await runCase({ aborted: true, partCleaned: false, bytesWritten: 65536, remainingPartFiles: 0 }, 'false');
+                    return [c1, c2];
+                } finally {
+                    window.fetch = origFetch;
+                }
+            })()"""
+        )
+        for case in neg_abort_cases:
+            if (
+                not case
+                or case["attr"] != "false"
+                or case["badgeText"] != "断流待清理"
+                or "已清理" in case["text"]
+                or "已清理" in case["badgeText"]
+                or "待清理" not in case["text"]
+            ):
+                raise CheckFailure(f"negative abort cleanup branch lied or failed: {case}")
+        metrics["uploadAbortNegativeBranches"] = neg_abort_cases
 
         # ---- Phase B: Desktop 1280x800 ----
         cdp.set_viewport(1280, 800, mobile=False)
@@ -2022,23 +2411,35 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
         if server.backend.remaining_part_files() != 0:
             raise CheckFailure("completed upload left .part files behind")
 
-        # 4. HTTP compatibility alertdialog focus trap + backdrop lock + Esc restore
+        # 4. HTTP compatibility alertdialog: toast clear + document-level focus trap + zero listener leak + Esc restore
+        cdp.evaluate("document.getElementById('tab-fingerprint').click()")
+        wait_for_selector(cdp, 'button[aria-label="复制 64 位完整 SHA-256 指纹"]')
+        cdp.evaluate('document.querySelector(\'button[aria-label="复制 64 位完整 SHA-256 指纹"]\').click()')
+        wait_for(lambda: cdp.evaluate("document.querySelectorAll('#toast-region .toast-item').length >= 1"), 4.0, "toast shown before modal")
+        kd_before = cdp.evaluate("(getEventListeners(document).keydown || []).length", include_command_line_api=True)
         cdp.evaluate("document.getElementById('btn-open-http-compat').click()")
         wait_for_selector(cdp, '#http-compat-alertdialog[role="alertdialog"][aria-modal="true"]')
+        toast_when_modal_open = cdp.evaluate("document.querySelectorAll('#toast-region .toast-item').length")
+        if toast_when_modal_open != 0:
+            raise CheckFailure(f"residual toast not cleared before alertdialog: count={toast_when_modal_open}")
+        kd_open = cdp.evaluate("(getEventListeners(document).keydown || []).length", include_command_line_api=True)
         dlg_init = cdp.evaluate(
             """(() => {
                 const dlg = document.getElementById('http-compat-alertdialog');
                 const cs = getComputedStyle(dlg);
                 return {
                     activeId: document.activeElement?.id || '',
+                    focusTrapScope: dlg?.getAttribute('data-focus-trap') || '',
                     confirmDisabled: Boolean(document.getElementById('http-confirm-btn')?.disabled),
                     bgColor: cs.backgroundColor,
                     backdropFilter: cs.backdropFilter,
                 };
             })()"""
         )
-        if dlg_init["activeId"] != "http-safe-btn" or not dlg_init["confirmDisabled"]:
+        if dlg_init["activeId"] != "http-safe-btn" or not dlg_init["confirmDisabled"] or dlg_init["focusTrapScope"] != "document":
             raise CheckFailure(f"alertdialog initial state invalid: {dlg_init}")
+        if kd_before != 0 or kd_open != 1:
+            raise CheckFailure(f"document keydown listener lifecycle invalid: before={kd_before} open={kd_open}")
         if "rgba(" in dlg_init["bgColor"] and dlg_init["bgColor"].endswith(", 0)"):
             raise CheckFailure(f"alertdialog background must be solid: {dlg_init}")
         # Backdrop click must NOT close
@@ -2046,7 +2447,18 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
         time.sleep(0.15)
         if not cdp.evaluate("Boolean(document.getElementById('http-compat-alertdialog'))"):
             raise CheckFailure("alertdialog closed on backdrop click")
-        # Tab / Shift+Tab focus trap
+        # Force focus to body, verify document-level Tab / Shift+Tab recapture focus into dialog!
+        cdp.evaluate("document.activeElement instanceof HTMLElement && document.activeElement.blur()")
+        cdp.press_key("Tab", "Tab", 9)
+        tab_from_body = cdp.evaluate("document.activeElement?.id || ''")
+        cdp.evaluate("document.activeElement instanceof HTMLElement && document.activeElement.blur()")
+        cdp.press_key("Tab", "Tab", 9, shift=True)
+        shift_from_body = cdp.evaluate("document.activeElement?.id || ''")
+        if tab_from_body != "http-safe-btn" or shift_from_body != "http-risk-check":
+            raise CheckFailure(
+                f"document-level focus trap failed from body: tab={tab_from_body!r} shiftTab={shift_from_body!r}"
+            )
+        # Regular Tab / Shift+Tab cycling
         cdp.press_key("Tab", "Tab", 9)
         tab1 = cdp.evaluate("document.activeElement?.id || ''")
         cdp.press_key("Tab", "Tab", 9)
@@ -2055,20 +2467,36 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
         tab3 = cdp.evaluate("document.activeElement?.id || ''")
         if {tab1, tab2, tab3} - {"http-safe-btn", "http-risk-check", "http-confirm-btn"}:
             raise CheckFailure(f"alertdialog focus escaped: {[tab1, tab2, tab3]}")
-        metrics["httpAlertDialog"] = {**dlg_init, "focusTrapIds": [tab1, tab2, tab3]}
+        metrics["httpAlertDialog"] = {
+            **dlg_init,
+            "kdBefore": kd_before,
+            "kdOpen": kd_open,
+            "tabFromBody": tab_from_body,
+            "shiftFromBody": shift_from_body,
+            "focusTrapIds": [tab1, tab2, tab3],
+        }
         metrics["screenshots"]["portal-desktop-http-alertdialog.png"] = cdp.screenshot(shots_dir / "portal-desktop-http-alertdialog.png")
-        # Escape closes & restores focus to trigger
+        # Escape from document.body closes, detaches listener, & restores focus to trigger
+        cdp.evaluate("document.activeElement instanceof HTMLElement && document.activeElement.blur()")
         cdp.press_key("Escape", "Escape", 27)
         wait_for(lambda: cdp.evaluate("!document.getElementById('http-compat-alertdialog')"), 4.0, "alertdialog closed via Esc")
+        kd_after_esc = cdp.evaluate("(getEventListeners(document).keydown || []).length", include_command_line_api=True)
         restored_id = cdp.evaluate("document.activeElement?.id || ''")
         if restored_id != "btn-open-http-compat":
             raise CheckFailure(f"alertdialog Esc did not restore trigger focus: got {restored_id!r}")
+        if kd_after_esc != 0:
+            raise CheckFailure(f"document keydown listener leaked after Esc: count={kd_after_esc}")
+        metrics["httpAlertDialog"]["kdAfterEsc"] = kd_after_esc
 
-        # Verify confirm flow shows red banner then revert cleanly
+        # Verify confirm flow shows red banner then revert cleanly & listener detached
         cdp.evaluate("document.getElementById('btn-open-http-compat').click()")
         wait_for_selector(cdp, "#http-risk-check")
         cdp.evaluate("document.getElementById('http-risk-check').click(); document.getElementById('http-confirm-btn').click();")
         wait_for_selector(cdp, '[data-http-banner="true"]')
+        kd_after_confirm = cdp.evaluate("(getEventListeners(document).keydown || []).length", include_command_line_api=True)
+        if kd_after_confirm != 0:
+            raise CheckFailure(f"document keydown listener leaked after confirm: count={kd_after_confirm}")
+        metrics["httpAlertDialog"]["kdAfterConfirm"] = kd_after_confirm
         banner_txt = cdp.evaluate("document.querySelector('[data-http-banner=\"true\"]')?.textContent || ''")
         if "HTTP 兼容档" not in banner_txt or "明文风险" not in banner_txt:
             raise CheckFailure(f"unexpected HTTP banner text: {banner_txt!r}")
@@ -2131,6 +2559,20 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
             raise CheckFailure(f"DEC-016 relay check failed: {dec_info}")
         metrics["dec016Relay"] = dec_info
         metrics["desktopWsOverflow"] = check_overflow_and_touch(cdp, "desktop-ws", check_touch=False)
+        metrics["desktopWsFoldCheck"] = cdp.evaluate(
+            """(() => {
+                const btn = document.getElementById('btn-ws-send');
+                const panel = document.getElementById('panel-ws');
+                const br = btn?.getBoundingClientRect();
+                const pr = panel?.getBoundingClientRect();
+                return {
+                    viewportHeight: window.innerHeight,
+                    btnBottom: br ? Math.round(br.bottom * 10) / 10 : -1,
+                    panelBottom: pr ? Math.round(pr.bottom * 10) / 10 : -1,
+                    aboveFold: br ? br.bottom <= window.innerHeight : false,
+                };
+            })()"""
+        )
         metrics["screenshots"]["portal-desktop-dec016-relay.png"] = cdp.screenshot(shots_dir / "portal-desktop-dec016-relay.png")
 
         # Toggle dark theme + glass material quick sanity
@@ -2143,7 +2585,7 @@ def run_chrome_e2e(server: PortalPreviewServer, out_dir: Path, chrome_bin: Path)
         metrics["darkGlassToggle"] = theme_mat
 
         # Final hygiene assertions
-        metrics["expectedPinReject401_429Count"] = cdp.expected_pin_reject_count
+        metrics["expectedPinReject401_423Count"] = cdp.expected_pin_reject_count
         metrics["consoleErrors"] = cdp.console_errors
         metrics["consoleWarnings"] = cdp.console_warnings
         metrics["pageExceptions"] = cdp.page_exceptions

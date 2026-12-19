@@ -77,3 +77,16 @@
 1. `docs/handoffs/T-008-handoff.md`（≤140 行）：逐波次完成矩阵、全部子智能体 ID + `Model: "inherit"` 确认、各命令与退出码、`node --test` 总数、Chrome/Firefox 矩阵与截图路径、3 轨审计结论与诚实未覆盖项。
 2. 仅更新 `docs/STATUS.md` 顶部时间/写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。
+
+---
+
+## 6. 总架构师验收评语（2026-12-19）
+
+- **验收结论**：**`Accepted & Merged`**（合入 `main` 并归档；完整证据见 [T-008-handoff.md](../../handoffs/T-008-handoff.md)）。
+- **独立核验**：
+  - 8 个子智能体全员 `Model: "inherit"`（零降级）；三轨独立只读复审均 0 `BLOCKING`（`Visual-Critic-T008` 首轮所提 2 项 P1 修复后复核 `Pass`）；主控与非读图审计代理零读 PNG；
+  - 6 份核心基线 SHA-256 零变动；`docs/specs/` 仍仅含 `README.md`；`crates/`、`apps/`、`tests/e2e-oracle/`、`docs/decisions/`、`docs/adr/`、`docs/phase0/results/`（`RESULTS_FS=177` / `RESULTS_GIT=41`）与 `P0-SETUP.py`/`field-kit/` 全部零改动；`P0-M10-cross-proto-drill.py` diff 精确仅第 7–8 行 docstring 与第 681 行 `m3aTeClNote`；
+  - 静态扫描 `desktop-tauri-ui-preview/src/`、`web-portal-ui-preview/src/` 与 `ipc_schemas.ts`：零 `any`/零 `@ts-ignore`/零 `innerHTML`/零 `eval`/零外链（仅标准 SVG namespace）、零 HTTP `429`（仅 SHA-256 字面量中出现 `429`）、`ipc_schemas.ts` 零 `window`/`document` 引用、SPDX 头齐全、零残留后台进程或嵌套 `target/`；
+  - 独立复跑：`node --test` `15 suites / 68 tests / 68 pass`、`sync_design_tokens.py --check` `exit 0`、`verify_all_phase0_assets.py --json` `exit 0`（`softwareAssetsPass=true` `7/7`，`phase0OverallReady=false`，`blockedCoreGates=["P0-A","P0-B1","P0-B2","P0-B3","P0-B4","P0-M2"]`）、`check_phase1_offline_readiness.py --json` `exit 0`（`readyForPhase1Offline=false`，4 项 P0 缺口：`clippy`/`rustfmt`/`rusqlite`/`libsqlite3-sys`）；核验 `desktop-preview/result.json` 与 `portal-preview-w1/result.json` 均 `status=Pass`、`P0-SETUP --safety-only` `18/18` 归档目录在盘。
+- **独立审查发现的 2 项收尾改进（合入 `T-009`）**：① `verify_all_phase0_assets.py` 中 3 份浏览器资产采用 `source: "receipt"`，缺乏源码 `mtime > receiptMtime` 的过期（staleness）拦截；② `desktop-tauri-ui-preview/src/desktop.ts:1846` 内联了 `http://www.w3.org/2000/svg` 未复用 `icons.ts` 的 `SVG_NS`。
+- **综合决策与下一棒**：`T-009` 定位为 **Phase 0 收官级软件筹备批次**（Batch 2 裁决单 + `error_catalog.ts` + UI/IPC 10 项不变量模拟 E2E + `release-prep/` 离线 CI 预案与磁盘瘦身手册 + 聚合器新鲜度门控）。`T-009` 完成后，Linux 端无硬件依赖的 Phase 0 软件/设计/预稿筹备已彻底穷尽，**后续不再派发新的 Phase 0 软件任务卡**，主关键路径切换至 **6 项外部实机/校园实网门禁 + 4 项离线工具链/依赖缺口 + Batch 2 `TBD` 人工拍板**。

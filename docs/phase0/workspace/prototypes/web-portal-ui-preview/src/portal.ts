@@ -129,6 +129,8 @@ interface ChatMessage {
 
 interface ToastEntry {
   readonly id: string;
+  readonly message: string;
+  readonly tone: "info" | "success" | "danger";
   readonly node: HTMLDivElement;
   timerId: number;
 }
@@ -165,12 +167,14 @@ let reducedMotion = false;
 let httpCompatMode = false;
 let httpConfirmChecked = false;
 let modalState: ModalState = createModalState();
+let modalKeydownAttached = false;
 let lastModalTriggerEl: HTMLElement | null = null;
 
 // Step 1: Certificate fingerprint + trust state
 let certFingerprint = FALLBACK_FINGERPRINT;
 let mismatchFingerprint = FALLBACK_MISMATCH;
 let showMismatchDemo = false;
+let fpOutOfBandConfirmed = false;
 let trustState: TrustBackendState = "Pending";
 let focusedFpGroup: number | null = null;
 
@@ -375,6 +379,11 @@ function showToast(message: string, tone: "info" | "success" | "danger" = "info"
   if (!region) {
     return;
   }
+  for (const existing of [...activeToasts]) {
+    if (existing.message === message && existing.tone === tone) {
+      evictToast(existing, true);
+    }
+  }
   toastSeq += 1;
   const id = `portal-toast-${toastSeq}`;
   toastQueue = pushToast(
@@ -405,7 +414,7 @@ function showToast(message: string, tone: "info" | "success" | "danger" = "info"
       node.setAttribute("data-open", "true");
     }
   });
-  const entry: ToastEntry = { id, node, timerId: 0 };
+  const entry: ToastEntry = { id, message, tone, node, timerId: 0 };
   entry.timerId = window.setTimeout(() => {
     evictToast(entry, false);
   }, TOAST_AUTO_DISMISS_MS);
@@ -417,11 +426,8 @@ function setStep(next: StepId): void {
     return;
   }
   activeStep = next;
-  const switched = switchToastView(toastQueue, next);
-  if (switched.items.length === 0) {
-    clearAllToasts();
-  }
-  toastQueue = switched;
+  clearAllToasts();
+  toastQueue = switchToastView(toastQueue, next);
   if (next === "ws") {
     ensureWsConnected();
   }
@@ -466,8 +472,12 @@ function updateLiveCountdownDom(): void {
   const rem = getPinRemainingSeconds(pinState, now);
   const secNode = document.querySelector("[data-pin-countdown-sec]");
   if (secNode instanceof HTMLElement) {
-    secNode.textContent = String(rem);
+    secNode.textContent = `${rem}s`;
     secNode.setAttribute("data-seconds", String(rem));
+  }
+  const ringNode = document.querySelector("[data-pin-countdown-ring]");
+  if (ringNode instanceof HTMLElement) {
+    ringNode.setAttribute("aria-label", `剩余锁定 ${rem} 秒`);
   }
   const textNode = document.querySelector("[data-pin-countdown-text]");
   if (textNode instanceof HTMLElement) {
@@ -577,6 +587,7 @@ async function rotateMockPin(): Promise<void> {
     const data = (await resp.json()) as PinStatusResponse;
     const wasLocked = isPinLocked(pinState, nowClockMs());
     syncServerPinSnapshot(data, false);
+    clearAllToasts();
     if (wasLocked || data.locked) {
       showToast("已轮换预览 PIN，但 60 秒锁态仍保留", "info");
     } else {
@@ -586,6 +597,7 @@ async function rotateMockPin(): Promise<void> {
     }
     renderApp();
   } catch {
+    clearAllToasts();
     showToast("网络异常，无法轮换 PIN", "danger");
   }
 }
@@ -597,6 +609,13 @@ async function submitPin(): Promise<void> {
   const now = nowClockMs();
   if (isPinLocked(pinState, now)) {
     pinErrorStatus = `PIN 已锁定，请在 ${getPinRemainingSeconds(pinState, now)} 秒后重试`;
+    renderApp();
+    return;
+  }
+  if (trustState !== "Trusted") {
+    pinErrorStatus = "请先在步骤 1 勾选并确认完整 64 位证书指纹后再解锁 PIN。";
+    clearAllToasts();
+    showToast("请先完成步骤 1 带外指纹确认", "danger");
     renderApp();
     return;
   }
@@ -615,54 +634,67 @@ async function submitPin(): Promise<void> {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pin: entered }),
     });
-    const data = (await resp.json()) as PinVerifyResponse;
-    if (resp.ok && data.ok) {
-      sessionToken = data.sessionToken ?? null;
+    const rawBody = (await resp.json().catch(() => ({}))) as Partial<PinVerifyResponse>;
+    if (resp.ok && rawBody.ok) {
+      sessionToken = rawBody.sessionToken ?? null;
       syncServerPinSnapshot(
         {
           locked: false,
           failedAttempts: 0,
           remainingAttempts: PIN_MAX_ATTEMPTS,
           unlockAtMs: null,
-          serverNowMs: data.serverNowMs,
+          serverNowMs: typeof rawBody.serverNowMs === "number" ? rawBody.serverNowMs : Date.now(),
           verified: true,
         },
         false,
       );
       pinErrorStatus = "";
+      clearAllToasts();
       showToast("PIN 校验通过，已解锁本地分块上传", "success");
-    } else if (data.locked) {
+    } else if (resp.status === 423 || rawBody.locked) {
+      const serverNow = typeof rawBody.serverNowMs === "number" ? rawBody.serverNowMs : Date.now();
+      const unlockAt =
+        typeof rawBody.unlockAtMs === "number" && rawBody.unlockAtMs > serverNow
+          ? rawBody.unlockAtMs
+          : serverNow + PIN_LOCK_DURATION_MS;
       syncServerPinSnapshot(
         {
           locked: true,
-          failedAttempts: data.failedAttempts,
+          failedAttempts: typeof rawBody.failedAttempts === "number" ? rawBody.failedAttempts : PIN_MAX_ATTEMPTS,
           remainingAttempts: 0,
-          unlockAtMs: data.unlockAtMs,
-          serverNowMs: data.serverNowMs,
+          unlockAtMs: unlockAt,
+          serverNowMs: serverNow,
           verified: false,
-          ...(data.mockPin ? { mockPin: data.mockPin } : {}),
+          ...(rawBody.mockPin ? { mockPin: rawBody.mockPin } : {}),
         },
         true,
       );
       const rem = getPinRemainingSeconds(pinState, nowClockMs());
-      pinErrorStatus = `PIN 连续错误 ${PIN_MAX_ATTEMPTS} 次，已锁定 ${rem} 秒，令牌已轮换。`;
+      clearAllToasts();
+      pinErrorStatus = `PIN 连续错误 ${PIN_MAX_ATTEMPTS} 次，已锁定 ${rem} 秒（HTTP 423 Locked），令牌已轮换。`;
       showToast("连续错 5 次，已锁定 60 秒", "danger");
     } else {
+      const failedAttempts = typeof rawBody.failedAttempts === "number" ? rawBody.failedAttempts : pinState.failedAttempts + 1;
+      const remainingAttempts =
+        typeof rawBody.remainingAttempts === "number"
+          ? rawBody.remainingAttempts
+          : Math.max(0, PIN_MAX_ATTEMPTS - failedAttempts);
       syncServerPinSnapshot(
         {
           locked: false,
-          failedAttempts: data.failedAttempts,
-          remainingAttempts: data.remainingAttempts,
+          failedAttempts,
+          remainingAttempts,
           unlockAtMs: null,
-          serverNowMs: data.serverNowMs,
+          serverNowMs: typeof rawBody.serverNowMs === "number" ? rawBody.serverNowMs : Date.now(),
           verified: false,
         },
         true,
       );
-      pinErrorStatus = `PIN 不正确，还可以尝试 ${data.remainingAttempts} 次。`;
+      pinErrorStatus = `PIN 不正确，还可以尝试 ${remainingAttempts} 次。`;
     }
   } catch {
     pinErrorStatus = "请求未完成，请确认本地预览后端正在运行。";
+    clearAllToasts();
     showToast("PIN 请求失败", "danger");
   } finally {
     pinSubmitting = false;
@@ -671,6 +703,39 @@ async function submitPin(): Promise<void> {
       pinCells[0]?.focus();
     }
   }
+}
+
+function appendByteRange(target: HTMLElement, written: number, total: number): void {
+  clearNode(target);
+  target.appendChild(el("span", { className: "byte-unit", text: formatBytes(written) }));
+  target.appendChild(document.createTextNode(" / "));
+  target.appendChild(el("span", { className: "byte-unit", text: formatBytes(total) }));
+}
+
+function formatAbortCleanupCopy(abort: UploadAbortResponse): {
+  readonly cleaned: boolean;
+  readonly badgeLabel: string;
+  readonly message: string;
+  readonly toast: string;
+  readonly toastTone: "info" | "danger";
+} {
+  const cleaned = abort.partCleaned && abort.remainingPartFiles === 0;
+  if (cleaned) {
+    return {
+      cleaned: true,
+      badgeLabel: "已断流清理",
+      message: `.part 临时文件已清理，绝不残留半成品（aborted=${String(abort.aborted)}，partCleaned=${String(abort.partCleaned)}，bytesWritten=${abort.bytesWritten}，remainingPartFiles=${abort.remainingPartFiles}）。`,
+      toast: ".part 临时文件已清理，绝不残留半成品",
+      toastTone: "info",
+    };
+  }
+  return {
+    cleaned: false,
+    badgeLabel: "断流待清理",
+    message: `断流后仍有待清理的 .part 临时文件（残留 ${abort.remainingPartFiles} 个；aborted=${String(abort.aborted)}，partCleaned=${String(abort.partCleaned)}，bytesWritten=${abort.bytesWritten}）。`,
+    toast: `断流后仍有 ${abort.remainingPartFiles} 个 .part 临时文件待清理`,
+    toastTone: "danger",
+  };
 }
 
 function updateProgressDom(ratio: number, statusTone: "normal" | "error" | "success"): void {
@@ -695,7 +760,7 @@ function updateProgressDom(ratio: number, statusTone: "normal" | "error" | "succ
     pct.textContent = `${Math.round(q.ariaValueNow)}%`;
   }
   if (bytesEl instanceof HTMLElement) {
-    bytesEl.textContent = `${formatBytes(uploadBytesWritten)} / ${formatBytes(uploadTotalBytes)}`;
+    appendByteRange(bytesEl, uploadBytesWritten, uploadTotalBytes);
   }
 }
 
@@ -703,6 +768,7 @@ async function startUpload(): Promise<void> {
   if (uploadBusy) {
     return;
   }
+  clearAllToasts();
   if (!pinState.verified) {
     uploadErrorText = "请先在步骤 2 完成一次性 6 位 PIN 解锁。";
     showToast("请先完成 PIN 解锁", "danger");
@@ -797,10 +863,18 @@ async function startUpload(): Promise<void> {
           type: "SESSION_PARTIAL_SUMMARY",
           generation: currentGen,
         });
-        uploadCompletedClean = true;
+        const cleanDone = data.partCleaned === true && data.remainingPartFiles === 0;
+        uploadCompletedClean = cleanDone;
         uploadBusy = false;
         uploadAbortCtrl = null;
-        showToast("分块上传完成，临时文件已清理", "success");
+        clearAllToasts();
+        if (cleanDone) {
+          showToast("分块上传完成，临时文件已清理", "success");
+        } else {
+          const remText = typeof data.remainingPartFiles === "number" ? String(data.remainingPartFiles) : "未知数量";
+          uploadErrorText = `分块上传已完成，但仍有 ${remText} 个 .part 临时文件待清理。`;
+          showToast(uploadErrorText, "danger");
+        }
         renderApp();
         return;
       }
@@ -835,6 +909,7 @@ async function abortUpload(): Promise<void> {
   uploadAbortCtrl?.abort();
   uploadAbortCtrl = null;
   uploadBusy = false;
+  clearAllToasts();
   try {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (sessionToken) {
@@ -852,7 +927,10 @@ async function abortUpload(): Promise<void> {
       type: "CANCEL_SESSION",
       generation: currentGen,
     });
-    showToast(".part 临时文件已清理，绝不残留半成品", "info");
+    const copy = formatAbortCleanupCopy(data);
+    if (activeStep !== "upload") {
+      showToast(copy.toast, copy.toastTone);
+    }
   } catch {
     uploadErrorText = "断流清理请求失败，请检查预览后端状态。";
     showToast("断流清理请求失败", "danger");
@@ -870,6 +948,7 @@ function resetUploadDemo(): void {
   uploadErrorText = "";
   uploadCompletedClean = false;
   selectedFile = null;
+  clearAllToasts();
   renderApp();
 }
 
@@ -963,7 +1042,73 @@ function sendWsChat(): void {
   }
 }
 
+function attachModalKeydownListener(): void {
+  if (modalKeydownAttached) {
+    return;
+  }
+  document.addEventListener("keydown", onModalDocumentKeydown, true);
+  modalKeydownAttached = true;
+}
+
+function detachModalKeydownListener(): void {
+  if (!modalKeydownAttached) {
+    return;
+  }
+  document.removeEventListener("keydown", onModalDocumentKeydown, true);
+  modalKeydownAttached = false;
+}
+
+function onModalDocumentKeydown(ev: KeyboardEvent): void {
+  if (!modalState.open) {
+    detachModalKeydownListener();
+    return;
+  }
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    closeHttpCompatDialog("esc");
+    return;
+  }
+  if (ev.key === "Tab") {
+    ev.preventDefault();
+    const ids = ["http-safe-btn", "http-risk-check", "http-confirm-btn"].filter((id) => {
+      const node = document.getElementById(id);
+      return node instanceof HTMLElement && node.isConnected && !node.hasAttribute("disabled");
+    });
+    if (ids.length === 0) {
+      return;
+    }
+    const active = document.activeElement;
+    const activeId = active instanceof HTMLElement ? active.id : null;
+    if (!activeId || !ids.includes(activeId)) {
+      const targetId = ev.shiftKey ? ids[ids.length - 1] : ids[0];
+      if (targetId) {
+        document.getElementById(targetId)?.focus();
+      }
+      return;
+    }
+    const seeded = openModal(
+      createModalState(),
+      {
+        modalId: "http-compat-alertdialog",
+        riskLevel: "high_risk",
+        role: "alertdialog",
+        focusableIds: ids,
+        safeButtonId: activeId,
+      },
+      lastModalTriggerEl?.id ?? null,
+    );
+    const next = trapModalTab(seeded, ev.shiftKey);
+    if (next.activeFocusId) {
+      const nextEl = document.getElementById(next.activeFocusId);
+      if (nextEl instanceof HTMLElement) {
+        nextEl.focus();
+      }
+    }
+  }
+}
+
 function openHttpCompatDialog(trigger: HTMLElement): void {
+  clearAllToasts();
   lastModalTriggerEl = trigger;
   httpConfirmChecked = false;
   modalState = openModal(
@@ -978,6 +1123,7 @@ function openHttpCompatDialog(trigger: HTMLElement): void {
     },
     trigger.id || null,
   );
+  attachModalKeydownListener();
   renderModal();
   const safeBtn = document.getElementById("http-safe-btn");
   if (safeBtn instanceof HTMLElement) {
@@ -991,9 +1137,17 @@ function closeHttpCompatDialog(reason: "esc" | "backdrop" | "safe_action" | "des
     return;
   }
   modalState = res.state;
+  detachModalKeydownListener();
   renderModal();
-  if (lastModalTriggerEl && lastModalTriggerEl.isConnected) {
-    lastModalTriggerEl.focus();
+  const restoreEl =
+    lastModalTriggerEl && lastModalTriggerEl.isConnected
+      ? lastModalTriggerEl
+      : res.restoreFocusId
+        ? document.getElementById(res.restoreFocusId)
+        : null;
+  lastModalTriggerEl = null;
+  if (restoreEl instanceof HTMLElement) {
+    restoreEl.focus();
   }
 }
 
@@ -1004,6 +1158,7 @@ function renderModal(): void {
   }
   clearNode(root);
   if (!modalState.open) {
+    detachModalKeydownListener();
     return;
   }
   const backdrop = el("div", {
@@ -1036,6 +1191,7 @@ function renderModal(): void {
     httpCompatMode = true;
     window.sessionStorage.setItem(HTTP_MODE_STORAGE_KEY, "1");
     closeHttpCompatDialog("destructive_action");
+    clearAllToasts();
     showToast("已开启 HTTP 兼容档（明文风险）", "danger");
     renderApp();
   });
@@ -1061,6 +1217,7 @@ function renderModal(): void {
   );
   safeBtn.addEventListener("click", () => {
     closeHttpCompatDialog("safe_action");
+    clearAllToasts();
     showToast("已保持 HTTPS 安全模式", "success");
   });
 
@@ -1074,6 +1231,7 @@ function renderModal(): void {
         "aria-modal": "true",
         "aria-labelledby": "http-dialog-title",
         "aria-describedby": "http-dialog-desc",
+        "data-focus-trap": "document",
       },
     },
     [
@@ -1101,41 +1259,6 @@ function renderModal(): void {
       el("div", { className: "btn-row" }, [safeBtn, confirmBtn]),
     ],
   );
-
-  dialog.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      closeHttpCompatDialog("esc");
-      return;
-    }
-    if (ev.key === "Tab") {
-      ev.preventDefault();
-      const ids = ["http-safe-btn", "http-risk-check", "http-confirm-btn"].filter((id) => {
-        const node = document.getElementById(id);
-        return node instanceof HTMLElement && !node.hasAttribute("disabled");
-      });
-      const active = document.activeElement;
-      const activeId = active instanceof HTMLElement ? active.id : null;
-      const seeded = openModal(
-        createModalState(),
-        {
-          modalId: "http-compat-alertdialog",
-          riskLevel: "high_risk",
-          role: "alertdialog",
-          focusableIds: ids,
-          safeButtonId: activeId && ids.includes(activeId) ? activeId : "http-safe-btn",
-        },
-        lastModalTriggerEl?.id ?? null,
-      );
-      const next = trapModalTab(seeded, ev.shiftKey);
-      if (next.activeFocusId) {
-        const nextEl = document.getElementById(next.activeFocusId);
-        if (nextEl instanceof HTMLElement) {
-          nextEl.focus();
-        }
-      }
-    }
-  });
 
   backdrop.appendChild(dialog);
   root.appendChild(backdrop);
@@ -1221,28 +1344,50 @@ function renderFingerprintStep(): HTMLElement {
   );
   mismatchBtn.addEventListener("click", () => {
     showMismatchDemo = !showMismatchDemo;
+    if (showMismatchDemo) {
+      fpOutOfBandConfirmed = false;
+    }
     renderApp();
   });
 
+  const oobCheckbox = el("input", {
+    id: "fp-oob-check",
+    attrs: {
+      type: "checkbox",
+      checked: fpOutOfBandConfirmed && !showMismatchDemo,
+      disabled: showMismatchDemo,
+      "aria-disabled": showMismatchDemo ? "true" : "false",
+    },
+  });
+  oobCheckbox.addEventListener("change", () => {
+    fpOutOfBandConfirmed = !showMismatchDemo && oobCheckbox.checked;
+    renderApp();
+  });
+
+  const canConfirm = fpOutOfBandConfirmed && !showMismatchDemo;
   const confirmBtn = el(
     "button",
     {
+      id: "fp-confirm-btn",
       className: "btn btn--primary",
       attrs: {
         type: "button",
-        disabled: showMismatchDemo,
-        "aria-disabled": showMismatchDemo ? "true" : "false",
+        disabled: !canConfirm,
+        "aria-disabled": canConfirm ? "false" : "true",
       },
     },
     [createIcon("shield-check", 16), el("span", { text: "核对一致" })],
   );
   confirmBtn.addEventListener("click", () => {
-    const trans = canTransitionToTrusted(showMismatchDemo ? "MismatchLocked" : trustState, true);
+    const confirmed = fpOutOfBandConfirmed && !showMismatchDemo;
+    const trans = canTransitionToTrusted(showMismatchDemo ? "MismatchLocked" : trustState, confirmed);
     if (!trans.allowed) {
+      clearAllToasts();
       showToast(trans.reason, "danger");
       return;
     }
     trustState = trans.nextState;
+    clearAllToasts();
     showToast("指纹已确认，进入 PIN 解锁", "success");
     setStep("pin");
   });
@@ -1296,6 +1441,12 @@ function renderFingerprintStep(): HTMLElement {
       el("ol", { className: "guide-list" }, [
         el("li", { text: "该证书由局域网内的 GridYard 桌面端本地生成，未向公网 CA 登记。" }),
         el("li", { text: "点击任一 4 字符组可高亮聚焦逐段核对；若任何一位不符，立即中止操作。" }),
+      ]),
+      el("label", { className: "confirm-check", attrs: { for: "fp-oob-check" } }, [
+        oobCheckbox,
+        el("span", {
+          text: "我已在浏览器证书详情或桌面端弹窗逐行核对上述完整 64 位 SHA-256 指纹，确认一致。",
+        }),
       ]),
       el("div", { className: "btn-row" }, [confirmBtn, copyBtn, mismatchBtn]),
     ],
@@ -1405,6 +1556,7 @@ function renderPinStep(): HTMLElement {
     pinGroup.appendChild(cell);
   }
 
+  const pinBlockedByFp = trustState !== "Trusted";
   const verifyBtn = el(
     "button",
     {
@@ -1412,8 +1564,8 @@ function renderPinStep(): HTMLElement {
       attrs: {
         type: "button",
         id: "pin-submit-btn",
-        disabled: locked || pinSubmitting,
-        "aria-disabled": locked || pinSubmitting ? "true" : "false",
+        disabled: locked || pinSubmitting || pinBlockedByFp,
+        "aria-disabled": locked || pinSubmitting || pinBlockedByFp ? "true" : "false",
       },
     },
     [createIcon("unlock", 16), el("span", { text: locked ? "已锁定" : "验证 PIN" })],
@@ -1468,16 +1620,31 @@ function renderPinStep(): HTMLElement {
         attrs: { role: "alert", "data-pin-locked": "true" },
       },
       [
-        el("div", { className: "countdown-ring", attrs: { "aria-hidden": "true" } }, [
-          el("div", { className: "ring-track" }),
-          el("div", { className: "ring-half ring-half--right" }, [rightArc]),
-          el("div", { className: "ring-half ring-half--left" }, [leftArc]),
-          el("span", {
-            className: "ring-label",
-            text: String(remSec),
-            attrs: { "data-pin-countdown-sec": String(remSec), "data-seconds": String(remSec) },
-          }),
-        ]),
+        el(
+          "div",
+          {
+            className: "countdown-ring",
+            attrs: {
+              role: "timer",
+              "aria-label": `剩余锁定 ${remSec} 秒`,
+              "data-pin-countdown-ring": "true",
+            },
+          },
+          [
+            el("div", { className: "ring-track", attrs: { "aria-hidden": "true" } }),
+            el("div", { className: "ring-half ring-half--right", attrs: { "aria-hidden": "true" } }, [rightArc]),
+            el("div", { className: "ring-half ring-half--left", attrs: { "aria-hidden": "true" } }, [leftArc]),
+            el("span", {
+              className: "ring-label",
+              text: `${remSec}s`,
+              attrs: {
+                "aria-hidden": "true",
+                "data-pin-countdown-sec": String(remSec),
+                "data-seconds": String(remSec),
+              },
+            }),
+          ],
+        ),
         el("div", { className: "lock-copy" }, [
           el("strong", {
             text: `请在 ${remSec} 秒后重试`,
@@ -1535,6 +1702,12 @@ function renderPinStep(): HTMLElement {
           { "data-pin-state": locked ? "locked" : pinState.verified ? "verified" : "idle" },
         ),
       ]),
+      pinBlockedByFp && !locked
+        ? el("div", { className: "callout callout--warning", attrs: { role: "status", "data-pin-fp-gate": "blocked" } }, [
+            createIcon("shield-clock", 16),
+            el("span", { text: "请先在步骤 1 勾选带外指纹确认并点击“核对一致”，再提交 PIN 解锁。" }),
+          ])
+        : null,
       el("div", { className: "pin-meta-bar" }, [
         el("span", {
           text: "预览模拟后端一次性 PIN（可由 /api/mock/meta 下发仅用于本机预览验证，生产环境绝不下发）",
@@ -1573,7 +1746,15 @@ function renderPinStep(): HTMLElement {
 function renderUploadStep(): HTMLElement {
   const ratio = uploadTotalBytes > 0 ? uploadBytesWritten / uploadTotalBytes : 0;
   const q = quantizeProgress(ratio);
-  const fileLabel = selectedFile ? selectedFile.name : "preview-sample-report.bin（模拟 640 KiB）";
+  const abortCopy = uploadLastAbort ? formatAbortCleanupCopy(uploadLastAbort) : null;
+  const abortCleaned = abortCopy?.cleaned ?? false;
+  const fileLabelNodes: (Node | string)[] = selectedFile
+    ? [selectedFile.name]
+    : [
+        el("span", { text: "preview-sample-report.bin（模拟 " }),
+        el("span", { className: "byte-unit", text: "640 KiB" }),
+        el("span", { text: "）" }),
+      ];
   const statusTone = uploadLastAbort ? "error" : uploadCompletedClean ? "success" : "normal";
   const barFillClass =
     statusTone === "error"
@@ -1674,8 +1855,14 @@ function renderUploadStep(): HTMLElement {
           }),
         ]),
         badge(
-          uploadCompletedClean ? "check" : uploadLastAbort ? "alert" : "upload",
-          uploadCompletedClean ? "上传完成" : uploadLastAbort ? "已断流清理" : uploadBusy ? "分块传输中" : "就绪",
+          uploadCompletedClean ? "check" : uploadLastAbort ? (abortCleaned ? "check" : "alert") : "upload",
+          uploadCompletedClean
+            ? "上传完成"
+            : abortCopy
+              ? abortCopy.badgeLabel
+              : uploadBusy
+                ? "分块传输中"
+                : "就绪",
           uploadCompletedClean ? "success" : uploadLastAbort ? "danger" : uploadBusy ? "info" : "neutral",
           { "data-upload-state": transferState.status },
         ),
@@ -1690,7 +1877,7 @@ function renderUploadStep(): HTMLElement {
         el("div", { className: "upload-header" }, [
           el("span", { className: "upload-file-meta" }, [
             createIcon("file", 16),
-            el("span", { text: fileLabel }),
+            el("span", {}, fileLabelNodes),
           ]),
           el("span", {
             className: "metric-value",
@@ -1715,14 +1902,6 @@ function renderUploadStep(): HTMLElement {
         ),
         el("div", { className: "metrics-grid" }, [
           el("div", { className: "metric-cell" }, [
-            el("span", { className: "metric-label", text: "已写入字节" }),
-            el("span", {
-              className: "metric-value",
-              text: `${formatBytes(uploadBytesWritten)} / ${formatBytes(uploadTotalBytes)}`,
-              attrs: { "data-upload-bytes": "true" },
-            }),
-          ]),
-          el("div", { className: "metric-cell" }, [
             el("span", { className: "metric-label", text: "会话代次" }),
             el("span", {
               className: "metric-value",
@@ -1736,23 +1915,39 @@ function renderUploadStep(): HTMLElement {
               text: `${transferState.savedCount} / ${transferState.failedCount}`,
             }),
           ]),
+          el("div", { className: "metric-cell" }, [
+            el("span", { className: "metric-label", text: "已写入字节" }),
+            el(
+              "span",
+              {
+                className: "metric-value",
+                attrs: { "data-upload-bytes": "true" },
+              },
+              [
+                el("span", { className: "byte-unit", text: formatBytes(uploadBytesWritten) }),
+                " / ",
+                el("span", { className: "byte-unit", text: formatBytes(uploadTotalBytes) }),
+              ],
+            ),
+          ]),
         ]),
       ]),
-      uploadLastAbort
+      uploadLastAbort && abortCopy
         ? el(
             "div",
             {
               className: "callout callout--danger",
               attrs: {
                 role: "alert",
-                "data-abort-cleaned": uploadLastAbort.partCleaned ? "true" : "false",
+                "data-abort-cleaned": abortCleaned ? "true" : "false",
+                "data-raw-part-cleaned": uploadLastAbort.partCleaned ? "true" : "false",
                 "data-remaining-part-files": String(uploadLastAbort.remainingPartFiles),
               },
             },
             [
-              createIcon("check", 16),
+              createIcon(abortCleaned ? "check" : "alert", 16),
               el("span", {
-                text: `.part 临时文件已清理，绝不残留半成品（aborted=${String(uploadLastAbort.aborted)}，partCleaned=${String(uploadLastAbort.partCleaned)}，bytesWritten=${uploadLastAbort.bytesWritten}，remainingPartFiles=${uploadLastAbort.remainingPartFiles}）。`,
+                text: abortCopy.message,
               }),
             ],
           )
@@ -1773,7 +1968,11 @@ function renderUploadStep(): HTMLElement {
         abortBtn,
         el("label", { className: "file-picker-label", attrs: { for: "portal-file-input" } }, [
           createIcon("file", 16),
-          el("span", { text: `选择本地文件（≤${formatBytes(maxUploadBytes)}）` }),
+          el("span", {}, [
+            "选择本地文件（≤",
+            el("span", { className: "byte-unit", text: formatBytes(maxUploadBytes) }),
+            "）",
+          ]),
         ]),
         fileInput,
         resetBtn,
@@ -1993,6 +2192,7 @@ function renderSideRail(): HTMLElement {
     if (httpCompatMode) {
       httpCompatMode = false;
       window.sessionStorage.removeItem(HTTP_MODE_STORAGE_KEY);
+      clearAllToasts();
       showToast("已切回 HTTPS 安全模式", "success");
       renderApp();
       return;
@@ -2132,6 +2332,7 @@ function renderApp(): void {
     revertBtn.addEventListener("click", () => {
       httpCompatMode = false;
       window.sessionStorage.removeItem(HTTP_MODE_STORAGE_KEY);
+      clearAllToasts();
       showToast("已切回 HTTPS 安全模式", "success");
       renderApp();
     });

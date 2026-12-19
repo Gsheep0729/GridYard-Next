@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-material="glass" data-reduced-motion="false">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>GridYard 桌面壳 · 本地实时预览</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='6' fill='%230066CC'/%3E%3Cpath d='M7 9h10M7 15h10M9 7v10M15 7v10' stroke='%23FFFFFF' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/design/tokens.css" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#desktop-main">跳到主内容</a>
+    <div id="desktop-root"></div>
+    <div id="modal-root" aria-live="off"></div>
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+    <script type="importmap">
+      {
+        "imports": {
+          "@gy-kit/conn_tier_badge.js": "/kit/conn_tier_badge.js",
+          "@gy-kit/fingerprint_grid.js": "/kit/fingerprint_grid.js",
+          "@gy-kit/ime_guard.js": "/kit/ime_guard.js",
+          "@gy-kit/ipc_schemas.js": "/kit/ipc_schemas.js",
+          "@gy-kit/modal_sheet.js": "/kit/modal_sheet.js",
+          "@gy-kit/pin_input.js": "/kit/pin_input.js",
+          "@gy-kit/toast_queue.js": "/kit/toast_queue.js",
+          "@gy-kit/transfer_reducer.js": "/kit/transfer_reducer.js",
+          "@gy-kit/trust_state_view.js": "/kit/trust_state_view.js"
+        }
+      }
+    </script>
+    <script type="module" src="./dist/desktop.js"></script>
+  </body>
+</html>

@@ -25,7 +25,7 @@ body {
   min-height: 100dvh;
   background-color: var(--gy-bg-canvas);
   color: var(--gy-text-primary);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 button,
@@ -236,7 +236,7 @@ textarea {
   display: flex;
   align-items: flex-start;
   gap: var(--gy-space-2);
-  padding: var(--gy-space-3) var(--gy-space-4);
+  padding: var(--gy-space-2) var(--gy-space-4);
   border-radius: var(--gy-radius-md);
   background-color: var(--gy-surface-muted);
   border: 1px solid var(--gy-border-subtle);
@@ -770,6 +770,7 @@ textarea {
   font-weight: var(--gy-weight-bold);
   color: var(--gy-status-danger-text);
   font-variant-numeric: tabular-nums lining-nums;
+  white-space: nowrap;
 }
 
 .lock-copy {
@@ -876,6 +877,10 @@ textarea {
   color: var(--gy-text-primary);
 }
 
+.byte-unit {
+  white-space: nowrap;
+}
+
 .file-picker-label {
   display: inline-flex;
   align-items: center;
@@ -969,14 +974,23 @@ textarea {
   color: var(--gy-status-server-relay-text);
 }
 
+.step-panel[data-step="ws"] {
+  gap: var(--gy-space-3);
+  padding-block: var(--gy-space-4);
+}
+
+.step-panel[data-step="ws"] .callout {
+  padding: var(--gy-space-2) var(--gy-space-3);
+}
+
 .chat-log {
   display: flex;
   flex-direction: column;
   gap: var(--gy-space-2);
-  min-height: 120px;
-  max-height: 240px;
+  min-height: 76px;
+  max-height: 152px;
   overflow-y: auto;
-  padding: var(--gy-space-3);
+  padding: var(--gy-space-2) var(--gy-space-3);
   border-radius: var(--gy-radius-md);
   background-color: var(--gy-surface-muted);
   border: 1px solid var(--gy-border-subtle);
@@ -1007,8 +1021,8 @@ textarea {
 
 .chat-textarea {
   width: 100%;
-  min-height: 88px;
-  padding: var(--gy-space-3);
+  min-height: 60px;
+  padding: var(--gy-space-2) var(--gy-space-3);
   border-radius: var(--gy-input-radius);
   border: 1px solid var(--gy-input-border);
   background-color: var(--gy-input-bg);
@@ -1210,6 +1224,10 @@ textarea {
   .metrics-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .metrics-grid .metric-cell:nth-child(3) {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 600px) {
@@ -1239,6 +1257,7 @@ textarea {
 
   .step-tablist {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-block: var(--gy-space-2);
   }
 
   .step-tab {
