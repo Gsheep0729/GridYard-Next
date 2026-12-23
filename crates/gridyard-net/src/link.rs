@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::poll_fn;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::{
@@ -31,6 +32,16 @@ use crate::tls::TransportStream;
 pub(crate) const MAX_STREAMS: usize = 64;
 /// 单条出站流的待写帧队列深度（数据流上即「在途块数」）。
 pub(crate) const STREAM_WRITE_QUEUE: usize = 2;
+/// `DisconnectPeer` 优雅 flush / `yamux::Connection::poll_close` 的总超时上限。
+pub(crate) const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// 优雅关闭句柄：触发后停止接纳新流、排空已有写任务并有界执行 `yamux::Connection::poll_close`。
+pub(crate) struct GracefulCloseHandle {
+    /// 触发优雅排空与关闭。
+    pub(crate) trigger: CancellationToken,
+    /// `yamux` 驱动完成排空与 `poll_close`（或超时/取消）后收到回执。
+    pub(crate) done: oneshot::Receiver<()>,
+}
 
 /// 一帧待写字节（帧头在写出任务内按协商版本编码）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,7 +151,7 @@ fn conn_error(error: &yamux::ConnectionError) -> NetError {
     }
 }
 
-/// 启动 `yamux` 驱动任务，返回开口句柄；入站流经 `inbound_tx` 交给连接级闸门。
+/// 启动 `yamux` 驱动任务，返回开口句柄与有界优雅关闭句柄；入站流经 `inbound_tx` 交给连接级闸门。
 pub(crate) fn spawn_yamux<T: TransportStream>(
     stream: T,
     mode: yamux::Mode,
@@ -148,8 +159,13 @@ pub(crate) fn spawn_yamux<T: TransportStream>(
     tracker: Arc<TaskOwner>,
     inbound_tx: mpsc::Sender<yamux::Stream>,
     tap: crate::tap::TapContext,
-) -> LinkOpener {
+) -> (LinkOpener, GracefulCloseHandle) {
     let (open_tx, open_rx) = mpsc::channel::<OpenRequest>(MAX_STREAMS.min(16));
+    let graceful = CancellationToken::new();
+    let driver_graceful = graceful.clone();
+    let (done_tx, done_rx) = oneshot::channel();
+    let (writers_tx, mut writers_rx) = mpsc::channel::<()>(1);
+    let mut writers_guard = Some(writers_tx);
     let writer_tap = tap.clone();
     let mut config = yamux::Config::default();
     config
@@ -163,29 +179,53 @@ pub(crate) fn spawn_yamux<T: TransportStream>(
         let mut open_rx = open_rx;
         enum Step {
             Cancelled,
+            Graceful,
             Open(Option<OpenRequest>),
             Inbound(Option<Result<yamux::Stream, yamux::ConnectionError>>),
         }
+        let mut graceful_close = false;
         loop {
             let step = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => Step::Cancelled,
+                _ = driver_graceful.cancelled() => Step::Graceful,
                 request = open_rx.recv() => Step::Open(request),
                 inbound = poll_fn(|cx| connection.poll_next_inbound(cx)) => Step::Inbound(inbound),
             };
             match step {
                 Step::Cancelled => break,
+                Step::Graceful => {
+                    graceful_close = true;
+                    break;
+                }
                 Step::Open(None) => break,
                 Step::Open(Some(request)) => {
                     let ver = request.header.ver;
                     let opened = tokio::select! {
                         biased;
                         _ = cancel.cancelled() => break,
+                        _ = driver_graceful.cancelled() => {
+                            let _ = request.reply.send(Err(NetError::new(
+                                gridyard_proto::error_code::ErrorCode::PeerDisconnected,
+                                "yamux_closing",
+                            )));
+                            graceful_close = true;
+                            break;
+                        }
                         opened = poll_fn(|cx| connection.poll_new_outbound(cx)) => opened,
                     };
                     match opened {
                         Ok(yamux_stream) => {
-                            driver_tracker.spawn(stream_writer(yamux_stream, request.header, ver, request.frames, writer_cancel.clone(), writer_tap.clone()));
+                            let writer_done_guard = writers_guard.clone();
+                            driver_tracker.spawn(stream_writer(
+                                yamux_stream,
+                                request.header,
+                                ver,
+                                request.frames,
+                                writer_cancel.clone(),
+                                writer_tap.clone(),
+                                writer_done_guard,
+                            ));
                             let _ = request.reply.send(Ok(()));
                         }
                         Err(e) => {
@@ -197,8 +237,22 @@ pub(crate) fn spawn_yamux<T: TransportStream>(
                 Step::Inbound(Some(Ok(yamux_stream))) => {
                     tokio::select! {
                         biased;
-                        _ = cancel.cancelled() => break,
-                        result = inbound_tx.send(yamux_stream) => if result.is_err() { break; },
+                        _ = cancel.cancelled() => {
+                            drop(yamux_stream);
+                            break;
+                        }
+                        _ = driver_graceful.cancelled() => {
+                            drop(yamux_stream);
+                            graceful_close = true;
+                            break;
+                        }
+                        permit = inbound_tx.reserve() => match permit {
+                            Ok(permit) => permit.send(yamux_stream),
+                            Err(_) => {
+                                drop(yamux_stream);
+                                break;
+                            }
+                        },
                     }
                 }
                 Step::Inbound(Some(Err(e))) => {
@@ -208,9 +262,52 @@ pub(crate) fn spawn_yamux<T: TransportStream>(
                 Step::Inbound(None) => break,
             }
         }
+        if graceful_close && !cancel.is_cancelled() {
+            // 停止接收新开口请求，等待已有流写完并 flush/shutdown 后执行有界 poll_close。
+            drop(open_rx);
+            let _ = writers_guard.take();
+            let drain_deadline = tokio::time::sleep(GRACEFUL_CLOSE_TIMEOUT);
+            tokio::pin!(drain_deadline);
+            let mut writers_open = true;
+            while writers_open {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {
+                        drop(connection);
+                        let _ = done_tx.send(());
+                        return;
+                    }
+                    _ = &mut drain_deadline => break,
+                    done = writers_rx.recv() => {
+                        if done.is_none() {
+                            writers_open = false;
+                        }
+                    }
+                    inbound = poll_fn(|cx| connection.poll_next_inbound(cx)) => {
+                        match inbound {
+                            Some(Ok(yamux_stream)) => drop(yamux_stream),
+                            Some(Err(_)) | None => break,
+                        }
+                    }
+                }
+            }
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {},
+                _ = &mut drain_deadline => {},
+                _ = poll_fn(|cx| connection.poll_close(cx)) => {},
+            }
+        }
         drop(connection);
+        let _ = done_tx.send(());
     });
-    LinkOpener { open_tx }
+    (
+        LinkOpener { open_tx },
+        GracefulCloseHandle {
+            trigger: graceful,
+            done: done_rx,
+        },
+    )
 }
 
 /// 出站流写出任务：先写流头，再逐帧写出；随连接取消而确定性拆除。
@@ -221,6 +318,7 @@ async fn stream_writer(
     mut frames: mpsc::Receiver<WriteRequest>,
     cancel: CancellationToken,
     tap: crate::tap::TapContext,
+    _done_guard: Option<mpsc::Sender<()>>,
 ) {
     #[cfg(any(test, feature = "audit-guard"))]
     let is_data_stream = matches!(
@@ -291,7 +389,10 @@ async fn stream_writer(
     tokio::select! {
         biased;
         _ = cancel.cancelled() => {},
-        _ = io.shutdown() => {},
+        _ = async {
+            let _ = io.flush().await;
+            let _ = io.shutdown().await;
+        } => {},
     }
 }
 
@@ -549,7 +650,7 @@ mod write_ack_tests {
         let cancel = CancellationToken::new();
         let peer = PeerId::from_bytes([0x11; 32]);
 
-        let opener = spawn_yamux(
+        let (opener, _graceful) = spawn_yamux(
             DuplexTransport { io: client_io },
             yamux::Mode::Client,
             cancel.clone(),
@@ -600,6 +701,119 @@ mod write_ack_tests {
             drop(writer);
         }
 
+        cancel.cancel();
+        let _ = owner.drain(Duration::from_secs(2)).await;
+    }
+
+    #[tokio::test]
+    async fn graceful_close_flushes_confirmed_frame_to_peer_and_bounds_stalled_peer() {
+        use tokio::io::AsyncReadExt;
+        use tokio_util::compat::{FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
+
+        // 1) 正常对端：send_confirmed 后立刻触发 graceful close，对端须完整读到流头与帧载荷。
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let owner = Arc::new(TaskOwner::new());
+        let (inbound_tx, _inbound_rx) = mpsc::channel(8);
+        let cancel = CancellationToken::new();
+        let peer = PeerId::from_bytes([0x11; 32]);
+        let (opener, graceful) = spawn_yamux(
+            DuplexTransport { io: client_io },
+            yamux::Mode::Client,
+            cancel.clone(),
+            Arc::clone(&owner),
+            inbound_tx,
+            TapContext {
+                tap: None,
+                peer,
+                tier: LinkTier::Tier0Direct,
+            },
+        );
+
+        let reader_task = tokio::spawn(async move {
+            let mut conn = yamux::Connection::new(
+                DuplexTransport { io: server_io }.compat(),
+                yamux::Config::default(),
+                yamux::Mode::Server,
+            );
+            let mut stream = std::future::poll_fn(|cx| conn.poll_next_inbound(cx))
+                .await
+                .expect("expected inbound stream")
+                .expect("inbound stream ok")
+                .compat();
+            let mut buf = Vec::new();
+            let driver = async {
+                while let Some(res) = std::future::poll_fn(|cx| conn.poll_next_inbound(cx)).await {
+                    if res.is_err() {
+                        break;
+                    }
+                }
+            };
+            tokio::select! {
+                _ = stream.read_to_end(&mut buf) => {},
+                _ = driver => {},
+            }
+            buf
+        });
+
+        let payload = b"{\"final\":\"must-arrive\"}".to_vec();
+        let header = StreamHeader::connection(PROTO_VER_1_0, StreamKind::Control, 1);
+        let writer = opener.open(header).await.expect("open control stream");
+        writer
+            .send_confirmed(OutFrame {
+                msg_type: MsgType::RelayInvite,
+                flags: 0,
+                payload: payload.clone(),
+            })
+            .await
+            .expect("confirmed write");
+        drop(writer);
+        graceful.trigger.cancel();
+        tokio::time::timeout(Duration::from_secs(2), graceful.done)
+            .await
+            .expect("graceful close finishes cleanly")
+            .expect("graceful done sender alive");
+        cancel.cancel();
+
+        let received = tokio::time::timeout(Duration::from_secs(2), reader_task)
+            .await
+            .expect("reader finishes")
+            .expect("reader joins");
+        assert!(
+            received
+                .windows(payload.len())
+                .any(|w| w == payload.as_slice()),
+            "peer must receive the confirmed frame before EOF (received {} bytes)",
+            received.len()
+        );
+        let _ = owner.drain(Duration::from_secs(2)).await;
+
+        // 2) 卡死对端（满缓冲不读）：优雅关闭须在有界超时内返回，绝不无界阻塞。
+        let (client_io, _stalled_server) = tokio::io::duplex(64);
+        let owner = Arc::new(TaskOwner::new());
+        let (inbound_tx, _inbound_rx) = mpsc::channel(8);
+        let cancel = CancellationToken::new();
+        let (_opener, graceful) = spawn_yamux(
+            DuplexTransport { io: client_io },
+            yamux::Mode::Client,
+            cancel.clone(),
+            Arc::clone(&owner),
+            inbound_tx,
+            TapContext {
+                tap: None,
+                peer,
+                tier: LinkTier::Tier0Direct,
+            },
+        );
+        let started = std::time::Instant::now();
+        graceful.trigger.cancel();
+        tokio::time::timeout(
+            super::GRACEFUL_CLOSE_TIMEOUT + Duration::from_secs(1),
+            graceful.done,
+        )
+        .await
+        .expect("stalled graceful close must stay bounded")
+        .expect("graceful done sender alive");
+        assert!(started.elapsed() < super::GRACEFUL_CLOSE_TIMEOUT + Duration::from_secs(1));
         cancel.cancel();
         let _ = owner.drain(Duration::from_secs(2)).await;
     }

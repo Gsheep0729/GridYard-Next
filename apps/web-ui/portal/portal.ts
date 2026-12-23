@@ -1,0 +1,1724 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Zero-framework strict TypeScript LAN Web Portal client (WP-08).
+// All path validation, ticket/PIN adjudication, lockouts, and atomic publish happen in Rust.
+
+import { resolveErrorCatalogEntry } from "../shared/error_catalog.js";
+import { isValidFingerprintHex } from "../shared/fingerprint_grid.js";
+import {
+  encodeUploadFileName,
+  formatBytes,
+  formatCountdownMs,
+  formatFingerprintMatrix,
+  ratioFromDecimalStrings,
+} from "../shared/format.js";
+import { PIN_LENGTH, PIN_LOCK_DURATION_MS } from "../shared/pin_input.js";
+import {
+  portalBootSchema,
+  portalErrorBodySchema,
+  portalMiniWsEventSchema,
+  portalPinInputSchema,
+  portalPinSuccessSchema,
+  portalUploadSuccessSchema,
+  type PortalBoot,
+  type PortalErrorBody,
+  type PortalMiniWsEvent,
+} from "../shared/schemas_mini.js";
+import { setSlotIcon, type IconName } from "./icons.js";
+
+const MAX_UPLOAD_BYTES_HINT = 4_000_000_000;
+const WS_SUBPROTOCOL = "gridyard-portal.v1";
+const WS_TOKEN_PREFIX = "gridyard-portal-token.v1.";
+const WS_HEARTBEAT_MS = 60_000;
+const WS_MAX_RECONNECT_ATTEMPTS = 6;
+const WS_BASE_RECONNECT_MS = 1_000;
+const WS_MAX_RECONNECT_MS = 15_000;
+
+const TOKEN_KEY = "gridyard.portal.token.v1";
+const VERIFIED_FP_KEY = "gridyard.portal.verified.fp.v1";
+const VERIFIED_FIRST16_KEY = "gridyard.portal.verified.first16.v1";
+const VERIFIED_LAST16_KEY = "gridyard.portal.verified.last16.v1";
+const LOCK_UNTIL_KEY = "gridyard.portal.pin_locked_until_ms.v1";
+
+const HEX16_RE = /^[0-9a-f]{16}$/;
+const BANNED_SAFETY_RE = /\u5b89\u5168/g;
+const PORTAL_ERROR_OVERRIDES: Readonly<Record<string, string>> = {
+  HostOriginForbidden403: "请求来源未通过本地来源校验，已拒绝访问。",
+  UnsafePath: "文件名不合规，已拒收。",
+  DiskPublishUnsupportedFs: "当前接收目录不支持无覆盖原子写入，已阻止保存。",
+  ProtocolViolation: "传输数据不符合协议规则，连接已关闭。",
+};
+
+type VerifyState = "unverified" | "verified" | "mismatch";
+type PortalMode = "https" | "http_compat" | "preview";
+
+interface StorageLike {
+  get(key: string): string | null;
+  set(key: string, value: string): void;
+  remove(key: string): void;
+}
+
+interface PortalState {
+  mode: PortalMode;
+  boot: PortalBoot | null;
+  verifyState: VerifyState;
+  verifiedFirst16: string | null;
+  verifiedLast16: string | null;
+  token: string | null;
+  lockedUntilMs: number | null;
+  compatExpiresAtMs: number | null;
+  compatPort: string | null;
+  idleTimeoutMs: string;
+  absoluteTimeoutMs: string;
+  pinSubmitting: boolean;
+  selectedFile: File | null;
+  activeXhr: XMLHttpRequest | null;
+  socket: WebSocket | null;
+  heartbeatTimer: ReturnType<typeof setInterval> | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  reconnectAttempts: number;
+  lockTimer: ReturnType<typeof setInterval> | null;
+  compatTimer: ReturnType<typeof setInterval> | null;
+  serverStopping: boolean;
+  restorePending: boolean;
+  certChangedAlert: boolean;
+}
+
+function makeStorage(getter: () => Storage | undefined): StorageLike {
+  return {
+    get(key: string): string | null {
+      try {
+        return getter()?.getItem(key) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    set(key: string, value: string): void {
+      try {
+        getter()?.setItem(key, value);
+      } catch {
+        // Ignore restricted storage errors (e.g., private browsing modes).
+      }
+    },
+    remove(key: string): void {
+      try {
+        getter()?.removeItem(key);
+      } catch {
+        // Ignore restricted storage errors.
+      }
+    },
+  };
+}
+
+const sessionStore = makeStorage(() => window.sessionStorage);
+const localStore = makeStorage(() => window.localStorage);
+
+function byId<T extends HTMLElement>(id: string): T | null {
+  const node = document.getElementById(id);
+  return node instanceof HTMLElement ? (node as T) : null;
+}
+
+function byIdInput(id: string): HTMLInputElement | null {
+  const node = document.getElementById(id);
+  return node instanceof HTMLInputElement ? node : null;
+}
+
+function byIdButton(id: string): HTMLButtonElement | null {
+  const node = document.getElementById(id);
+  return node instanceof HTMLButtonElement ? node : null;
+}
+
+function setText(id: string, text: string): void {
+  const el = byId(id);
+  if (el) {
+    el.textContent = text;
+  }
+}
+
+function setHidden(id: string, hidden: boolean): void {
+  const el = byId(id);
+  if (el) {
+    el.hidden = hidden;
+  }
+}
+
+function setDisabled(el: HTMLInputElement | HTMLButtonElement | null, disabled: boolean): void {
+  if (!el) {
+    return;
+  }
+  el.disabled = disabled;
+  el.setAttribute("aria-disabled", disabled ? "true" : "false");
+}
+
+function scrubCopy(raw: string): string {
+  return raw.replace(BANNED_SAFETY_RE, "校验");
+}
+
+function getLocalizedErrorMessage(errorCode: string | undefined, fallback: string): string {
+  if (errorCode) {
+    const override = PORTAL_ERROR_OVERRIDES[errorCode];
+    if (override) {
+      return override;
+    }
+    const entry = resolveErrorCatalogEntry(errorCode);
+    if (entry?.zhMessage) {
+      return scrubCopy(entry.zhMessage);
+    }
+  }
+  return scrubCopy(fallback);
+}
+
+function parseErrorBody(raw: unknown): PortalErrorBody | null {
+  const parsed = portalErrorBodySchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+function normalizeHexSegment(raw: string): string {
+  return raw.replace(/[\s:-]+/g, "").toLowerCase();
+}
+
+function sanitizeDigits(raw: string): string {
+  return raw.replace(/[^0-9]/g, "");
+}
+
+function parseDecimalMs(raw: string | undefined): number | null {
+  if (!raw || !/^(?:0|[1-9][0-9]{0,19})$/.test(raw)) {
+    return null;
+  }
+  try {
+    const ms = Number(BigInt(raw));
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatLocalClock(unixMs: number): string {
+  const date = new Date(unixMs);
+  if (!Number.isFinite(date.getTime())) {
+    return "--:--:--";
+  }
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}:${String(date.getSeconds()).padStart(2, "0")}`;
+}
+
+function formatMinutesLabel(msRaw: string): string {
+  const ms = parseDecimalMs(msRaw);
+  if (ms === null) {
+    return "-";
+  }
+  if (ms >= 3_600_000) {
+    const hours = Math.round(ms / 3_600_000);
+    return `${hours} 小时`;
+  }
+  const mins = Math.max(1, Math.round(ms / 60_000));
+  return `${mins} 分钟`;
+}
+
+function safeHttpsUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function isIconName(value: string): value is IconName {
+  return (
+    value === "monitor" ||
+    value === "brand" ||
+    value === "alert" ||
+    value === "info" ||
+    value === "shield-alert" ||
+    value === "shield-off" ||
+    value === "shield-check" ||
+    value === "lock" ||
+    value === "refresh" ||
+    value === "copy" ||
+    value === "upload" ||
+    value === "check"
+  );
+}
+
+function hydrateStaticIcons(): void {
+  document.querySelectorAll<HTMLElement>("[data-icon]").forEach((slot) => {
+    const iconName = slot.dataset.icon;
+    if (!iconName || !isIconName(iconName)) {
+      return;
+    }
+    const rawSize = Number(slot.dataset.iconSize ?? "18");
+    const size = Number.isFinite(rawSize) && rawSize > 0 ? rawSize : 18;
+    setSlotIcon(slot, iconName, size);
+  });
+}
+
+function readPersistedLockUntilMs(nowMs: number): number | null {
+  const candidates = [localStore.get(LOCK_UNTIL_KEY), sessionStore.get(LOCK_UNTIL_KEY)];
+  let latest: number | null = null;
+  for (const raw of candidates) {
+    if (!raw) {
+      continue;
+    }
+    const trimmed = raw.trim();
+    if (!/^[0-9]+$/.test(trimmed)) {
+      continue;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed <= nowMs) {
+      continue;
+    }
+    const bounded = Math.min(parsed, nowMs + PIN_LOCK_DURATION_MS + 10_000);
+    if (latest === null || bounded > latest) {
+      latest = bounded;
+    }
+  }
+  if (latest === null) {
+    localStore.remove(LOCK_UNTIL_KEY);
+    sessionStore.remove(LOCK_UNTIL_KEY);
+  }
+  return latest;
+}
+
+function persistLockUntilMs(untilMs: number): void {
+  const raw = String(Math.ceil(untilMs));
+  localStore.set(LOCK_UNTIL_KEY, raw);
+  sessionStore.set(LOCK_UNTIL_KEY, raw);
+}
+
+function clearPersistedLock(): void {
+  localStore.remove(LOCK_UNTIL_KEY);
+  sessionStore.remove(LOCK_UNTIL_KEY);
+}
+
+function clearPersistedVerification(): void {
+  sessionStore.remove(VERIFIED_FP_KEY);
+  sessionStore.remove(VERIFIED_FIRST16_KEY);
+  sessionStore.remove(VERIFIED_LAST16_KEY);
+}
+
+function persistVerification(fingerprint: string, first16: string, last16: string): void {
+  sessionStore.set(VERIFIED_FP_KEY, fingerprint);
+  sessionStore.set(VERIFIED_FIRST16_KEY, first16);
+  sessionStore.set(VERIFIED_LAST16_KEY, last16);
+}
+
+function parseBootConfig(): { mode: PortalMode; boot: PortalBoot | null; parseError: string | null } {
+  const bootEl = byId("gy-boot");
+  const raw = bootEl?.textContent?.trim() ?? "";
+  if (raw.length === 0 || raw === "__BOOT__") {
+    return { mode: "preview", boot: null, parseError: null };
+  }
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(raw);
+  } catch {
+    return {
+      mode: "preview",
+      boot: null,
+      parseError: "启动参数解析失败，请重新从桌面端打开门户链接。",
+    };
+  }
+  const normalized: Record<string, unknown> =
+    typeof parsedJson === "object" && parsedJson !== null && !Array.isArray(parsedJson)
+      ? { ...(parsedJson as Record<string, unknown>) }
+      : {};
+  if (normalized.mode === "http") {
+    normalized.mode = "http_compat";
+  }
+  const result = portalBootSchema.safeParse(normalized);
+  if (!result.success) {
+    return {
+      mode: "preview",
+      boot: null,
+      parseError: "启动参数未通过格式校验，请重新从桌面端打开门户链接。",
+    };
+  }
+  const boot = result.data;
+  const resolvedMode: PortalMode = boot.mode === "https" ? "https" : "http_compat";
+  return { mode: resolvedMode, boot, parseError: null };
+}
+
+function getBootFingerprintParts(boot: PortalBoot | null): {
+  fingerprint: string | null;
+  first16: string | null;
+  last16: string | null;
+} {
+  if (!boot?.fingerprint || !isValidFingerprintHex(boot.fingerprint)) {
+    return { fingerprint: null, first16: null, last16: null };
+  }
+  const fp = boot.fingerprint;
+  const first16 = boot.first16 && HEX16_RE.test(boot.first16) ? boot.first16 : fp.slice(0, 16);
+  const last16 = boot.last16 && HEX16_RE.test(boot.last16) ? boot.last16 : fp.slice(48, 64);
+  return { fingerprint: fp, first16, last16 };
+}
+
+function createInitialState(): PortalState {
+  const { mode, boot, parseError } = parseBootConfig();
+  const state: PortalState = {
+    mode,
+    boot,
+    verifyState: "unverified",
+    verifiedFirst16: null,
+    verifiedLast16: null,
+    token: sessionStore.get(TOKEN_KEY),
+    lockedUntilMs: readPersistedLockUntilMs(Date.now()),
+    compatExpiresAtMs: parseDecimalMs(boot?.compatExpiresAtMs),
+    compatPort: null,
+    idleTimeoutMs: boot?.idleTimeoutMs ?? "900000",
+    absoluteTimeoutMs: "43200000",
+    pinSubmitting: false,
+    selectedFile: null,
+    activeXhr: null,
+    socket: null,
+    heartbeatTimer: null,
+    reconnectTimer: null,
+    reconnectAttempts: 0,
+    lockTimer: null,
+    compatTimer: null,
+    serverStopping: false,
+    restorePending: false,
+    certChangedAlert: false,
+  };
+
+  if (parseError) {
+    setText("preview-title", "门户启动参数异常");
+    setText("preview-text", parseError);
+    setHidden("preview-banner", false);
+  } else if (mode === "preview") {
+    setHidden("preview-banner", false);
+  }
+
+  return state;
+}
+
+const state = createInitialState();
+
+function getPinInputs(): HTMLInputElement[] {
+  const list: HTMLInputElement[] = [];
+  for (let i = 0; i < PIN_LENGTH; i += 1) {
+    const input = byIdInput(`pin-${i}`);
+    if (input) {
+      list.push(input);
+    }
+  }
+  return list;
+}
+
+function isPinLocked(nowMs = Date.now()): boolean {
+  return state.lockedUntilMs !== null && state.lockedUntilMs > nowMs;
+}
+
+function clearServerCompatSlot(): void {
+  const slot = byId("server-compat-slot");
+  if (!slot) {
+    return;
+  }
+  // Strip raw __COMPAT_BAR__ template token and hide legacy injected aside (which may contain a loopback-only button).
+  slot.replaceChildren();
+  slot.hidden = true;
+}
+
+function renderBadge(): void {
+  const badge = byId("badge");
+  const iconSlot = byId("badge-icon");
+  const textEl = byId("badge-text");
+  if (!badge || !textEl) {
+    return;
+  }
+  let className = "gy-badge gy-badge-unverified";
+  let label = "加密·未核验";
+  let icon: IconName = "shield-alert";
+
+  if (state.mode === "preview") {
+    className = "gy-badge";
+    label = "等待服务端状态";
+    icon = "info";
+  } else if (state.verifyState === "mismatch") {
+    className = "gy-badge gy-badge-mismatch";
+    label = "校验不一致";
+    icon = "shield-off";
+  } else if (state.mode === "http_compat") {
+    className = "gy-badge gy-badge-plaintext";
+    label = "明文 HTTP · 未加密";
+    icon = "alert";
+  } else if (state.verifyState === "verified") {
+    className = "gy-badge gy-badge-verified";
+    label = "已核验";
+    icon = "shield-check";
+  }
+
+  badge.className = className;
+  textEl.textContent = label;
+  setSlotIcon(iconSlot, icon, 15);
+}
+
+function renderFingerprintGrid(): void {
+  const container = byId("fingerprint");
+  if (!container) {
+    return;
+  }
+  const { fingerprint } = getBootFingerprintParts(state.boot);
+  container.replaceChildren();
+  if (!fingerprint) {
+    const p = document.createElement("p");
+    p.className = "gy-fp-placeholder";
+    p.textContent =
+      state.mode === "preview"
+        ? "等待服务端注入完整 64 位 SHA-256 指纹"
+        : "当前模式未提供 HTTPS 证书指纹";
+    container.appendChild(p);
+    return;
+  }
+  const matrix = formatFingerprintMatrix(fingerprint);
+  for (const row of matrix) {
+    const rowEl = document.createElement("div");
+    rowEl.className = "gy-fp-row";
+    for (const cell of row) {
+      const span = document.createElement("span");
+      span.className =
+        cell.highlight === "first16"
+          ? "gy-fp-cell gy-fp-first"
+          : cell.highlight === "last16"
+            ? "gy-fp-cell gy-fp-last"
+            : "gy-fp-cell";
+      span.textContent = cell.text;
+      rowEl.appendChild(span);
+    }
+    container.appendChild(rowEl);
+  }
+}
+
+function renderCompatHttpsLinks(): void {
+  const container = byId("compat-https-links");
+  if (!container) {
+    return;
+  }
+  container.replaceChildren();
+  const urls = state.boot?.httpsUrls ?? [];
+  let added = 0;
+  for (const rawUrl of urls) {
+    const safeUrl = safeHttpsUrl(rawUrl);
+    if (!safeUrl) {
+      continue;
+    }
+    const link = document.createElement("a");
+    link.className = "gy-link-btn";
+    link.href = safeUrl;
+    link.rel = "noopener noreferrer";
+    const iconSlot = document.createElement("span");
+    iconSlot.className = "gy-icon-slot";
+    setSlotIcon(iconSlot, "shield-check", 16);
+    const label = document.createElement("span");
+    label.textContent = `前往 HTTPS 地址：${safeUrl}`;
+    link.append(iconSlot, label);
+    container.appendChild(link);
+    added += 1;
+  }
+  container.hidden = added === 0;
+}
+
+function stopCompatTimer(): void {
+  if (state.compatTimer !== null) {
+    clearInterval(state.compatTimer);
+    state.compatTimer = null;
+  }
+}
+
+function updateCompatCountdown(): void {
+  if (state.compatExpiresAtMs === null) {
+    setHidden("compat-countdown-line", true);
+    stopCompatTimer();
+    return;
+  }
+  const remaining = state.compatExpiresAtMs - Date.now();
+  setHidden("compat-countdown-line", false);
+  setText("compat-port", state.compatPort || location.port || "-");
+  setText("compat-countdown", formatCountdownMs(remaining));
+  if (remaining <= 0) {
+    stopCompatTimer();
+    if (state.mode === "http_compat") {
+      setText("compat-countdown", "0s");
+    } else {
+      setHidden("compat-banner", true);
+    }
+  }
+}
+
+function showCompatBanner(port: string | null, expiresAtMs: number | null): void {
+  state.compatPort = port;
+  state.compatExpiresAtMs = expiresAtMs;
+  renderCompatHttpsLinks();
+  setHidden("compat-banner", false);
+  stopCompatTimer();
+  updateCompatCountdown();
+  if (expiresAtMs !== null && expiresAtMs > Date.now()) {
+    state.compatTimer = setInterval(updateCompatCountdown, 1_000);
+  }
+}
+
+function hideCompatBanner(): void {
+  stopCompatTimer();
+  state.compatExpiresAtMs = null;
+  state.compatPort = null;
+  setHidden("compat-banner", true);
+}
+
+function stopLockTimer(): void {
+  if (state.lockTimer !== null) {
+    clearInterval(state.lockTimer);
+    state.lockTimer = null;
+  }
+}
+
+function updateLockCountdown(): void {
+  if (state.lockedUntilMs === null) {
+    stopLockTimer();
+    setHidden("lock-banner", true);
+    return;
+  }
+  const remaining = state.lockedUntilMs - Date.now();
+  if (remaining <= 0) {
+    clearPinLock();
+    return;
+  }
+  setHidden("lock-banner", false);
+  setText("lock-countdown", formatCountdownMs(remaining));
+  setText("lock-until", formatLocalClock(state.lockedUntilMs));
+}
+
+function applyPinLock(untilMs: number): void {
+  const safeUntil = Math.max(untilMs, Date.now() + 1_000);
+  state.lockedUntilMs = safeUntil;
+  persistLockUntilMs(safeUntil);
+  clearSession("PIN 连续错误 5 次，已锁定 60 秒并作废当前令牌。");
+  clearPinInputs();
+  stopLockTimer();
+  updateLockCountdown();
+  state.lockTimer = setInterval(updateLockCountdown, 1_000);
+  renderControls();
+}
+
+function clearPinLock(): void {
+  stopLockTimer();
+  state.lockedUntilMs = null;
+  clearPersistedLock();
+  setHidden("lock-banner", true);
+  renderControls();
+}
+
+function renderSessionMeta(): void {
+  const verifyLabel = byId("session-verify-label");
+  if (verifyLabel) {
+    if (state.mode === "http_compat") {
+      verifyLabel.className = "gy-meta-chip gy-meta-chip-warn";
+      verifyLabel.textContent = "明文 HTTP · 未加密";
+    } else if (state.verifyState === "verified") {
+      verifyLabel.className = "gy-meta-chip gy-meta-chip-ok";
+      verifyLabel.textContent = "指纹已核验";
+    } else {
+      verifyLabel.className = "gy-meta-chip gy-meta-chip-warn";
+      verifyLabel.textContent = "加密·未核验";
+    }
+  }
+  setText("session-idle-label", `闲置上限 ${formatMinutesLabel(state.idleTimeoutMs)}`);
+  setText("session-abs-label", `最长 ${formatMinutesLabel(state.absoluteTimeoutMs)}`);
+}
+
+function setWsStatus(text: string, tone: "neutral" | "ok" | "warn" = "neutral"): void {
+  const el = byId("ws-status");
+  if (!el) {
+    return;
+  }
+  el.textContent = text;
+  el.className =
+    tone === "ok"
+      ? "gy-meta-chip gy-meta-chip-ok"
+      : tone === "warn"
+        ? "gy-meta-chip gy-meta-chip-warn"
+        : "gy-meta-chip";
+}
+
+function renderControls(): void {
+  const preview = state.mode === "preview";
+  const mismatch = state.verifyState === "mismatch";
+  const locked = isPinLocked();
+  const stopBlocked = state.serverStopping;
+
+  const verifySection = byId("verify");
+  if (verifySection) {
+    verifySection.hidden = state.mode === "http_compat";
+  }
+  const verifyLocked = preview || mismatch || state.mode !== "https";
+  setDisabled(byIdInput("fp-first"), verifyLocked);
+  setDisabled(byIdInput("fp-last"), verifyLocked);
+  setDisabled(byIdButton("verify-btn"), verifyLocked);
+  setDisabled(byIdButton("copy-fp-btn"), !getBootFingerprintParts(state.boot).fingerprint);
+  const clearVerifyBtn = byIdButton("verify-clear-btn");
+  if (clearVerifyBtn) {
+    clearVerifyBtn.hidden = state.verifyState !== "verified" || mismatch || state.mode !== "https";
+    setDisabled(clearVerifyBtn, verifyLocked);
+  }
+
+  const pinBlocked = preview || mismatch || locked || stopBlocked || state.pinSubmitting;
+  for (const input of getPinInputs()) {
+    setDisabled(input, pinBlocked);
+  }
+  setDisabled(byIdButton("pin-btn"), pinBlocked);
+
+  const canShowUpload = !preview && !mismatch && state.token !== null && !locked && !state.restorePending;
+  setHidden("upload-panel", !canShowUpload);
+
+  const uploadBusy = state.activeXhr !== null;
+  const uploadBlocked = preview || mismatch || locked || stopBlocked || state.token === null;
+  const fileInput = byIdInput("file");
+  setDisabled(fileInput, uploadBlocked || uploadBusy);
+  const dropzone = byId("dropzone");
+  if (dropzone) {
+    dropzone.classList.toggle("gy-dropzone-disabled", uploadBlocked || uploadBusy);
+  }
+  const uploadBtn = byIdButton("upload-btn");
+  setDisabled(uploadBtn, uploadBlocked || uploadBusy || state.selectedFile === null);
+  const cancelBtn = byIdButton("upload-cancel-btn");
+  if (cancelBtn) {
+    cancelBtn.hidden = !uploadBusy;
+    setDisabled(cancelBtn, !uploadBusy);
+  }
+
+  setHidden("cert-alert-banner", !state.certChangedAlert || mismatch);
+  setHidden("mismatch-banner", !mismatch);
+  renderSessionMeta();
+  renderBadge();
+}
+
+function clearPinInputs(): void {
+  for (const input of getPinInputs()) {
+    input.value = "";
+  }
+}
+
+function readPinValue(): string {
+  return getPinInputs()
+    .map((input) => sanitizeDigits(input.value).slice(0, 1))
+    .join("");
+}
+
+function triggerPinShake(): void {
+  const grid = byId("pin-cells");
+  if (!grid) {
+    return;
+  }
+  grid.classList.add("gy-pin-grid-error");
+  grid.classList.remove("gy-shake");
+  void grid.offsetWidth;
+  grid.classList.add("gy-shake");
+}
+
+function clearPinErrorVisual(): void {
+  const grid = byId("pin-cells");
+  if (grid) {
+    grid.classList.remove("gy-pin-grid-error", "gy-shake");
+  }
+}
+
+function setProgress(ratio: number, doneLabel: string, totalLabel: string, isError = false): void {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+  const fill = byId("upload-progress-fill");
+  if (fill) {
+    fill.style.transform = `scaleX(${clamped})`;
+    fill.classList.toggle("gy-progress-fill-error", isError);
+  }
+  const pct = Math.round(clamped * 100);
+  setText("upload-progress-text", `${pct}%`);
+  setText("upload-progress-bytes", `${doneLabel} / ${totalLabel}`);
+  const bar = byId("upload-progress-bar");
+  if (bar) {
+    bar.setAttribute("aria-valuenow", String(pct));
+  }
+  setHidden("upload-progress-wrap", false);
+}
+
+function showUploadErrorBanner(title: string, message: string): void {
+  setText("upload-error-title", title);
+  setText("upload-error-text", message);
+  setHidden("upload-error-banner", false);
+}
+
+function hideUploadErrorBanner(): void {
+  setHidden("upload-error-banner", true);
+}
+
+function showReceipt(fileName: string, bytesDec: string, sha256Hex: string, originalName?: string): void {
+  setText("receipt-file", fileName);
+  setText("receipt-bytes", `${formatBytes(bytesDec)}（${bytesDec} 字节）`);
+  setText("receipt-sha256", sha256Hex);
+  const renamed = originalName !== undefined && originalName.length > 0 && originalName !== fileName;
+  setHidden("receipt-rename-note", !renamed);
+  setHidden("upload-receipt", false);
+}
+
+function enterMismatch(message: string): void {
+  state.verifyState = "mismatch";
+  state.verifiedFirst16 = null;
+  state.verifiedLast16 = null;
+  state.certChangedAlert = false;
+  clearPersistedVerification();
+  setText("mismatch-text", message);
+  setText("verify-status", message);
+  if (state.activeXhr) {
+    state.activeXhr.abort();
+    state.activeXhr = null;
+  }
+  clearSession(message);
+  renderControls();
+}
+
+function cancelReconnectTimer(): void {
+  if (state.reconnectTimer !== null) {
+    clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = null;
+  }
+}
+
+function closeSocket(): void {
+  cancelReconnectTimer();
+  if (state.heartbeatTimer !== null) {
+    clearInterval(state.heartbeatTimer);
+    state.heartbeatTimer = null;
+  }
+  if (state.socket) {
+    const socket = state.socket;
+    state.socket = null;
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onclose = null;
+    socket.onerror = null;
+    try {
+      socket.close(1000, "client close");
+    } catch {
+      // Ignore already-closed sockets.
+    }
+  }
+}
+
+function clearSession(message?: string): void {
+  state.token = null;
+  state.restorePending = false;
+  state.reconnectAttempts = 0;
+  sessionStore.remove(TOKEN_KEY);
+  closeSocket();
+  if (state.activeXhr) {
+    const xhr = state.activeXhr;
+    state.activeXhr = null;
+    xhr.abort();
+  }
+  setWsStatus("未连接", "neutral");
+  if (message) {
+    setText("pin-status", message);
+  }
+  renderControls();
+}
+
+function scheduleReconnect(): void {
+  if (!state.token || state.verifyState === "mismatch" || isPinLocked() || state.serverStopping) {
+    return;
+  }
+  if (state.reconnectAttempts >= WS_MAX_RECONNECT_ATTEMPTS) {
+    setWsStatus("实时通道已断开", "warn");
+    return;
+  }
+  cancelReconnectTimer();
+  const delay = Math.min(
+    WS_BASE_RECONNECT_MS * 2 ** state.reconnectAttempts,
+    WS_MAX_RECONNECT_MS,
+  );
+  state.reconnectAttempts += 1;
+  setWsStatus(`正在重连（${state.reconnectAttempts}/${WS_MAX_RECONNECT_ATTEMPTS}）`, "warn");
+  state.reconnectTimer = setTimeout(() => {
+    state.reconnectTimer = null;
+    connectSocket();
+  }, delay);
+}
+
+function handleWsEvent(event: PortalMiniWsEvent): void {
+  switch (event.type) {
+    case "session": {
+      if (state.verifyState === "mismatch") {
+        return;
+      }
+      state.idleTimeoutMs = event.session_idle_timeout_ms;
+      state.absoluteTimeoutMs = event.session_absolute_timeout_ms;
+      // Never upgrade an unverified client badge purely from server/WS session state.
+      if (!event.verified && state.verifyState === "verified") {
+        state.verifyState = "unverified";
+        state.verifiedFirst16 = null;
+        state.verifiedLast16 = null;
+        clearPersistedVerification();
+      }
+      renderControls();
+      return;
+    }
+    case "certificate_changed": {
+      if (state.mode !== "https") {
+        return;
+      }
+      const nextFp = event.fingerprint;
+      if (state.boot) {
+        state.boot = {
+          ...state.boot,
+          fingerprint: nextFp,
+          first16: nextFp.slice(0, 16),
+          last16: nextFp.slice(48, 64),
+        };
+      }
+      state.verifyState = "unverified";
+      state.verifiedFirst16 = null;
+      state.verifiedLast16 = null;
+      state.certChangedAlert = true;
+      clearPersistedVerification();
+      const firstInput = byIdInput("fp-first");
+      const lastInput = byIdInput("fp-last");
+      if (firstInput) {
+        firstInput.value = "";
+      }
+      if (lastInput) {
+        lastInput.value = "";
+      }
+      renderFingerprintGrid();
+      setText(
+        "cert-alert-text",
+        "桌面端证书已重签，完整 64 位指纹已更新，核验状态已重置为「加密·未核验」。请重新核对后再继续。",
+      );
+      setText("verify-status", "证书已变更，请重新输入新指纹的前 16 位与末 16 位并核对。");
+      renderControls();
+      return;
+    }
+    case "pin_locked": {
+      const untilMs = parseDecimalMs(event.locked_until_ms) ?? Date.now() + PIN_LOCK_DURATION_MS;
+      applyPinLock(untilMs);
+      return;
+    }
+    case "pin_unlocked": {
+      clearPinLock();
+      setText("pin-status", "PIN 锁定已解除，请在桌面端查看最新 6 位 PIN。");
+      return;
+    }
+    case "compat_enabled": {
+      showCompatBanner(event.port, parseDecimalMs(event.expires_at_ms));
+      return;
+    }
+    case "compat_disabled": {
+      if (state.mode === "https") {
+        hideCompatBanner();
+      } else {
+        setText("compat-countdown", "0s");
+        setText("pin-status", "明文 HTTP 兼容模式已关闭，请切回 HTTPS 地址继续。");
+      }
+      return;
+    }
+    case "upload_progress": {
+      const ratio = ratioFromDecimalStrings(event.bytes, event.total);
+      setProgress(ratio, formatBytes(event.bytes), formatBytes(event.total), false);
+      return;
+    }
+    case "upload_completed": {
+      setProgress(1, formatBytes(event.bytes), formatBytes(event.bytes), false);
+      showReceipt(event.file, event.bytes, event.sha256, state.selectedFile?.name);
+      setText("upload-status", `已保存到桌面端：${event.file}`);
+      return;
+    }
+  }
+}
+
+function connectSocket(): void {
+  closeSocket();
+  if (!state.token || state.verifyState === "mismatch" || isPinLocked() || state.serverStopping) {
+    return;
+  }
+  const scheme = location.protocol === "https:" ? "wss://" : "ws://";
+  const url = `${scheme}${location.host}/ws`;
+  let socket: WebSocket;
+  try {
+    socket = new WebSocket(url, [WS_SUBPROTOCOL, `${WS_TOKEN_PREFIX}${state.token}`]);
+  } catch {
+    scheduleReconnect();
+    return;
+  }
+  state.socket = socket;
+  setWsStatus("实时通道连接中", "neutral");
+
+  socket.onopen = () => {
+    if (state.socket !== socket) {
+      return;
+    }
+    state.reconnectAttempts = 0;
+    setWsStatus("实时通道已连接", "ok");
+    state.heartbeatTimer = setInterval(() => {
+      if (socket.readyState === WebSocket.OPEN) {
+        try {
+          socket.send(JSON.stringify({ type: "ping" }));
+        } catch {
+          // Close handler will handle disconnect.
+        }
+      }
+    }, WS_HEARTBEAT_MS);
+  };
+
+  socket.onmessage = (msgEvent) => {
+    if (state.socket !== socket || typeof msgEvent.data !== "string") {
+      return;
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(msgEvent.data);
+    } catch {
+      return;
+    }
+    const parsed = portalMiniWsEventSchema.safeParse(json);
+    if (!parsed.success) {
+      return;
+    }
+    handleWsEvent(parsed.data);
+  };
+
+  socket.onclose = (closeEvent) => {
+    if (state.socket !== socket) {
+      return;
+    }
+    state.socket = null;
+    if (state.heartbeatTimer !== null) {
+      clearInterval(state.heartbeatTimer);
+      state.heartbeatTimer = null;
+    }
+    if (closeEvent.code === 1008) {
+      clearSession("会话已过期、被撤销或未通过校验，请重新输入 PIN。");
+      showUploadErrorBanner(
+        "会话已失效 · 临时文件已清理",
+        "会话已过期或被桌面端撤销。若有进行中的上传，服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传）。",
+      );
+      return;
+    }
+    if (closeEvent.code === 1001) {
+      state.serverStopping = true;
+      setWsStatus("桌面端已停止门户", "warn");
+      showUploadErrorBanner(
+        "桌面端服务已停止",
+        "本地桌面端正在停止或已关闭 Web 门户。未完成的 .part 临时文件会被自动清理（一期不支持浏览器断点续传）。",
+      );
+      renderControls();
+      return;
+    }
+    scheduleReconnect();
+  };
+
+  socket.onerror = () => {
+    if (state.socket === socket) {
+      setWsStatus("实时通道异常", "warn");
+    }
+  };
+}
+
+function handleVerifyFingerprint(): void {
+  if (state.mode !== "https" || state.verifyState === "mismatch") {
+    return;
+  }
+  const firstInput = byIdInput("fp-first");
+  const lastInput = byIdInput("fp-last");
+  const first = normalizeHexSegment(firstInput?.value ?? "");
+  const last = normalizeHexSegment(lastInput?.value ?? "");
+
+  if (first.length === 0 && last.length === 0) {
+    state.verifyState = "unverified";
+    state.verifiedFirst16 = null;
+    state.verifiedLast16 = null;
+    clearPersistedVerification();
+    setText("verify-status", "未核验：连接仍为加密状态，但尚未完成指纹比对。");
+    renderControls();
+    return;
+  }
+  if (first.length === 0 || last.length === 0) {
+    setText("verify-status", "请同时填写前 16 位与末 16 位，或全部留空保持「加密·未核验」。");
+    return;
+  }
+  if (!HEX16_RE.test(first) || !HEX16_RE.test(last)) {
+    setText("verify-status", "格式提示：每栏须为 16 位十六进制字符（0-9、a-f，可含空格分隔）。");
+    return;
+  }
+
+  const parts = getBootFingerprintParts(state.boot);
+  if (!parts.fingerprint || !parts.first16 || !parts.last16) {
+    setText("verify-status", "当前缺少服务端指纹，无法核对。");
+    return;
+  }
+  if (first === parts.first16 && last === parts.last16) {
+    state.verifyState = "verified";
+    state.verifiedFirst16 = first;
+    state.verifiedLast16 = last;
+    state.certChangedAlert = false;
+    persistVerification(parts.fingerprint, first, last);
+    setText("verify-status", "已核验：与桌面端展示的前 16 位与末 16 位一致（请确认浏览器证书详情同样一致）。");
+    renderControls();
+  } else {
+    enterMismatch(
+      getLocalizedErrorMessage(
+        "CertificateFingerprintMismatch",
+        "证书指纹与桌面端展示不一致，已中止流程并禁用 PIN 输入与上传。",
+      ),
+    );
+  }
+}
+
+function handleResetVerification(): void {
+  if (state.verifyState === "mismatch" || state.mode !== "https") {
+    return;
+  }
+  state.verifyState = "unverified";
+  state.verifiedFirst16 = null;
+  state.verifiedLast16 = null;
+  clearPersistedVerification();
+  const firstInput = byIdInput("fp-first");
+  const lastInput = byIdInput("fp-last");
+  if (firstInput) {
+    firstInput.value = "";
+  }
+  if (lastInput) {
+    lastInput.value = "";
+  }
+  setText("verify-status", "已重置为「加密·未核验」。");
+  renderControls();
+}
+
+async function handleCopyFingerprint(): Promise<void> {
+  const { fingerprint } = getBootFingerprintParts(state.boot);
+  if (!fingerprint) {
+    return;
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(fingerprint);
+    } else {
+      const textarea = document.createElement("textarea");
+      textarea.value = fingerprint;
+      textarea.setAttribute("readonly", "readonly");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      textarea.remove();
+    }
+    setText("copy-fp-label", "已复制");
+    setText("verify-status", "已复制完整 64 位无空格指纹。");
+    setTimeout(() => setText("copy-fp-label", "复制指纹"), 1_800);
+  } catch {
+    setText("verify-status", "浏览器拒绝剪贴板写入，请长按指纹区域手动复制。");
+  }
+}
+
+function parseLockedUntilFromResponse(response: Response, body: PortalErrorBody | null): number {
+  const fromBody = parseDecimalMs(body?.locked_until_ms);
+  if (fromBody !== null) {
+    return fromBody;
+  }
+  const retryBody = parseDecimalMs(body?.retry_after_seconds);
+  if (retryBody !== null) {
+    return Date.now() + retryBody * 1_000;
+  }
+  const retryHeader = response.headers.get("Retry-After");
+  if (retryHeader && /^[0-9]+$/.test(retryHeader.trim())) {
+    const secs = Number(retryHeader.trim());
+    if (Number.isFinite(secs) && secs > 0) {
+      return Date.now() + secs * 1_000;
+    }
+  }
+  return Date.now() + PIN_LOCK_DURATION_MS;
+}
+
+async function submitPin(): Promise<void> {
+  if (state.mode === "preview" || state.verifyState === "mismatch" || isPinLocked() || state.pinSubmitting) {
+    return;
+  }
+  clearPinErrorVisual();
+  const pin = readPinValue();
+  const pinCheck = portalPinInputSchema.safeParse(pin);
+  if (!pinCheck.success) {
+    triggerPinShake();
+    setText("pin-status", "请输入完整的 6 位数字 PIN。");
+    const inputs = getPinInputs();
+    const firstEmpty = inputs.find((input) => sanitizeDigits(input.value).length === 0) ?? inputs[0];
+    firstEmpty?.focus();
+    return;
+  }
+
+  const payload: { pin: string; fingerprint_first16?: string; fingerprint_last16?: string } = {
+    pin: pinCheck.data,
+  };
+  if (state.mode === "https") {
+    const typedFirst = normalizeHexSegment(byIdInput("fp-first")?.value ?? "");
+    const typedLast = normalizeHexSegment(byIdInput("fp-last")?.value ?? "");
+    if (HEX16_RE.test(typedFirst) && HEX16_RE.test(typedLast)) {
+      payload.fingerprint_first16 = typedFirst;
+      payload.fingerprint_last16 = typedLast;
+    } else if (
+      state.verifyState === "verified" &&
+      state.verifiedFirst16 &&
+      state.verifiedLast16
+    ) {
+      payload.fingerprint_first16 = state.verifiedFirst16;
+      payload.fingerprint_last16 = state.verifiedLast16;
+    }
+  }
+
+  state.pinSubmitting = true;
+  renderControls();
+  setText("pin-status", "正在向桌面端校验 PIN…");
+
+  let response: Response;
+  try {
+    response = await fetch("/pin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    state.pinSubmitting = false;
+    renderControls();
+    setText("pin-status", "无法连接本地桌面端，请确认桌面端门户仍在运行。");
+    return;
+  }
+
+  state.pinSubmitting = false;
+  clearPinInputs();
+
+  const rawJson: unknown = await response.json().catch(() => null);
+  const errorBody = parseErrorBody(rawJson);
+
+  if (response.status === 403) {
+    if (errorBody?.error_code === "CertificateFingerprintMismatch") {
+      enterMismatch(
+        getLocalizedErrorMessage(
+          "CertificateFingerprintMismatch",
+          "证书指纹与桌面端展示不一致，已中止流程并禁用 PIN 输入与上传。",
+        ),
+      );
+      return;
+    }
+    setText(
+      "pin-status",
+      getLocalizedErrorMessage(
+        errorBody?.error_code ?? "HostOriginForbidden403",
+        "请求来源未通过本地来源校验，已拒绝访问。",
+      ),
+    );
+    renderControls();
+    return;
+  }
+
+  if (response.status === 423) {
+    applyPinLock(parseLockedUntilFromResponse(response, errorBody));
+    return;
+  }
+
+  if (response.status === 401) {
+    triggerPinShake();
+    const remaining =
+      typeof errorBody?.remaining_attempts === "number" && Number.isFinite(errorBody.remaining_attempts)
+        ? Math.max(0, Math.trunc(errorBody.remaining_attempts))
+        : null;
+    if (remaining !== null) {
+      setText("pin-attempts", `剩余可尝试次数：${remaining} 次`);
+      setText("pin-status", `PIN 不正确，还可以尝试 ${remaining} 次。`);
+    } else {
+      setText("pin-status", getLocalizedErrorMessage("PinInvalidOrWrong", "PIN 不正确，请重新输入。"));
+    }
+    renderControls();
+    getPinInputs()[0]?.focus();
+    return;
+  }
+
+  if (response.status === 408 || response.status === 413 || response.status === 400) {
+    const fallbackCode =
+      response.status === 408
+        ? "BodyTimeout408"
+        : response.status === 413
+          ? "BodyTooLarge413"
+          : "PinInvalidOrWrong";
+    const fallbackMsg =
+      response.status === 408
+        ? "请求超时，连接已关闭。"
+        : response.status === 413
+          ? "请求内容超过大小限制，已拒绝。"
+          : "PIN 格式不正确，请输入 6 位数字。";
+    setText("pin-status", getLocalizedErrorMessage(errorBody?.error_code ?? fallbackCode, fallbackMsg));
+    renderControls();
+    return;
+  }
+
+  if (!response.ok) {
+    setText(
+      "pin-status",
+      getLocalizedErrorMessage(errorBody?.error_code, "本地服务暂时不可用，请稍后重试。"),
+    );
+    renderControls();
+    return;
+  }
+
+  const parsedSuccess = portalPinSuccessSchema.safeParse(rawJson);
+  if (!parsedSuccess.success) {
+    setText("pin-status", "本地服务响应格式异常，已拒绝建立会话。");
+    renderControls();
+    return;
+  }
+
+  state.token = parsedSuccess.data.token;
+  state.idleTimeoutMs = parsedSuccess.data.session_idle_timeout_ms;
+  state.absoluteTimeoutMs = parsedSuccess.data.session_absolute_timeout_ms;
+  state.serverStopping = false;
+  state.restorePending = false;
+  sessionStore.set(TOKEN_KEY, state.token);
+
+  // Never auto-upgrade unverified HTTPS solely from PIN success; respect server downgrade if false.
+  if (!parsedSuccess.data.verified && state.verifyState === "verified") {
+    state.verifyState = "unverified";
+    state.verifiedFirst16 = null;
+    state.verifiedLast16 = null;
+    clearPersistedVerification();
+  }
+
+  setHidden("transient-banner", true);
+  hideUploadErrorBanner();
+  setText("pin-attempts", "PIN 验证成功（一次性 PIN 已由桌面端换发）");
+  setText("pin-status", "已连接：本地桌面端即本次 Web 互传终点。");
+  renderControls();
+  connectSocket();
+}
+
+function handleSelectedFile(file: File | null): void {
+  state.selectedFile = file;
+  hideUploadErrorBanner();
+  setHidden("upload-receipt", true);
+  setHidden("upload-progress-wrap", true);
+  if (!file) {
+    setText("file-label", "点击选择文件，或拖拽文件到此");
+    setText("file-meta", "未选择文件");
+    setText("upload-status", "");
+    renderControls();
+    return;
+  }
+  setText("file-label", file.name);
+  setText("file-meta", `${formatBytes(file.size)}（${file.size} 字节）`);
+  if (file.size === 0) {
+    setText("upload-status", "不支持上传 0 字节空文件，请重新选择。");
+  } else if (file.size > MAX_UPLOAD_BYTES_HINT) {
+    setText("upload-status", "文件超过 4 GB 上限，请选择更小的文件。");
+  } else {
+    setText("upload-status", "已就绪，点击「发送到桌面端」开始传输。");
+  }
+  renderControls();
+}
+
+function uploadSelectedFile(): void {
+  if (
+    state.mode === "preview" ||
+    state.verifyState === "mismatch" ||
+    isPinLocked() ||
+    state.serverStopping ||
+    !state.token ||
+    !state.selectedFile ||
+    state.activeXhr !== null
+  ) {
+    return;
+  }
+  const file = state.selectedFile;
+  if (file.size === 0) {
+    showUploadErrorBanner("文件不可上传", "不能上传 0 字节空文件，请选择有效文件。");
+    return;
+  }
+  if (file.size > MAX_UPLOAD_BYTES_HINT) {
+    showUploadErrorBanner("文件超过上限", "单文件大小不能超过 4,000,000,000 字节（约 3.73 GiB）。");
+    return;
+  }
+
+  hideUploadErrorBanner();
+  setHidden("upload-receipt", true);
+  setProgress(0, "0 B", formatBytes(file.size), false);
+  setText("upload-status", "正在发送文件到桌面端…");
+
+  const xhr = new XMLHttpRequest();
+  state.activeXhr = xhr;
+  renderControls();
+
+  xhr.open("POST", "/upload", true);
+  xhr.setRequestHeader("Authorization", `Bearer ${state.token}`);
+  xhr.setRequestHeader("Content-Type", "application/octet-stream");
+  xhr.setRequestHeader("X-GridYard-File-Name", encodeUploadFileName(file.name));
+
+  xhr.upload.onprogress = (progressEvent) => {
+    if (state.activeXhr !== xhr) {
+      return;
+    }
+    const total = progressEvent.lengthComputable && progressEvent.total > 0 ? progressEvent.total : file.size;
+    const ratio = total > 0 ? progressEvent.loaded / total : 0;
+    setProgress(ratio, formatBytes(progressEvent.loaded), formatBytes(total), false);
+  };
+
+  const finishXhr = (): void => {
+    if (state.activeXhr === xhr) {
+      state.activeXhr = null;
+    }
+    renderControls();
+  };
+
+  xhr.onabort = () => {
+    finishXhr();
+    setProgress(0, "0 B", formatBytes(file.size), true);
+    showUploadErrorBanner(
+      "上传已取消 · 临时文件已清理",
+      "已中止发送。服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传，如需发送请重新开始）。",
+    );
+    setText("upload-status", "上传已取消。");
+  };
+
+  xhr.onerror = () => {
+    finishXhr();
+    setProgress(0, "0 B", formatBytes(file.size), true);
+    showUploadErrorBanner(
+      "连接中断 · 临时文件已清理",
+      "与本地桌面端的连接已断开，未写入正式文件。服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传，请重新发送）。",
+    );
+    setText("upload-status", "上传中断：连接已断开。");
+  };
+
+  xhr.ontimeout = () => {
+    finishXhr();
+    setProgress(0, "0 B", formatBytes(file.size), true);
+    showUploadErrorBanner(
+      "上传超时 · 临时文件已清理",
+      "上传响应超时，未写入正式文件。服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传，请重新发送）。",
+    );
+    setText("upload-status", "上传超时。");
+  };
+
+  xhr.onload = () => {
+    finishXhr();
+    let parsedJson: unknown = null;
+    try {
+      parsedJson = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+    } catch {
+      parsedJson = null;
+    }
+    const errBody = parseErrorBody(parsedJson);
+
+    if (xhr.status === 200) {
+      const parsedSuccess = portalUploadSuccessSchema.safeParse(parsedJson);
+      if (!parsedSuccess.success) {
+        showUploadErrorBanner(
+          "回执格式异常",
+          "桌面端返回了无法校验的回执内容，请在桌面端确认文件是否已落盘。",
+        );
+        return;
+      }
+      const data = parsedSuccess.data;
+      setProgress(1, formatBytes(data.bytes), formatBytes(data.bytes), false);
+      showReceipt(data.file, data.bytes, data.sha256, file.name);
+      setText("upload-status", `发送完成：${data.file}`);
+      return;
+    }
+
+    if (xhr.status === 401) {
+      clearSession("会话已过期或已被撤销，请重新输入 PIN。");
+      showUploadErrorBanner(
+        "会话已过期 · 临时文件已清理",
+        "会话令牌已失效，未写入正式文件。服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传，请重新输入 PIN 后重发）。",
+      );
+      return;
+    }
+
+    if (xhr.status === 403 && errBody?.error_code === "CertificateFingerprintMismatch") {
+      enterMismatch(
+        getLocalizedErrorMessage(
+          "CertificateFingerprintMismatch",
+          "证书指纹与桌面端展示不一致，已中止流程并禁用 PIN 输入与上传。",
+        ),
+      );
+      return;
+    }
+
+    const fallbackCode =
+      xhr.status === 411
+        ? "LengthRequired411"
+        : xhr.status === 429
+          ? "UploadBusy429"
+          : xhr.status === 403
+            ? "HostOriginForbidden403"
+            : errBody?.error_code;
+    const baseMsg = getLocalizedErrorMessage(
+      fallbackCode,
+      errBody?.message || "上传未能完成，未写入正式文件。",
+    );
+    setProgress(0, "0 B", formatBytes(file.size), true);
+    showUploadErrorBanner(
+      "上传未完成 · 临时文件已清理",
+      `${baseMsg} 服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传）。`,
+    );
+    setText("upload-status", baseMsg);
+  };
+
+  try {
+    xhr.send(file);
+  } catch {
+    finishXhr();
+    showUploadErrorBanner(
+      "发送失败 · 临时文件已清理",
+      "浏览器无法读取或发送所选文件。未完成的 .part 临时文件由服务端自动清理（一期不支持浏览器断点续传）。",
+    );
+  }
+}
+
+function handleCancelUpload(): void {
+  if (state.activeXhr) {
+    state.activeXhr.abort();
+  }
+}
+
+async function restoreSession(): Promise<void> {
+  if (state.mode === "preview") {
+    renderControls();
+    return;
+  }
+
+  if (state.mode === "https") {
+    const parts = getBootFingerprintParts(state.boot);
+    const savedFp = sessionStore.get(VERIFIED_FP_KEY);
+    const savedFirst = sessionStore.get(VERIFIED_FIRST16_KEY);
+    const savedLast = sessionStore.get(VERIFIED_LAST16_KEY);
+    if (
+      parts.fingerprint &&
+      parts.first16 &&
+      parts.last16 &&
+      savedFp === parts.fingerprint &&
+      savedFirst === parts.first16 &&
+      savedLast === parts.last16
+    ) {
+      state.verifyState = "verified";
+      state.verifiedFirst16 = savedFirst;
+      state.verifiedLast16 = savedLast;
+      const firstInput = byIdInput("fp-first");
+      const lastInput = byIdInput("fp-last");
+      if (firstInput) {
+        firstInput.value = savedFirst;
+      }
+      if (lastInput) {
+        lastInput.value = savedLast;
+      }
+    } else if (savedFp !== null || savedFirst !== null || savedLast !== null) {
+      clearPersistedVerification();
+    }
+  }
+
+  if (isPinLocked()) {
+    stopLockTimer();
+    updateLockCountdown();
+    state.lockTimer = setInterval(updateLockCountdown, 1_000);
+    // Keep any stale token cleared while locked.
+    if (state.token) {
+      sessionStore.remove(TOKEN_KEY);
+      state.token = null;
+    }
+    renderControls();
+    return;
+  }
+
+  if (!state.token) {
+    renderControls();
+    return;
+  }
+
+  state.restorePending = true;
+  renderControls();
+  let response: Response;
+  try {
+    response = await fetch("/authorized", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${state.token}` },
+    });
+  } catch {
+    // Transient network error: preserve sessionStorage token and allow retry.
+    state.restorePending = false;
+    setText("transient-title", "暂时无法连接到桌面端");
+    setText("transient-text", "网络抖动或桌面端暂未响应，已保留本页会话令牌，不会清除登录状态。");
+    setHidden("transient-banner", false);
+    renderControls();
+    return;
+  }
+
+  state.restorePending = false;
+  if (response.status === 204) {
+    setHidden("transient-banner", true);
+    renderControls();
+    connectSocket();
+    return;
+  }
+  if (response.status === 401 || response.status === 403) {
+    setHidden("transient-banner", true);
+    clearSession("会话已过期或已被撤销，请重新输入 PIN。");
+    return;
+  }
+  // 500 / 503 / other transient server errors: do NOT wipe session!
+  setText("transient-title", `桌面端暂时不可用（HTTP ${response.status}）`);
+  setText("transient-text", "已保留本页会话令牌，请稍后点击「重试连接」。");
+  setHidden("transient-banner", false);
+  renderControls();
+}
+
+function distributePinDigits(inputs: HTMLInputElement[], startIndex: number, raw: string): void {
+  const digits = sanitizeDigits(raw);
+  if (digits.length === 0) {
+    return;
+  }
+  const actualStart = digits.length >= PIN_LENGTH ? 0 : startIndex;
+  let lastIndex = actualStart;
+  for (let offset = 0; offset < digits.length && actualStart + offset < inputs.length; offset += 1) {
+    const target = inputs[actualStart + offset];
+    if (target) {
+      target.value = digits.charAt(offset);
+      lastIndex = actualStart + offset;
+    }
+  }
+  const nextFocus = Math.min(inputs.length - 1, lastIndex + 1);
+  inputs[nextFocus]?.focus();
+}
+
+function bindPinInputs(): void {
+  const inputs = getPinInputs();
+  inputs.forEach((input, index) => {
+    input.addEventListener("input", (event) => {
+      if (event instanceof InputEvent && event.isComposing) {
+        return;
+      }
+      clearPinErrorVisual();
+      const digits = sanitizeDigits(input.value);
+      if (digits.length > 1) {
+        input.value = "";
+        distributePinDigits(inputs, index, digits);
+        return;
+      }
+      input.value = digits;
+      if (digits.length === 1 && index < inputs.length - 1) {
+        inputs[index + 1]?.focus();
+      }
+    });
+
+    input.addEventListener("keydown", (event) => {
+      if (event.isComposing) {
+        return;
+      }
+      if (event.key === "Backspace") {
+        clearPinErrorVisual();
+        if (input.value.length > 0) {
+          input.value = "";
+          event.preventDefault();
+          return;
+        }
+        if (index > 0) {
+          const prev = inputs[index - 1];
+          if (prev) {
+            prev.value = "";
+            prev.focus();
+          }
+          event.preventDefault();
+        }
+        return;
+      }
+      if (event.key === "ArrowLeft" && index > 0) {
+        inputs[index - 1]?.focus();
+        event.preventDefault();
+        return;
+      }
+      if (event.key === "ArrowRight" && index < inputs.length - 1) {
+        inputs[index + 1]?.focus();
+        event.preventDefault();
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void submitPin();
+      }
+    });
+
+    input.addEventListener("paste", (event) => {
+      const pasted = event.clipboardData?.getData("text") ?? "";
+      const digits = sanitizeDigits(pasted);
+      if (digits.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      clearPinErrorVisual();
+      distributePinDigits(inputs, index, digits);
+    });
+  });
+}
+
+function bindEvents(): void {
+  byIdButton("verify-btn")?.addEventListener("click", handleVerifyFingerprint);
+  byIdButton("verify-clear-btn")?.addEventListener("click", handleResetVerification);
+  byIdButton("copy-fp-btn")?.addEventListener("click", () => {
+    void handleCopyFingerprint();
+  });
+  byIdButton("pin-btn")?.addEventListener("click", () => {
+    void submitPin();
+  });
+  byIdButton("upload-btn")?.addEventListener("click", uploadSelectedFile);
+  byIdButton("upload-cancel-btn")?.addEventListener("click", handleCancelUpload);
+  byIdButton("logout-btn")?.addEventListener("click", () => {
+    clearSession("已退出本页会话。如需重新上传，请在桌面端查看新 PIN。");
+    handleSelectedFile(null);
+  });
+  byIdButton("retry-restore-btn")?.addEventListener("click", () => {
+    void restoreSession();
+  });
+
+  const fileInput = byIdInput("file");
+  fileInput?.addEventListener("change", () => {
+    handleSelectedFile(fileInput.files?.[0] ?? null);
+  });
+
+  const dropzone = byId("dropzone");
+  if (dropzone) {
+    dropzone.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      if (!fileInput?.disabled) {
+        dropzone.classList.add("gy-dropzone-active");
+      }
+    });
+    dropzone.addEventListener("dragleave", () => {
+      dropzone.classList.remove("gy-dropzone-active");
+    });
+    dropzone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      dropzone.classList.remove("gy-dropzone-active");
+      if (fileInput?.disabled) {
+        return;
+      }
+      const dropped = event.dataTransfer?.files?.[0] ?? null;
+      handleSelectedFile(dropped);
+    });
+  }
+
+  bindPinInputs();
+}
+
+function init(): void {
+  hydrateStaticIcons();
+  clearServerCompatSlot();
+  renderFingerprintGrid();
+
+  if (state.mode === "http_compat") {
+    showCompatBanner(location.port || null, state.compatExpiresAtMs);
+  } else {
+    hideCompatBanner();
+  }
+
+  bindEvents();
+  void restoreSession();
+}
+
+init();

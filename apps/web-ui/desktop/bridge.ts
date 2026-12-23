@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Thin Tauri 2 IPC adapter with mandatory Zod v4 validation on every command, event, and snapshot.
+// Outside Tauri (browser preview), returns an honest disconnected/read-only preview state.
+
+import { z } from "zod";
+import {
+  backupManifestSchema,
+  coreCommandSchema,
+  coreEventSchema,
+  hostEnvSchema,
+  portalSnapshotSchema,
+  safeAbsolutePathSchema,
+} from "../shared/schemas.js";
+import type {
+  BackupManifest,
+  CoreCommand,
+  CoreEvent,
+  HostEnv,
+  PortalSnapshot,
+} from "../shared/schemas.js";
+
+const nativeDropPayloadSchema = z.strictObject({
+  paths: z.array(safeAbsolutePathSchema),
+});
+
+interface TauriEventEnvelope {
+  readonly event: string;
+  readonly id?: number;
+  readonly payload: unknown;
+}
+
+interface TauriInternals {
+  invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>;
+  transformCallback?(callback: (event: TauriEventEnvelope) => void, once?: boolean): number;
+}
+
+interface TauriPublicEventApi {
+  listen(
+    event: string,
+    handler: (event: TauriEventEnvelope) => void,
+  ): Promise<() => void>;
+}
+
+interface TauriPublicCoreApi {
+  invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>;
+}
+
+interface TauriGlobal {
+  readonly core?: TauriPublicCoreApi;
+  readonly event?: TauriPublicEventApi;
+}
+
+declare global {
+  interface Window {
+    readonly __TAURI_INTERNALS__?: TauriInternals;
+    readonly __TAURI__?: TauriGlobal;
+  }
+}
+
+export function isTauriRuntime(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  return (
+    typeof window.__TAURI_INTERNALS__?.invoke === "function" ||
+    typeof window.__TAURI__?.core?.invoke === "function"
+  );
+}
+
+async function invokeTauri(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
+  if (typeof window === "undefined") {
+    throw new Error("TAURI_IPC_UNAVAILABLE");
+  }
+  const internals = window.__TAURI_INTERNALS__;
+  if (internals !== undefined && typeof internals.invoke === "function") {
+    return internals.invoke(cmd, args);
+  }
+  const pubCore = window.__TAURI__?.core;
+  if (pubCore !== undefined && typeof pubCore.invoke === "function") {
+    return pubCore.invoke(cmd, args);
+  }
+  throw new Error("TAURI_IPC_UNAVAILABLE");
+}
+
+async function listenTauri(
+  eventName: string,
+  handler: (payload: unknown) => void,
+): Promise<() => void> {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  const pubEvent = window.__TAURI__?.event;
+  if (pubEvent !== undefined && typeof pubEvent.listen === "function") {
+    return pubEvent.listen(eventName, (ev) => {
+      handler(ev.payload);
+    });
+  }
+  const internals = window.__TAURI_INTERNALS__;
+  if (
+    internals !== undefined &&
+    typeof internals.invoke === "function" &&
+    typeof internals.transformCallback === "function"
+  ) {
+    const callbackId = internals.transformCallback((ev) => {
+      handler(ev.payload);
+    }, false);
+    const rawId = await internals.invoke("plugin:event|listen", {
+      event: eventName,
+      target: { kind: "Any" },
+      handler: callbackId,
+    });
+    const eventId = typeof rawId === "number" ? rawId : null;
+    return () => {
+      if (eventId !== null) {
+        void internals.invoke("plugin:event|unlisten", {
+          event: eventName,
+          eventId,
+        });
+      }
+    };
+  }
+  return () => {};
+}
+
+export const PREVIEW_HOST_ENV: HostEnv = {
+  platform: "preview",
+  dmabuf_disabled: false,
+  default_material: "solid",
+  tray_available: false,
+  receive_dir: null,
+  compat_publish_mode: false,
+  device_name: "预览环境（未连接后端）",
+  app_version: "0.1.0-preview",
+};
+
+export const DISCONNECTED_PORTAL_SNAPSHOT: PortalSnapshot = {
+  running: false,
+  urls: [],
+  fingerprint_hex: null,
+  port: null,
+  display_host: null,
+  current_pin: null,
+  compat_enabled: false,
+  compat_port: null,
+  compat_pin: null,
+  compat_expires_at_ms: null,
+  locked_until_ms: null,
+};
+
+export async function sendCommand(cmd: CoreCommand): Promise<void> {
+  const validated = coreCommandSchema.parse(cmd);
+  if (!isTauriRuntime()) {
+    throw new Error("PREVIEW_MODE_READ_ONLY");
+  }
+  await invokeTauri("core_command", { command: validated });
+}
+
+export async function getHostEnv(): Promise<HostEnv> {
+  if (!isTauriRuntime()) {
+    return PREVIEW_HOST_ENV;
+  }
+  const raw = await invokeTauri("host_env");
+  return hostEnvSchema.parse(raw);
+}
+
+export async function getPortalSnapshot(): Promise<PortalSnapshot> {
+  if (!isTauriRuntime()) {
+    return DISCONNECTED_PORTAL_SNAPSHOT;
+  }
+  const raw = await invokeTauri("portal_snapshot");
+  return portalSnapshotSchema.parse(raw);
+}
+
+export async function setCompatPublishMode(enabled: boolean): Promise<void> {
+  const validated = z.boolean().parse(enabled);
+  if (!isTauriRuntime()) {
+    throw new Error("PREVIEW_MODE_READ_ONLY");
+  }
+  await invokeTauri("set_compat_publish_mode", { enabled: validated });
+}
+
+export async function exportBackupSummary(): Promise<BackupManifest> {
+  if (!isTauriRuntime()) {
+    throw new Error("PREVIEW_MODE_READ_ONLY");
+  }
+  const raw = await invokeTauri("export_backup_summary");
+  return backupManifestSchema.parse(raw);
+}
+
+const pickedPathsSchema = z.array(safeAbsolutePathSchema);
+const pickedDirSchema = safeAbsolutePathSchema.nullable();
+
+export async function pickFiles(): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  try {
+    const raw = await invokeTauri("pick_files");
+    const parsed = pickedPathsSchema.safeParse(raw);
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function pickDirectory(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  try {
+    const raw = await invokeTauri("pick_directory");
+    const parsed = pickedDirSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function subscribeEvents(
+  onEvent: (ev: CoreEvent) => void,
+  onInvalidPayload?: (reason: string) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listenTauri("core-event", (payload) => {
+    const parsed = coreEventSchema.safeParse(payload);
+    if (parsed.success) {
+      onEvent(parsed.data);
+    } else {
+      onInvalidPayload?.("后端事件未通过契约校验，已安全丢弃");
+    }
+  });
+}
+
+export async function subscribeNativeFileDrop(
+  onPaths: (paths: readonly string[]) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listenTauri("native-file-drop", (payload) => {
+    if (Array.isArray(payload)) {
+      const parsedArray = pickedPathsSchema.safeParse(payload);
+      if (parsedArray.success && parsedArray.data.length > 0) {
+        onPaths(parsedArray.data);
+      }
+      return;
+    }
+    const parsedObj = nativeDropPayloadSchema.safeParse(payload);
+    if (parsedObj.success && parsedObj.data.paths.length > 0) {
+      onPaths(parsedObj.data.paths);
+    }
+  });
+}

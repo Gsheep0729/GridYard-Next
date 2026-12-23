@@ -15,6 +15,7 @@ members = [
     "crates/gridyard-net",
     "crates/gridyard-web-portal",
     "crates/gridyard-core",
+    "crates/gridyard-server",
 ]
 
 [workspace.package]

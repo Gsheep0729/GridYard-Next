@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>GridYard Web 门户</title>
+  <style>/*__INLINE_PORTAL_CSS__*/</style>
+</head>
+<body>
+  <div class="gy-endpoint-strip" role="note">
+    <span class="gy-icon-slot" data-icon="monitor" data-icon-size="15" aria-hidden="true"></span>
+    <span>本地桌面端即本次 Web 互传终点（一期不支持浏览器断点续传）</span>
+  </div>
+
+  <main class="gy-shell">
+    <header class="gy-header">
+      <div class="gy-brand">
+        <span class="gy-brand-mark" data-icon="brand" data-icon-size="22" aria-hidden="true"></span>
+        <div>
+          <h1 class="gy-title">GridYard</h1>
+          <p class="gy-subtitle">局域网免安装文件发送</p>
+        </div>
+      </div>
+      <div id="badge" class="gy-badge gy-badge-unverified" role="status" aria-live="polite">
+        <span id="badge-icon" class="gy-icon-slot" aria-hidden="true"></span>
+        <span id="badge-text">__BADGE__</span>
+      </div>
+    </header>
+
+    <div id="server-compat-slot">__COMPAT_BAR__</div>
+
+    <aside id="compat-banner" class="gy-banner gy-banner-compat" role="alert" aria-live="assertive" hidden>
+      <div class="gy-banner-head">
+        <span class="gy-icon-slot" data-icon="alert" data-icon-size="18" aria-hidden="true"></span>
+        <strong>警告：当前为明文 HTTP 兼容模式（未加密）</strong>
+      </div>
+      <p id="compat-countdown-line" class="gy-banner-meta gy-tabular" hidden>
+        端口 <span id="compat-port">-</span> · 剩余时长 <span id="compat-countdown">10:00</span>（到期自动关闭）
+      </p>
+      <ul class="gy-risk-list">
+        <li>非 Secure Context：浏览器加密接口（<code>crypto.subtle</code>）不可用。</li>
+        <li>文件字节流与 6 位 PIN 以明文在局域网内传输，无加密。</li>
+        <li>存在中间人（MITM）与窃听风险，仅限可信近距离临时传输。</li>
+      </ul>
+      <div id="compat-https-links" class="gy-link-group" hidden></div>
+      <p class="gy-banner-footnote">如需关闭明文 HTTP 模式，请在本地桌面端操作（手机浏览器无权关闭）。</p>
+    </aside>
+
+    <aside id="preview-banner" class="gy-banner gy-banner-info" role="status" aria-live="polite" hidden>
+      <div class="gy-banner-head">
+        <span class="gy-icon-slot" data-icon="info" data-icon-size="18" aria-hidden="true"></span>
+        <strong id="preview-title">独立预览模式：等待桌面端服务注入状态</strong>
+      </div>
+      <p id="preview-text" class="gy-banner-text">当前页面未检测到服务端启动数据，PIN 验证与文件发送已禁用。请通过桌面端给出的局域网地址访问。</p>
+    </aside>
+
+    <aside id="cert-alert-banner" class="gy-banner gy-banner-warning" role="alert" aria-live="assertive" hidden>
+      <div class="gy-banner-head">
+        <span class="gy-icon-slot" data-icon="shield-alert" data-icon-size="18" aria-hidden="true"></span>
+        <strong>桌面端证书已变更</strong>
+      </div>
+      <p id="cert-alert-text" class="gy-banner-text">下方 64 位指纹已更新，核验状态已重置为「加密·未核验」。请重新与桌面端及浏览器证书详情逐组核对。</p>
+    </aside>
+
+    <aside id="mismatch-banner" class="gy-banner gy-banner-danger" role="alert" aria-live="assertive" hidden>
+      <div class="gy-banner-head">
+        <span class="gy-icon-slot" data-icon="shield-off" data-icon-size="18" aria-hidden="true"></span>
+        <strong>校验不一致 · CertificateFingerprintMismatch</strong>
+      </div>
+      <p id="mismatch-text" class="gy-banner-text">证书指纹与桌面端展示不一致，连接可能被冒充，已中止流程并永久禁用本页 PIN 输入与上传。请立即关闭页面，勿输入 PIN。</p>
+    </aside>
+
+    <aside id="lock-banner" class="gy-banner gy-banner-danger" role="alert" aria-live="assertive" hidden>
+      <div class="gy-banner-head">
+        <span class="gy-icon-slot" data-icon="lock" data-icon-size="18" aria-hidden="true"></span>
+        <strong>PIN 连续错误 5 次，已锁定 60 秒</strong>
+      </div>
+      <p class="gy-banner-meta gy-tabular">
+        请在 <strong id="lock-countdown">60s</strong> 后重试（约 <span id="lock-until">--:--:--</span> 解锁）
+      </p>
+      <p class="gy-banner-text">当前会话令牌已作废轮换。等待倒计时结束后，在本地桌面端查看新生成的 6 位 PIN。</p>
+    </aside>
+
+    <aside id="transient-banner" class="gy-banner gy-banner-warning" role="status" aria-live="polite" hidden>
+      <div class="gy-banner-head">
+        <span class="gy-icon-slot" data-icon="refresh" data-icon-size="18" aria-hidden="true"></span>
+        <strong id="transient-title">暂时无法连接到桌面端</strong>
+      </div>
+      <p id="transient-text" class="gy-banner-text">已保留本页会话令牌，请稍后重试连接。</p>
+      <button id="retry-restore-btn" class="gy-btn gy-btn-secondary" type="button">重试连接</button>
+    </aside>
+
+    <section id="verify" class="gy-card" __VERIFY_HIDDEN__>
+      <div class="gy-card-head">
+        <div class="gy-card-title-row">
+          <span class="gy-step-num">1</span>
+          <h2 class="gy-card-title">核对证书指纹（完整 64 位）</h2>
+        </div>
+        <button id="copy-fp-btn" class="gy-btn gy-btn-ghost gy-btn-compact" type="button">
+          <span class="gy-icon-slot" data-icon="copy" data-icon-size="16" aria-hidden="true"></span>
+          <span id="copy-fp-label">复制指纹</span>
+        </button>
+      </div>
+
+      <ol class="gy-guide-list">
+        <li>自签证书由本机桌面端生成，未向公网 CA 登记，浏览器默认会弹出风险提示。</li>
+        <li>输入 PIN 前，请在浏览器地址栏「证书详情」中逐行比对以下完整 64 位 DER SHA-256 指纹。</li>
+        <li>若有任何字符不一致，请立即关闭本页，切勿输入 PIN 或上传文件。</li>
+      </ol>
+      <p class="gy-note">本页展示不能替代浏览器证书详情中的人工核对；若当前浏览器无法查看证书指纹，则无法排除同网段冒充风险。</p>
+
+      <div id="fingerprint" class="gy-fp-grid" role="region" aria-label="完整 64 位证书指纹">__FINGERPRINT__</div>
+      <div class="gy-fp-legend">
+        <span class="gy-fp-tag gy-fp-tag-first">前 16 位（核验段）</span>
+        <span class="gy-fp-tag gy-fp-tag-last">末 16 位（核验段）</span>
+      </div>
+
+      <div class="gy-verify-inputs">
+        <div class="gy-field">
+          <label class="gy-label" for="fp-first">输入桌面端显示的前 16 位</label>
+          <input id="fp-first" class="gy-input gy-mono" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="40" placeholder="例如：9f86 d081 884c 7d65">
+        </div>
+        <div class="gy-field">
+          <label class="gy-label" for="fp-last">输入桌面端显示的末 16 位</label>
+          <input id="fp-last" class="gy-input gy-mono" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="40" placeholder="例如：d15d 6c15 b0f0 0a08">
+        </div>
+      </div>
+
+      <div class="gy-btn-row">
+        <button id="verify-btn" class="gy-btn gy-btn-secondary" type="button">核对指纹</button>
+        <button id="verify-clear-btn" class="gy-btn gy-btn-ghost" type="button" hidden>重置为未核验</button>
+      </div>
+      <p id="verify-status" class="gy-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="pin-panel" class="gy-card">
+      <div class="gy-card-head">
+        <div class="gy-card-title-row">
+          <span class="gy-step-num">2</span>
+          <h2 class="gy-card-title">输入 6 位一次性 PIN</h2>
+        </div>
+      </div>
+      <p class="gy-card-desc">请在桌面端查看当前 6 位 PIN。支持粘贴完整数字；连接成功后桌面端会自动换发新 PIN。</p>
+
+      <div id="pin-cells" class="gy-pin-grid" role="group" aria-label="6 位一次性 PIN">
+        <input id="pin-0" class="gy-pin-cell gy-mono gy-tabular" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="PIN 第 1 位，共 6 位">
+        <input id="pin-1" class="gy-pin-cell gy-mono gy-tabular" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="PIN 第 2 位，共 6 位">
+        <input id="pin-2" class="gy-pin-cell gy-mono gy-tabular" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="PIN 第 3 位，共 6 位">
+        <input id="pin-3" class="gy-pin-cell gy-mono gy-tabular" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="PIN 第 4 位，共 6 位">
+        <input id="pin-4" class="gy-pin-cell gy-mono gy-tabular" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="PIN 第 5 位，共 6 位">
+        <input id="pin-5" class="gy-pin-cell gy-mono gy-tabular" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="PIN 第 6 位，共 6 位">
+      </div>
+
+      <p id="pin-attempts" class="gy-hint gy-tabular">最多连续尝试 5 次，错 5 次锁定 60 秒</p>
+      <button id="pin-btn" class="gy-btn gy-btn-primary gy-btn-block" type="button">验证并连接</button>
+      <p id="pin-status" class="gy-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="upload-panel" class="gy-card" hidden>
+      <div class="gy-card-head">
+        <div class="gy-card-title-row">
+          <span class="gy-step-num">3</span>
+          <h2 class="gy-card-title">发送文件到本地桌面端</h2>
+        </div>
+        <button id="logout-btn" class="gy-btn gy-btn-ghost gy-btn-compact" type="button">退出会话</button>
+      </div>
+
+      <div id="session-meta" class="gy-session-meta">
+        <span id="session-verify-label" class="gy-meta-chip">加密·未核验</span>
+        <span id="session-idle-label" class="gy-meta-chip gy-tabular">闲置上限 15 分钟</span>
+        <span id="session-abs-label" class="gy-meta-chip gy-tabular">最长 12 小时</span>
+        <span id="ws-status" class="gy-meta-chip">实时通道连接中</span>
+      </div>
+
+      <p class="gy-card-desc">文件直接流式发送到本地桌面端，不经任何中转。一期不支持浏览器断点续传，单文件上限 4 GB。</p>
+
+      <label id="dropzone" class="gy-dropzone" for="file">
+        <span class="gy-dropzone-icon" data-icon="upload" data-icon-size="24" aria-hidden="true"></span>
+        <span id="file-label" class="gy-dropzone-title">点击选择文件，或拖拽文件到此</span>
+        <span id="file-meta" class="gy-dropzone-meta gy-tabular">未选择文件</span>
+        <input id="file" class="gy-file-input" type="file">
+      </label>
+
+      <div class="gy-btn-row gy-upload-actions">
+        <button id="upload-btn" class="gy-btn gy-btn-primary gy-btn-grow" type="button" disabled>发送到桌面端</button>
+        <button id="upload-cancel-btn" class="gy-btn gy-btn-secondary" type="button" hidden>取消上传</button>
+      </div>
+
+      <div id="upload-progress-wrap" class="gy-progress" hidden>
+        <div class="gy-progress-meta gy-tabular">
+          <span id="upload-progress-text">0%</span>
+          <span id="upload-progress-bytes">0 B / 0 B</span>
+        </div>
+        <div class="gy-progress-track" role="progressbar" aria-label="上传进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="upload-progress-bar">
+          <div id="upload-progress-fill" class="gy-progress-fill"></div>
+        </div>
+      </div>
+
+      <aside id="upload-error-banner" class="gy-banner gy-banner-danger gy-sub-banner" role="alert" aria-live="assertive" hidden>
+        <div class="gy-banner-head">
+          <span class="gy-icon-slot" data-icon="alert" data-icon-size="18" aria-hidden="true"></span>
+          <strong id="upload-error-title">上传中断 · 临时文件已清理</strong>
+        </div>
+        <p id="upload-error-text" class="gy-banner-text">未能完成文件保存。服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传，请重新发送）。</p>
+      </aside>
+
+      <aside id="upload-receipt" class="gy-receipt" role="status" aria-live="polite" hidden>
+        <div class="gy-banner-head">
+          <span class="gy-icon-slot" data-icon="check" data-icon-size="18" aria-hidden="true"></span>
+          <strong>已发送到本地桌面端</strong>
+        </div>
+        <dl class="gy-receipt-dl">
+          <div class="gy-receipt-row">
+            <dt>最终文件名</dt>
+            <dd id="receipt-file" class="gy-mono gy-wrap-anywhere">-</dd>
+          </div>
+          <div class="gy-receipt-row">
+            <dt>大小</dt>
+            <dd id="receipt-bytes" class="gy-tabular">-</dd>
+          </div>
+          <div class="gy-receipt-row">
+            <dt>SHA-256</dt>
+            <dd id="receipt-sha256" class="gy-mono gy-wrap-anywhere">-</dd>
+          </div>
+        </dl>
+        <p id="receipt-rename-note" class="gy-note" hidden>目标目录已存在同名文件，桌面端已自动无覆盖递增避让命名。</p>
+      </aside>
+
+      <p id="upload-status" class="gy-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <footer class="gy-footer">
+      <p>GridYard-Next · 零外网纯局域网传输 · 全部路径校验与终态裁决均在桌面端执行</p>
+    </footer>
+  </main>
+
+  <script id="gy-boot" type="application/json">__BOOT__</script>
+  <script src="/panel.js" defer></script>
+</body>
+</html>

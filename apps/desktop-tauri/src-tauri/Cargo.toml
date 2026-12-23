@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Standalone Tauri 2 desktop shell workspace (DEC-014 / AGENTS.md §2.1).
+# Intentionally isolated from the root core Cargo workspace so tauri / wry /
+# MPL-2.0 crates NEVER enter the core dependency graph.
+
+[package]
+name = "gridyard-desktop-tauri"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+gridyard-core = { path = "../../../crates/gridyard-core" }
+gridyard-net = { path = "../../../crates/gridyard-net" }
+gridyard-proto = { path = "../../../crates/gridyard-proto" }
+gridyard-storage = { path = "../../../crates/gridyard-storage" }
+gridyard-web-portal = { path = "../../../crates/gridyard-web-portal" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "macros", "signal"] }
+dirs = "7"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+exit = "deny"
+print_stdout = "warn"
+print_stderr = "warn"

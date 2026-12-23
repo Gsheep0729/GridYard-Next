@@ -87,6 +87,11 @@ const SEEN_CHAT_IDS: usize = 4_096;
 
 /// 组合根 / 节点发给连接任务的控制消息。
 pub(crate) enum LinkCmd {
+    /// 节点发起的本地断连：先有界排空已入队/已确认帧并执行 `yamux::Connection::poll_close`，再拆除连接。
+    GracefulClose {
+        /// 优雅关闭完成回执。
+        done: oneshot::Sender<()>,
+    },
     /// 重新索取信任裁决（`RefreshTrust`）。回执携带本次裁决结论或裁决失败原因，
     /// 供调用方确认「刷新是否真正完成」，不得以命令入队即回成功。
     Reauthorize {
@@ -372,6 +377,7 @@ pub(crate) struct Link {
     cmd_tx: mpsc::Sender<LinkCmd>,
     cmd_rx: mpsc::Receiver<LinkCmd>,
     opener: LinkOpener,
+    graceful: Option<crate::link::GracefulCloseHandle>,
     inbound_rx: mpsc::Receiver<yamux::Stream>,
     streams: StreamSet,
     stream_meta: HashMap<u64, StreamMeta>,
@@ -476,6 +482,25 @@ impl Link {
 
     async fn handle_cmd(&mut self, cmd: LinkCmd) -> Result<(), NetError> {
         match cmd {
+            LinkCmd::GracefulClose { done } => {
+                // 丢弃控制写句柄让专属写任务写完并 flush/shutdown，再触发 yamux poll_close 有界送出。
+                drop(self.control.take());
+                if let Some(graceful) = self.graceful.take() {
+                    graceful.trigger.cancel();
+                    let cancel = self.cancel.clone();
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {},
+                        _ = tokio::time::timeout(
+                            crate::link::GRACEFUL_CLOSE_TIMEOUT + Duration::from_millis(100),
+                            graceful.done,
+                        ) => {},
+                    }
+                }
+                self.cancel.cancel();
+                let _ = done.send(());
+                Ok(())
+            }
             LinkCmd::Reauthorize { reply } => {
                 self.request_trust(Some(reply));
                 Ok(())
@@ -887,7 +912,7 @@ impl Link {
             Role::Initiator => yamux::Mode::Client,
             Role::Responder => yamux::Mode::Server,
         };
-        let opener = crate::link::spawn_yamux(
+        let (opener, graceful) = crate::link::spawn_yamux(
             stream,
             mode,
             cancel.clone(),
@@ -906,6 +931,7 @@ impl Link {
             cmd_tx,
             cmd_rx,
             opener,
+            graceful: Some(graceful),
             inbound_rx,
             streams: StreamSet::default(),
             stream_meta: HashMap::new(),

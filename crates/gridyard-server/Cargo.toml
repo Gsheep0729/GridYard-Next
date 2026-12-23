@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "gridyard-server"
+description = "GridYard 独立无头校内协调与盲转发中继服务（WP-07 MVP）：参数化监听、分区目录鉴权、双角色一次性 HMAC 票据、零落盘 E2E TLS 密文透传、配额限流与可选 WSS 443（无 UI）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gridyard-proto = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal", "sync", "time", "macros", "io-util"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+ring = { workspace = true }
+tracing = { workspace = true }
+tokio-util = { workspace = true }
+futures = { workspace = true }
+tokio-tungstenite = { workspace = true }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+base64 = { workspace = true }
+
+[dev-dependencies]
+rcgen = { workspace = true }
+
+[lints]
+workspace = true

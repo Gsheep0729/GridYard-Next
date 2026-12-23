@@ -897,7 +897,28 @@ impl NodeActor {
             NetCommand::Connect { target, reply } => self.connect(target, reply),
             NetCommand::DisconnectPeer { peer_id } => {
                 if let Some(link) = self.links.remove(&peer_id) {
-                    link.cancel.cancel();
+                    let (done_tx, done_rx) = oneshot::channel();
+                    if link
+                        .tx
+                        .try_send(LinkCmd::GracefulClose { done: done_tx })
+                        .is_ok()
+                    {
+                        let link_cancel = link.cancel.clone();
+                        let ctx_cancel = self.ctx.cancel.clone();
+                        self.ctx.tracker.spawn(async move {
+                            tokio::select! {
+                                biased;
+                                _ = ctx_cancel.cancelled() => {},
+                                _ = tokio::time::timeout(
+                                    crate::link::GRACEFUL_CLOSE_TIMEOUT + Duration::from_millis(200),
+                                    done_rx,
+                                ) => {},
+                            }
+                            link_cancel.cancel();
+                        });
+                    } else {
+                        link.cancel.cancel();
+                    }
                 }
                 self.reject_pending(peer_id, unavailable("peer_disconnected_locally"));
             }

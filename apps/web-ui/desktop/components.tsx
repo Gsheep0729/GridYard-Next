@@ -1,0 +1,577 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Reusable desktop UI primitives: TierBadge, TrustBadge, FingerprintGrid (64-hex zero truncation),
+// GPU scaleX ProgressBar, ToastStack, HttpCompatAlertDialog (04 §1.5), SasPairingDialog, MismatchRevokeDialog.
+
+import { useEffect, useRef, useState } from "react";
+import type { CSSProperties, JSX, KeyboardEvent } from "react";
+
+import { getConnTierMeta } from "../shared/conn_tier_badge.js";
+import type { ConnTier } from "../shared/conn_tier_badge.js";
+import { diffFingerprints, isValidFingerprintHex } from "../shared/fingerprint_grid.js";
+import { formatFingerprintMatrix } from "../shared/format.js";
+import { HTTP_COMPAT_CONFIRM_PHRASE } from "../shared/schemas.js";
+import type { ToastItem } from "../shared/toast_queue.js";
+import { quantizeProgress } from "../shared/transfer_reducer.js";
+import { getTrustStatePresentation } from "../shared/trust_state_view.js";
+import type { TrustBackendState } from "../shared/trust_state_view.js";
+
+import { Icon } from "./icons.js";
+import type { DesktopIconName } from "./icons.js";
+
+function tierIconName(tier: ConnTier): DesktopIconName {
+  switch (tier) {
+    case 0:
+      return "tier-direct";
+    case 1:
+      return "tier-holepunch";
+    case 2:
+      return "tier-relay";
+    case 3:
+      return "tier-server";
+    case 4:
+      return "tier-unreachable";
+  }
+}
+
+function tierBadgeClass(tier: ConnTier): string {
+  switch (tier) {
+    case 0:
+      return "gy-badge gy-badge-direct";
+    case 1:
+      return "gy-badge gy-badge-holepunch";
+    case 2:
+      return "gy-badge gy-badge-relay";
+    case 3:
+      return "gy-badge gy-badge-server-relay";
+    case 4:
+      return "gy-badge gy-badge-neutral";
+  }
+}
+
+export function TierBadge({ tier }: { readonly tier: ConnTier }): JSX.Element {
+  const meta = getConnTierMeta(tier);
+  return (
+    <span className={tierBadgeClass(tier)}>
+      <Icon name={tierIconName(tier)} size={13} />
+      <span>
+        {meta.shortCode} {meta.label}
+      </span>
+    </span>
+  );
+}
+
+function trustIconName(state: TrustBackendState): DesktopIconName {
+  switch (state) {
+    case "Untrusted":
+      return "shield";
+    case "Pending":
+      return "shield-clock";
+    case "Trusted":
+      return "shield-check";
+    case "Revoked":
+      return "shield-off";
+    case "MismatchLocked":
+    case "StoreCorruptOrUnreadable":
+      return "shield-alert";
+  }
+}
+
+export function TrustBadge({ state }: { readonly state: TrustBackendState }): JSX.Element {
+  const info = getTrustStatePresentation(state);
+  return (
+    <span className={`gy-badge gy-badge-${info.tone}`}>
+      <Icon name={trustIconName(state)} size={13} />
+      <span>{info.badgeLabel}</span>
+    </span>
+  );
+}
+
+interface ProgressBarProps {
+  readonly ratio: number;
+  readonly variant?: "default" | "paused" | "error" | "success";
+  readonly label: string;
+}
+
+export function ProgressBar({
+  ratio,
+  variant = "default",
+  label,
+}: ProgressBarProps): JSX.Element {
+  const q = quantizeProgress(ratio);
+  const style: CSSProperties & Record<"--progress", string> = {
+    "--progress": q.scaleX.toFixed(4),
+  };
+  const variantClass =
+    variant === "default" ? "" : ` gy-progress-fill-${variant}`;
+  return (
+    <div
+      className="gy-progress-track"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(q.ariaValueNow)}
+    >
+      <div className={`gy-progress-fill${variantClass}`} style={style} />
+    </div>
+  );
+}
+
+interface FingerprintGridProps {
+  readonly hex: string;
+  readonly compareHex?: string | null;
+  readonly title?: string;
+  readonly onCopy?: (value: string) => void;
+}
+
+export function FingerprintGrid({
+  hex,
+  compareHex = null,
+  title = "完整 64 位 DER SHA-256 指纹",
+  onCopy,
+}: FingerprintGridProps): JSX.Element {
+  const normalized = hex.toLowerCase();
+  if (!isValidFingerprintHex(normalized)) {
+    return (
+      <div className="gy-fp-box">
+        <span className="gy-fp-tag">{title}</span>
+        <span className="gy-muted-text">尚未获取到合法的 64 位小写 hex 指纹</span>
+      </div>
+    );
+  }
+  const matrix = formatFingerprintMatrix(normalized);
+  const diff = compareHex !== null ? diffFingerprints(normalized, compareHex.toLowerCase()) : null;
+
+  return (
+    <div className="gy-fp-box">
+      <div className="gy-row-between">
+        <span className="gy-fp-tag">{title}</span>
+        {onCopy !== undefined && (
+          <button
+            type="button"
+            className="gy-btn gy-btn-sm"
+            aria-label="复制 64 位完整 SHA-256 指纹"
+            onClick={() => onCopy(normalized)}
+          >
+            <Icon name="copy" size={14} />
+            <span>复制完整指纹</span>
+          </button>
+        )}
+      </div>
+      <div className="gy-fp-grid" aria-label={normalized}>
+        {matrix.map((row, rowIdx) => (
+          <div className="gy-fp-row" key={rowIdx}>
+            {row.map((cell, colIdx) => {
+              const cellIdx = rowIdx * 4 + colIdx;
+              const isDiff = diff?.valid === true && diff.diffMask[cellIdx] === true;
+              const isEdge = cell.highlight === "first16" || cell.highlight === "last16";
+              const cls = isDiff
+                ? "gy-fp-cell gy-fp-cell-diff"
+                : isEdge
+                  ? "gy-fp-cell gy-fp-cell-edge"
+                  : "gy-fp-cell";
+              return (
+                <span className={cls} key={colIdx}>
+                  {cell.text}
+                  {isDiff ? " [≠]" : ""}
+                </span>
+              );
+            })}
+            {rowIdx === 0 && <span className="gy-fp-tag">前 16 位</span>}
+            {rowIdx === 3 && <span className="gy-fp-tag">后 16 位</span>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+interface ToastStackProps {
+  readonly items: readonly ToastItem[];
+  readonly onDismiss: (id: string) => void;
+}
+
+export function ToastStack({ items, onDismiss }: ToastStackProps): JSX.Element | null {
+  if (items.length === 0) {
+    return null;
+  }
+  return (
+    <div className="gy-toast-stack" aria-live="polite" aria-atomic="true">
+      {items.map((item) => (
+        <div
+          key={item.id}
+          role="status"
+          className={`gy-toast gy-toast-${item.tone}`}
+        >
+          <span>{item.message}</span>
+          <button
+            type="button"
+            className="gy-btn gy-btn-ghost gy-btn-sm"
+            aria-label="关闭提示"
+            onClick={() => onDismiss(item.id)}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+interface HttpCompatAlertDialogProps {
+  readonly open: boolean;
+  readonly onKeepHttps: () => void;
+  readonly onConfirmEnable: (confirmationPhrase: typeof HTTP_COMPAT_CONFIRM_PHRASE) => void;
+}
+
+/**
+ * Mandatory non-bypassable alertdialog per 04 §1.5:
+ * - Solid surface (--gy-surface-solid), NO glass.
+ * - Initial focus strictly on「保持 HTTPS 安全模式」.
+ * - Backdrop click ignored (neither closes nor confirms).
+ * - Esc keeps HTTPS.
+ * - Danger button NOT bound to default Enter; requires unchecked risk checkbox.
+ */
+export function HttpCompatAlertDialog({
+  open,
+  onKeepHttps,
+  onConfirmEnable,
+}: HttpCompatAlertDialogProps): JSX.Element | null {
+  const [acknowledged, setAcknowledged] = useState(false);
+  const safeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const dangerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const checkboxRef = useRef<HTMLInputElement | null>(null);
+  const lastFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setAcknowledged(false);
+      return;
+    }
+    lastFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const timer = window.setTimeout(() => {
+      safeBtnRef.current?.focus();
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      lastFocusRef.current?.focus();
+    };
+  }, [open]);
+
+  if (!open) {
+    return null;
+  }
+
+  const handleKeyDown = (ev: KeyboardEvent<HTMLDivElement>): void => {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      onKeepHttps();
+      return;
+    }
+    if (ev.key === "Tab") {
+      const focusables: HTMLElement[] = [];
+      if (checkboxRef.current !== null) {
+        focusables.push(checkboxRef.current);
+      }
+      if (safeBtnRef.current !== null) {
+        focusables.push(safeBtnRef.current);
+      }
+      if (acknowledged && dangerBtnRef.current !== null) {
+        focusables.push(dangerBtnRef.current);
+      }
+      if (focusables.length > 0) {
+        const currentIdx =
+          document.activeElement instanceof HTMLElement
+            ? focusables.indexOf(document.activeElement)
+            : -1;
+        ev.preventDefault();
+        const nextIdx = ev.shiftKey
+          ? currentIdx <= 0
+            ? focusables.length - 1
+            : currentIdx - 1
+          : currentIdx < 0 || currentIdx >= focusables.length - 1
+            ? 0
+            : currentIdx + 1;
+        focusables[nextIdx]?.focus();
+      }
+      return;
+    }
+    // Danger button must never be triggered via default Enter shortcut inside alertdialog.
+    if (ev.key === "Enter" && ev.target !== safeBtnRef.current) {
+      if (
+        ev.target === dangerBtnRef.current ||
+        !(ev.target instanceof HTMLInputElement)
+      ) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    }
+  };
+
+  return (
+    <div
+      className="gy-modal-backdrop"
+      role="presentation"
+      onClick={(ev) => {
+        // Backdrop click is strictly blocked for high-risk alertdialog.
+        if (ev.target === ev.currentTarget) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+      }}
+    >
+      <div
+        className="gy-alertdialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="gy-http-compat-title"
+        aria-describedby="gy-http-compat-desc"
+        onKeyDown={handleKeyDown}
+      >
+        <h2 id="gy-http-compat-title" className="gy-modal-title">
+          <Icon name="alert" size={20} />
+          <span>确认开启明文 HTTP 兼容模式？</span>
+        </h2>
+        <p id="gy-http-compat-desc" className="gy-card-desc">
+          默认已关闭。开启后仅在局域网临时监听明文 HTTP，最长 <strong>10 分钟</strong>后自动关闭，且不会沿用 HTTPS 档的 PIN 或会话令牌。
+        </p>
+        <ul className="gy-risk-list">
+          <li>
+            <strong>非 Secure Context</strong>：浏览器安全上下文失效，<code>crypto.subtle</code> 等 Web 安全能力不可用。
+          </li>
+          <li>
+            <strong>明文局域网传输，无防篡改加密</strong>：PIN、文件字节流与消息在局域网内明文可见。
+          </li>
+          <li>
+            <strong>存在中间人（MITM）与窃听风险</strong>：仅限可信近距离临时互传，传输结束后请立即切回 HTTPS。
+          </li>
+        </ul>
+        <div className="gy-phrase-box">
+          确认契约串：{HTTP_COMPAT_CONFIRM_PHRASE}
+        </div>
+        <label className="gy-checkbox-row">
+          <input
+            ref={checkboxRef}
+            type="checkbox"
+            checked={acknowledged}
+            onChange={(ev) => setAcknowledged(ev.target.checked)}
+          />
+          <span>我已了解上述明文传输、非安全上下文与中间人风险，仅在可信近距离环境临时开启。</span>
+        </label>
+        <div className="gy-row-between">
+          <button
+            ref={safeBtnRef}
+            type="button"
+            className="gy-btn gy-btn-primary"
+            onClick={onKeepHttps}
+          >
+            <Icon name="lock" size={15} />
+            <span>保持 HTTPS 安全模式</span>
+          </button>
+          <button
+            ref={dangerBtnRef}
+            type="button"
+            className="gy-btn gy-btn-danger"
+            disabled={!acknowledged}
+            aria-disabled={!acknowledged}
+            onClick={() => {
+              if (!acknowledged) {
+                return;
+              }
+              onConfirmEnable(HTTP_COMPAT_CONFIRM_PHRASE);
+            }}
+          >
+            <Icon name="unlock" size={15} />
+            <span>确认开启明文 HTTP</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface SasPairingDialogProps {
+  readonly peerId: string;
+  readonly deviceName: string;
+  readonly code: string;
+  readonly onConfirm: (peerId: string) => void;
+  readonly onMismatch: (peerId: string) => void;
+  readonly onCancel: (peerId: string) => void;
+}
+
+export function SasPairingDialog({
+  peerId,
+  deviceName,
+  code,
+  onConfirm,
+  onMismatch,
+  onCancel,
+}: SasPairingDialogProps): JSX.Element {
+  const [checked, setChecked] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setChecked(false);
+    const timer = window.setTimeout(() => cancelRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [peerId, code]);
+
+  return (
+    <div
+      className="gy-modal-backdrop"
+      role="presentation"
+      onKeyDown={(ev) => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          onCancel(peerId);
+        }
+      }}
+    >
+      <div
+        className="gy-modal-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="gy-sas-title"
+      >
+        <h2 id="gy-sas-title" className="gy-modal-title">
+          <Icon name="shield-clock" size={20} />
+          <span>核对配对校验码 · {deviceName}</span>
+        </h2>
+        <p className="gy-card-desc">
+          请在对方设备屏幕核对下方 6 位 SAS 校验码完全一致后再确认信任。若任何一位不符，请点击“报告不匹配”以锁定。
+        </p>
+        <div className="gy-row">
+          <span className="gy-pin-display">{code}</span>
+        </div>
+        <FingerprintGrid hex={peerId} title="对端身份指纹（64 位小写 hex）" />
+        <label className="gy-checkbox-row">
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={(ev) => setChecked(ev.target.checked)}
+          />
+          <span>我已在对方设备上逐位核对校验码与指纹完全一致</span>
+        </label>
+        <div className="gy-row-between">
+          <div className="gy-row">
+            <button
+              ref={cancelRef}
+              type="button"
+              className="gy-btn"
+              onClick={() => onCancel(peerId)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="gy-btn gy-btn-danger"
+              onClick={() => onMismatch(peerId)}
+            >
+              <Icon name="shield-alert" size={14} />
+              <span>报告不匹配</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            className="gy-btn gy-btn-primary"
+            disabled={!checked}
+            aria-disabled={!checked}
+            onClick={() => {
+              if (checked) {
+                onConfirm(peerId);
+              }
+            }}
+          >
+            <Icon name="shield-check" size={14} />
+            <span>确认信任</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface MismatchRevokeDialogProps {
+  readonly peerId: string;
+  readonly deviceName: string;
+  readonly onCancel: () => void;
+  readonly onConfirmRevoke: (peerId: string) => void;
+}
+
+export function MismatchRevokeDialog({
+  peerId,
+  deviceName,
+  onCancel,
+  onConfirmRevoke,
+}: MismatchRevokeDialogProps): JSX.Element {
+  const [checked, setChecked] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setChecked(false);
+    const timer = window.setTimeout(() => cancelRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [peerId]);
+
+  return (
+    <div
+      className="gy-modal-backdrop"
+      role="presentation"
+      onKeyDown={(ev) => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          onCancel();
+        }
+      }}
+    >
+      <div
+        className="gy-alertdialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="gy-mismatch-revoke-title"
+      >
+        <h2 id="gy-mismatch-revoke-title" className="gy-modal-title">
+          <Icon name="shield-alert" size={20} />
+          <span>解除锁定并吊销 · {deviceName}</span>
+        </h2>
+        <p className="gy-card-desc">
+          安全约束：<strong>严禁从 MismatchLocked 直通 Trusted</strong>。确认后将先吊销该设备（转为 <code>Revoked</code>），如需继续互传，须在带外核实对方身份后重新发起配对并核对 64 位完整指纹。
+        </p>
+        <FingerprintGrid hex={peerId} title="当前锁定设备 ID（64 位小写 hex）" />
+        <label className="gy-checkbox-row">
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={(ev) => setChecked(ev.target.checked)}
+          />
+          <span>我已通过可信带外方式核实情况，确认吊销旧记录（不直接信任）</span>
+        </label>
+        <div className="gy-row-between">
+          <button
+            ref={cancelRef}
+            type="button"
+            className="gy-btn gy-btn-primary"
+            onClick={onCancel}
+          >
+            保持锁定
+          </button>
+          <button
+            type="button"
+            className="gy-btn gy-btn-danger"
+            disabled={!checked}
+            aria-disabled={!checked}
+            onClick={() => {
+              if (checked) {
+                onConfirmRevoke(peerId);
+              }
+            }}
+          >
+            确认吊销（转为 Revoked）
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

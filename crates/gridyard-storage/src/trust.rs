@@ -27,7 +27,7 @@
 //!   | 9 | `StoreCorruptOrUnreadable` 任何业务请求 | 一律 `TrustPinsCorrupted`；仅显式「备份并修复」可退出 |
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::{self};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -334,6 +334,64 @@ enum Condition {
     PersistFailed,
 }
 
+/// Unix 下拒绝跟随符号链接并防 FIFO 阻塞的 `O_NOFOLLOW | O_NONBLOCK` 标志（纯常量，避免为 `gridyard-storage` 引入 `libc` 依赖）。
+#[cfg(unix)]
+const fn unix_open_flags() -> Option<i32> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+        {
+            Some(0o100_000 | 0o4_000)
+        }
+        #[cfg(any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "riscv64",
+            target_arch = "loongarch64",
+            target_arch = "s390x",
+        ))]
+        {
+            Some(0o400_000 | 0o4_000)
+        }
+        #[cfg(not(any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "riscv64",
+            target_arch = "loongarch64",
+            target_arch = "s390x",
+        )))]
+        {
+            None
+        }
+    }
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+    ))]
+    {
+        Some(0x0100 | 0x0004)
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+    )))]
+    {
+        None
+    }
+}
+
 /// 单写信任库；只由信任库 Actor 线程持有并变更。
 pub(crate) struct TrustStore {
     app_data_dir: PathBuf,
@@ -383,9 +441,47 @@ impl TrustStore {
         self.condition = Condition::Corrupt;
     }
 
-    /// 读取（带上限）并严格解析磁盘文件。
+    /// 读取（带上限、拒绝符号链接/非常规文件、Unix 下收紧过宽权限至 `0600`）并严格解析磁盘文件。
     fn parse_file(&self) -> Result<PinFileSchema, String> {
-        let file = File::open(&self.path).map_err(|_| "cannot read the trust store file")?;
+        let path_meta =
+            fs::symlink_metadata(&self.path).map_err(|_| "cannot inspect the trust store file")?;
+        if !path_meta.file_type().is_file() {
+            return Err("the trust store path is not a regular file".to_owned());
+        }
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let Some(flags) = unix_open_flags() else {
+                return Err("unsupported Unix target for safe trust store open".to_owned());
+            };
+            options.custom_flags(flags);
+        }
+        let file = options
+            .open(&self.path)
+            .map_err(|_| "cannot read the trust store file")?;
+        let meta = file
+            .metadata()
+            .map_err(|_| "cannot inspect the trust store file")?;
+        if !meta.file_type().is_file() {
+            return Err("the trust store path is not a regular file".to_owned());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = meta.permissions().mode() & 0o7777;
+            if mode & 0o7177 != 0 {
+                file.set_permissions(fs::Permissions::from_mode(0o600))
+                    .map_err(|_| "cannot tighten permissions on the trust store file")?;
+                let verified = file
+                    .metadata()
+                    .map_err(|_| "cannot inspect the trust store file")?;
+                if verified.permissions().mode() & 0o7177 != 0 {
+                    return Err("the trust store file permissions are too permissive".to_owned());
+                }
+            }
+        }
         let mut limited = file.take(u64::try_from(MAX_TRUST_PINS_BYTES).unwrap_or(u64::MAX) + 1);
         let mut bytes = Vec::new();
         limited

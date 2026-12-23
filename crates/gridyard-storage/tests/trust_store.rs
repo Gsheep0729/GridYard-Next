@@ -544,3 +544,60 @@ async fn trust_store_path_occupied_by_a_directory_is_reported_and_repaired_witho
     assert!(handle.inspect().await.unwrap().is_empty());
     storage.shutdown();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn trust_store_tightens_permissive_0644_file_to_0600_on_load() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new("trust-0644");
+    let path = dir.path().join(PINS);
+    fs::write(&path, EMPTY_FILE).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(mode_of(&path), 0o644);
+
+    let (storage, report) = open(dir.path());
+    assert_eq!(report.trust, TrustStatus::Healthy);
+    assert_eq!(
+        mode_of(&path),
+        0o600,
+        "load must tighten overly permissive trust_pins.json to 0600"
+    );
+    assert!(storage.trust().inspect().await.unwrap().is_empty());
+    storage.shutdown();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn trust_store_rejects_symlink_without_following_or_modifying_target() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let dir = TempDir::new("trust-symlink");
+    let outside = TempDir::new("trust-symlink-target");
+    let target = outside.path().join("target.json");
+    fs::write(&target, EMPTY_FILE).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let path = dir.path().join(PINS);
+    symlink(&target, &path).unwrap();
+
+    let (storage, report) = open(dir.path());
+    assert!(
+        matches!(report.trust, TrustStatus::StoreCorruptOrUnreadable { .. }),
+        "symlink trust_pins.json must fail-closed, got {report:?}"
+    );
+    assert_eq!(storage.trust().inspect().await, Err(TrustError::Corrupted));
+    assert_eq!(
+        mode_of(&target),
+        0o644,
+        "symlink target permissions must never be modified"
+    );
+    assert_eq!(fs::read(&target).unwrap(), EMPTY_FILE);
+    assert!(
+        fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    storage.shutdown();
+}
