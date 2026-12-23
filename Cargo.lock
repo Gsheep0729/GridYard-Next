@@ -423,6 +423,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "gridyard-server"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "futures",
+ "gridyard-proto",
+ "rcgen",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "gridyard-storage"
 version = "0.1.0"
 dependencies = [

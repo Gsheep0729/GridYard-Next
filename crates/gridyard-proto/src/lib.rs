@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `gridyard-proto` — GridYard 协议 v2（`docs/specs/01-proto-v2-wire-and-ack.md`、
-//! `docs/specs/02-error-codes-and-trust-states.md`，均 `FROZEN (v1.0, 2026-12-19)`）。
+//! `docs/specs/02-error-codes-and-trust-states.md`，均 `FROZEN (v1.1, 2026-12-20)`）。
 //!
 //! 纯逻辑 crate：`10 B` 帧头与定长 `31 B` `GYS2` 流头编解码、`MsgType` 码表、`Hello` 宽松协商、
 //! `Len` 先检再分配、两级 BLAKE3 校验、逐块 `zstd` 与防炸弹解压、字符串错误码、四阶段 ACK 状态机、

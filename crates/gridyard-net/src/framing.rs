@@ -194,6 +194,7 @@ pub(crate) async fn write_frame<W: AsyncWrite + Unpin>(
 ) -> Result<(), NetError> {
     io.write_all(&header.encode()).await?;
     io.write_all(payload).await?;
+    io.flush().await?;
     Ok(())
 }
 

@@ -1,0 +1,619 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Production Zod v4 contract schemas aligned with:
+//   - crates/gridyard-core/tests/fixtures/core_dtos.v1.json (CoreCommand / CoreEvent, u64 decimal strings)
+//   - crates/gridyard-proto/tests/fixtures/error_codes.v1.json (53 canonical codes)
+//   - crates/gridyard-web-portal HTTP/WS wire contract (snake_case, decimal strings)
+// Retires custom ipc_schemas.ts per DEC-021.
+
+import { z } from "zod";
+
+export const HTTP_COMPAT_CONFIRM_PHRASE =
+  "I_ACKNOWLEDGE_NO_ENCRYPTION_AND_NO_SECURE_CONTEXT" as const;
+
+export const PIN_MAX_FAILURES = 5;
+export const PIN_LOCK_DURATION_MS = 60_000;
+export const COMPAT_HTTP_MAX_MS = 600_000;
+export const SESSION_IDLE_TIMEOUT_MS = 900_000;
+export const SESSION_ABSOLUTE_TIMEOUT_MS = 43_200_000;
+export const MAX_CHAT_BODY_BYTES = 64 * 1024;
+export const MAX_UPLOAD_BYTES = 4_000_000_000;
+
+export const U64_MAX = 18_446_744_073_709_551_615n;
+
+const HEX32_RE = /^[0-9a-f]{32}$/;
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const DECIMAL_U64_RE = /^(?:0|[1-9][0-9]{0,19})$/;
+const PIN6_RE = /^[0-9]{6}$/;
+
+export function isDecimalU64(value: string): boolean {
+  if (!DECIMAL_U64_RE.test(value)) {
+    return false;
+  }
+  try {
+    const parsed = BigInt(value);
+    return parsed >= 0n && parsed <= U64_MAX;
+  } catch {
+    return false;
+  }
+}
+
+export function isValidIpv4(value: string): boolean {
+  const parts = value.split(".");
+  if (parts.length !== 4) {
+    return false;
+  }
+  for (const part of parts) {
+    if (!/^(?:0|[1-9][0-9]{0,2})$/.test(part)) {
+      return false;
+    }
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 0 || n > 255) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isValidIpv6(value: string): boolean {
+  if (!value.includes(":") || value.includes("[") || value.includes("]")) {
+    return false;
+  }
+  if (/[^0-9a-fA-F:.]/.test(value)) {
+    return false;
+  }
+  const halves = value.split("::");
+  if (halves.length > 2) {
+    return false;
+  }
+  const checkGroups = (segment: string, allowIpv4Tail: boolean): number | null => {
+    if (segment === "") {
+      return 0;
+    }
+    const groups = segment.split(":");
+    let count = 0;
+    for (let i = 0; i < groups.length; i += 1) {
+      const group = groups[i];
+      if (group === undefined) {
+        return null;
+      }
+      if (group.includes(".")) {
+        if (!allowIpv4Tail || i !== groups.length - 1 || !isValidIpv4(group)) {
+          return null;
+        }
+        count += 2;
+      } else if (/^[0-9a-fA-F]{1,4}$/.test(group)) {
+        count += 1;
+      } else {
+        return null;
+      }
+    }
+    return count;
+  };
+  if (halves.length === 1) {
+    return checkGroups(halves[0] ?? "", true) === 8;
+  }
+  const left = checkGroups(halves[0] ?? "", false);
+  const right = checkGroups(halves[1] ?? "", true);
+  if (left === null || right === null) {
+    return false;
+  }
+  return left + right < 8;
+}
+
+export function isIpLiteral(value: string): boolean {
+  return isValidIpv4(value) || isValidIpv6(value);
+}
+
+export function isIpPortLiteral(value: string): boolean {
+  if (value.startsWith("[")) {
+    const closeIdx = value.indexOf("]:");
+    if (closeIdx <= 1) {
+      return false;
+    }
+    const host = value.slice(1, closeIdx);
+    const portStr = value.slice(closeIdx + 2);
+    return isValidIpv6(host) && isPortString(portStr, 1);
+  }
+  const colonIdx = value.lastIndexOf(":");
+  if (colonIdx <= 0) {
+    return false;
+  }
+  const host = value.slice(0, colonIdx);
+  const portStr = value.slice(colonIdx + 1);
+  return isValidIpv4(host) && isPortString(portStr, 1);
+}
+
+function isPortString(value: string, min: number): boolean {
+  if (!/^[1-9][0-9]{0,4}$/.test(value)) {
+    return false;
+  }
+  const port = Number(value);
+  return Number.isInteger(port) && port >= min && port <= 65535;
+}
+
+export function isSafeAbsolutePath(value: string): boolean {
+  if (value.length === 0 || value.includes("\0")) {
+    return false;
+  }
+  const isPosixAbs = value.startsWith("/");
+  const isWinAbs = /^[A-Za-z]:[\\/]/.test(value);
+  if (!isPosixAbs && !isWinAbs) {
+    return false;
+  }
+  const segments = value.split(/[\\/]+/);
+  return !segments.some((seg) => seg === "..");
+}
+
+export const u64DecimalSchema = z.string().refine(isDecimalU64, {
+  message: "expected u64 decimal string",
+});
+
+export const hex32Schema = z.string().regex(HEX32_RE, "expected 32 lowercase hex chars");
+export const hex64Schema = z.string().regex(HEX64_RE, "expected 64 lowercase hex chars");
+export const pin6Schema = z.string().regex(PIN6_RE, "expected 6 ASCII digits");
+export const ipLiteralSchema = z.string().refine(isIpLiteral, "expected IP literal without DNS");
+export const ipPortLiteralSchema = z.string().refine(isIpPortLiteral, "expected IP:port literal");
+export const safeAbsolutePathSchema = z
+  .string()
+  .refine(isSafeAbsolutePath, "expected safe absolute path without traversal");
+export const portSchema = z.number().int().min(1).max(65535);
+export const portalPortSchema = z.number().int().min(1024).max(65535);
+export const relayRoleSchema = z.enum(["sender", "receiver"]);
+export const materialModeSchema = z.enum(["glass", "balanced", "solid"]);
+export const visualTrustStateSchema = z.enum([
+  "Untrusted",
+  "Pending",
+  "Trusted",
+  "Revoked",
+  "MismatchLocked",
+]);
+export const connTierSchema = z.enum([
+  "Tier0Direct",
+  "Tier1HolePunch",
+  "Tier2PeerRelay",
+  "Tier3ServerRelay",
+  "Tier4Unreachable",
+]);
+export const errorHandlingSchema = z.enum(["retryable", "manual_action", "policy_blocked"]);
+export const errorCodeSchema = z.string().min(1).max(64).regex(/^[A-Z][A-Za-z0-9]*$/);
+
+export const dtoTargetSchema = z.strictObject({
+  peer_id: hex64Schema,
+  addresses: z.array(ipLiteralSchema).min(1).max(16),
+  tcp_port: portSchema,
+});
+
+export const dtoFileSchema = z.strictObject({
+  index: z.number().int().min(0),
+  rel_path: z.string().min(1).max(1024),
+  size: u64DecimalSchema,
+  chunk_size: z.number().int().min(1),
+});
+
+export const webPortalActionSchema = z.union([
+  z.literal("revoke_sessions"),
+  z.literal("rotate_pin"),
+  z.literal("disable_compat_http"),
+  z.strictObject({
+    change_port: z.strictObject({
+      port: portalPortSchema,
+    }),
+  }),
+  z.strictObject({
+    enable_compat_http: z.strictObject({
+      confirmation: z.literal(HTTP_COMPAT_CONFIRM_PHRASE),
+    }),
+  }),
+  z.strictObject({
+    refresh_certificate: z.strictObject({
+      lan_addrs: z.array(ipLiteralSchema).max(32),
+      host_local_name: z.string().min(1).max(255).nullable(),
+    }),
+  }),
+]);
+
+export const coreCommandSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("start_pairing"), target: dtoTargetSchema }),
+  z.strictObject({ type: z.literal("confirm_pairing"), peer_id: hex64Schema }),
+  z.strictObject({ type: z.literal("report_pairing_mismatch"), peer_id: hex64Schema }),
+  z.strictObject({ type: z.literal("cancel_pairing"), peer_id: hex64Schema }),
+  z.strictObject({ type: z.literal("revoke_trust"), peer_id: hex64Schema }),
+  z.strictObject({ type: z.literal("repair_trust_store") }),
+  z.strictObject({
+    type: z.literal("send_files"),
+    target: dtoTargetSchema,
+    sources: z.array(safeAbsolutePathSchema).min(1),
+  }),
+  z.strictObject({
+    type: z.literal("broadcast_files"),
+    targets: z.array(dtoTargetSchema).min(1),
+    sources: z.array(safeAbsolutePathSchema).min(1),
+  }),
+  z.strictObject({ type: z.literal("accept_transfer"), session_id: hex32Schema }),
+  z.strictObject({
+    type: z.literal("reject_transfer"),
+    session_id: hex32Schema,
+    reason: z.string().max(1024).nullable(),
+  }),
+  z.strictObject({
+    type: z.literal("cancel_transfer"),
+    session_id: hex32Schema,
+    reason: z.string().max(1024).nullable(),
+  }),
+  z.strictObject({ type: z.literal("resume_transfer"), session_id: hex32Schema }),
+  z.strictObject({
+    type: z.literal("send_chat"),
+    target: dtoTargetSchema,
+    body: z.string().min(1).max(MAX_CHAT_BODY_BYTES),
+  }),
+  z.strictObject({ type: z.literal("probe"), target: dtoTargetSchema }),
+  z.strictObject({ type: z.literal("start_relay_host") }),
+  z.strictObject({ type: z.literal("stop_relay_host") }),
+  z.strictObject({
+    type: z.literal("issue_relay_invites"),
+    sender: dtoTargetSchema,
+    receiver: dtoTargetSchema,
+  }),
+  z.strictObject({
+    type: z.literal("join_relay"),
+    relay_addr: ipPortLiteralSchema,
+    pairing_id: hex32Schema,
+    ticket_id: z.string().min(1).max(128),
+    role: relayRoleSchema,
+    expires_at_ms: u64DecimalSchema,
+    mac_hex: hex64Schema,
+  }),
+  z.strictObject({ type: z.literal("set_receive_dir"), path: safeAbsolutePathSchema }),
+  z.strictObject({ type: z.literal("web_portal"), action: webPortalActionSchema }),
+  z.strictObject({ type: z.literal("shutdown") }),
+]);
+
+export const r3ObservedFactSchema = z.strictObject({
+  tier: connTierSchema,
+  target: z.string().min(1),
+  protocol: z.string().min(1),
+  outcome: z.string().min(1),
+  elapsedMs: z.number().finite().nonnegative(),
+  detail: z.string(),
+});
+
+export const r3DiagnosticReportSchema = z.strictObject({
+  schemaVersion: z.number().int().min(1),
+  sampledAtUtc: z.string().min(1),
+  selectedTier: connTierSchema,
+  connectionEstablished: z.boolean(),
+  rateBudget: z.strictObject({
+    maxPktPerSec: z.number().int().positive(),
+    perAttemptTimeoutMs: z.number().int().positive(),
+  }),
+  retentionStatus: z.string().min(1),
+  claimedRootCause: z.null(),
+  guessesAllowed: z.literal(false),
+  redacted: z.literal(true),
+  observedFacts: z.array(r3ObservedFactSchema),
+  unknownItems: z.array(z.string()),
+  guidance: z.array(z.string()),
+});
+
+export const coreEventSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("started"),
+    device_id: hex64Schema,
+    listen_port: z.number().int().min(0).max(65535),
+    history_available: z.boolean(),
+    trust_store_state: z.enum(["healthy", "corrupt_or_unreadable"]),
+    receive_dir_set: z.boolean(),
+  }),
+  z.strictObject({
+    type: z.literal("peer_discovered"),
+    peer_id: hex64Schema,
+    device_name: z.string(),
+    tcp_port: portSchema,
+    address: ipLiteralSchema,
+  }),
+  z.strictObject({
+    type: z.literal("trust_changed"),
+    peer_id: hex64Schema,
+    visual_state: visualTrustStateSchema,
+  }),
+  z.strictObject({
+    type: z.literal("pairing_code"),
+    peer_id: hex64Schema,
+    code: z.string().min(6).max(64),
+  }),
+  z.strictObject({
+    type: z.literal("pairing_completed"),
+    peer_id: hex64Schema,
+  }),
+  z.strictObject({
+    type: z.literal("pairing_failed"),
+    peer_id: hex64Schema.nullable(),
+    code: errorCodeSchema,
+    retry_in_ms: u64DecimalSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("transfer_offered"),
+    session_id: hex32Schema,
+    peer_id: hex64Schema,
+    device_name: z.string(),
+    root_name: z.string(),
+    is_directory: z.boolean(),
+    total_files: z.number().int().min(0),
+    total_bytes: u64DecimalSchema,
+    files: z.array(dtoFileSchema),
+    decide_deadline_ms: u64DecimalSchema,
+  }),
+  z.strictObject({
+    type: z.literal("transfer_progress"),
+    session_id: hex32Schema,
+    file_index: z.number().int().min(0),
+    bytes_done: u64DecimalSchema,
+    bytes_total: u64DecimalSchema,
+  }),
+  z.strictObject({
+    type: z.literal("transfer_item_saved"),
+    session_id: hex32Schema,
+    file_index: z.number().int().min(0),
+    rel_path: z.string().min(1),
+    final_name: z.string().min(1),
+  }),
+  z.strictObject({
+    type: z.literal("transfer_finished"),
+    session_id: hex32Schema,
+    peer_id: hex64Schema.nullable(),
+    direction: z.enum(["send", "recv", "web_recv"]),
+    terminal_state: z.enum(["PeerSaved", "Cancelled", "Rejected", "Failed"]),
+    saved: u64DecimalSchema,
+    failed: u64DecimalSchema,
+    incomplete: u64DecimalSchema,
+    error_code: errorCodeSchema.nullable(),
+  }),
+  z.strictObject({
+    type: z.literal("transfer_interrupted"),
+    session_id: hex32Schema,
+    peer_id: hex64Schema,
+  }),
+  z.strictObject({
+    type: z.literal("chat_received"),
+    peer_id: hex64Schema,
+    msg_id: z.string().min(1),
+    utc_ms: u64DecimalSchema,
+    body: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("chat_sent"),
+    msg_id: z.string().min(1),
+  }),
+  z.strictObject({
+    type: z.literal("chat_delivered"),
+    msg_id: z.string().min(1),
+    status: z.enum(["Delivered", "Duplicate"]),
+  }),
+  z.strictObject({
+    type: z.literal("chat_failed"),
+    msg_id: z.string().min(1).nullable(),
+    code: errorCodeSchema,
+  }),
+  z.strictObject({
+    type: z.literal("diagnostic_ready"),
+    report: r3DiagnosticReportSchema,
+  }),
+  z.strictObject({
+    type: z.literal("relay_host_changed"),
+    listening: z.boolean(),
+    address: z.string().nullable(),
+    expires_at_ms: u64DecimalSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("relay_invited"),
+    from: hex64Schema,
+    relay_addr: ipPortLiteralSchema,
+    expires_at_ms: u64DecimalSchema,
+  }),
+  z.strictObject({
+    type: z.literal("web_portal_started"),
+    urls: z.array(z.string()),
+    fingerprint_hex: hex64Schema,
+    port: z.number().int().min(1).max(65535),
+  }),
+  z.strictObject({
+    type: z.literal("web_portal_certificate_changed"),
+    fingerprint_hex: hex64Schema,
+  }),
+  z.strictObject({
+    type: z.literal("web_portal_pin_locked"),
+    locked_until_ms: u64DecimalSchema,
+  }),
+  z.strictObject({
+    type: z.literal("web_portal_pin_unlocked"),
+  }),
+  z.strictObject({
+    type: z.literal("web_portal_session_authorized"),
+    verified: z.boolean(),
+  }),
+  z.strictObject({
+    type: z.literal("web_portal_upload_completed"),
+    file_name: z.string().min(1),
+    bytes: u64DecimalSchema,
+    sha256_hex: hex64Schema,
+  }),
+  z.strictObject({
+    type: z.literal("web_portal_upload_aborted"),
+    error_code: errorCodeSchema,
+  }),
+  z.strictObject({
+    type: z.literal("web_portal_compat_changed"),
+    enabled: z.boolean(),
+    port: z.number().int().min(1).max(65535).nullable(),
+    expires_at_ms: u64DecimalSchema.optional(),
+  }),
+  z.strictObject({ type: z.literal("shutting_down") }),
+  z.strictObject({
+    type: z.literal("shutdown_finished"),
+    stop_accept_ms: u64DecimalSchema,
+    net_drain_ms: u64DecimalSchema,
+    storage_drain_ms: u64DecimalSchema,
+    exit_ready_ms: u64DecimalSchema,
+    orphan_tasks: u64DecimalSchema,
+  }),
+  z.strictObject({
+    type: z.literal("error"),
+    code: errorCodeSchema,
+    detail: z.string().max(1024),
+    session_id: hex32Schema.nullable(),
+  }),
+]);
+
+// --- Web Portal HTTP/WS wire schemas (gridyard-web-portal exact contract) ---
+export const portalPinRequestSchema = z.strictObject({
+  pin: pin6Schema,
+  fingerprint_first16: z.string().regex(/^[0-9a-f]{16}$/).optional(),
+  fingerprint_last16: z.string().regex(/^[0-9a-f]{16}$/).optional(),
+});
+
+export const portalPinOkSchema = z.strictObject({
+  token: hex64Schema,
+  verified: z.boolean(),
+  session_idle_timeout_ms: u64DecimalSchema,
+  session_absolute_timeout_ms: u64DecimalSchema,
+});
+
+export const portalUploadOkSchema = z.strictObject({
+  bytes: u64DecimalSchema,
+  sha256: hex64Schema,
+  file: z.string().min(1),
+});
+
+export const portalWsEventSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("session"),
+    verified: z.boolean(),
+    session_idle_timeout_ms: u64DecimalSchema,
+    session_absolute_timeout_ms: u64DecimalSchema,
+  }),
+  z.strictObject({
+    type: z.literal("certificate_changed"),
+    fingerprint: hex64Schema,
+  }),
+  z.strictObject({
+    type: z.literal("pin_locked"),
+    locked_until_ms: u64DecimalSchema,
+  }),
+  z.strictObject({ type: z.literal("pin_unlocked") }),
+  z.strictObject({
+    type: z.literal("compat_enabled"),
+    port: u64DecimalSchema,
+    expires_at_ms: u64DecimalSchema,
+  }),
+  z.strictObject({ type: z.literal("compat_disabled") }),
+  z.strictObject({
+    type: z.literal("upload_progress"),
+    bytes: u64DecimalSchema,
+    total: u64DecimalSchema,
+  }),
+  z.strictObject({
+    type: z.literal("upload_completed"),
+    file: z.string().min(1),
+    bytes: u64DecimalSchema,
+    sha256: hex64Schema,
+  }),
+]);
+
+// --- Desktop Portal Management Snapshot (returned by Tauri host from PortalHandle) ---
+export const portalSnapshotSchema = z.strictObject({
+  running: z.boolean(),
+  urls: z.array(z.string()),
+  fingerprint_hex: hex64Schema.nullable(),
+  port: z.number().int().min(1).max(65535).nullable(),
+  display_host: z.string().nullable(),
+  current_pin: pin6Schema.nullable(),
+  compat_enabled: z.boolean(),
+  compat_port: z.number().int().min(1).max(65535).nullable(),
+  compat_pin: pin6Schema.nullable(),
+  compat_expires_at_ms: u64DecimalSchema.nullable(),
+  locked_until_ms: u64DecimalSchema.nullable(),
+});
+
+// --- Host Environment Snapshot ---
+export const hostEnvSchema = z.strictObject({
+  platform: z.enum(["linux", "windows", "macos", "preview"]),
+  dmabuf_disabled: z.boolean(),
+  default_material: materialModeSchema,
+  tray_available: z.boolean(),
+  receive_dir: z.string().nullable(),
+  compat_publish_mode: z.boolean(),
+  device_name: z.string(),
+  app_version: z.string(),
+});
+
+// --- Backup Manifest (closed key set, zero secrets guaranteed) ---
+export const CLOSED_PREFERENCE_KEYS = [
+  "device_name",
+  "material_mode",
+  "compat_publish_mode",
+  "receive_dir",
+  "portal_preferred_port",
+] as const;
+
+export const backupPreferencesSchema = z.strictObject({
+  device_name: z.string().min(1).max(64).optional(),
+  material_mode: materialModeSchema.optional(),
+  compat_publish_mode: z.boolean().optional(),
+  receive_dir: z.string().max(1024).optional(),
+  portal_preferred_port: portalPortSchema.optional(),
+});
+
+export const backupManifestSchema = z.strictObject({
+  schema_version: z.literal(1),
+  exported_at_ms: u64DecimalSchema,
+  exclude_secrets: z.literal(true),
+  requires_repairing_on_import: z.literal(true),
+  preferences: backupPreferencesSchema,
+  session_count: u64DecimalSchema,
+  chat_count: u64DecimalSchema,
+});
+
+export type CoreCommand = z.infer<typeof coreCommandSchema>;
+export type CoreEvent = z.infer<typeof coreEventSchema>;
+export type DtoTarget = z.infer<typeof dtoTargetSchema>;
+export type DtoFile = z.infer<typeof dtoFileSchema>;
+export type WebPortalAction = z.infer<typeof webPortalActionSchema>;
+export type PortalSnapshot = z.infer<typeof portalSnapshotSchema>;
+export type HostEnv = z.infer<typeof hostEnvSchema>;
+export type R3DiagnosticReport = z.infer<typeof r3DiagnosticReportSchema>;
+export type BackupManifest = z.infer<typeof backupManifestSchema>;
+export type PortalWsEvent = z.infer<typeof portalWsEventSchema>;
+
+/** Monotonic generation gate helper (guards late cross-connection/stale callbacks). */
+export interface GenerationGate {
+  accept(sessionId: string, generation: bigint): boolean;
+  reset(sessionId: string): void;
+}
+
+export function createGenerationGate(): GenerationGate {
+  const watermarks = new Map<string, bigint>();
+  return {
+    accept(sessionId: string, generation: bigint): boolean {
+      if (generation <= 0n) {
+        return false;
+      }
+      const prev = watermarks.get(sessionId) ?? 0n;
+      if (generation <= prev) {
+        return false;
+      }
+      watermarks.set(sessionId, generation);
+      return true;
+    },
+    reset(sessionId: string): void {
+      watermarks.delete(sessionId);
+    },
+  };
+}
+
+export function parseCoreCommand(input: unknown): CoreCommand {
+  return coreCommandSchema.parse(input);
+}
+
+export function parseCoreEvent(input: unknown): CoreEvent {
+  return coreEventSchema.parse(input);
+}
