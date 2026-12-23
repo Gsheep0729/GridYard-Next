@@ -92,3 +92,13 @@
 1. `docs/handoffs/T-013-handoff.md`（≤160 行）：四波次矩阵、各层测试/门禁退出码、直连双浏览器联调结果、`SetCompatPublishMode`/`ExportBackupSummary` 接线验证、零警告构建与 `.deb`/烟测指标、两维度审查结论、诚实未覆盖项。
 2. 仅更新 `docs/STATUS.md` 顶部写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。
+
+
+---
+
+## 总架构师验收与归档评语（2026-12-23）
+
+- **验收结论**：`Pass`（`0 BLOCKING`，`0` 编译警告，合并提交 `c4497a4`，分支 `feat/t013-linux-e2e-integration-and-polish` → `main`）。
+- **独立复验摘要**：只读禁区零改动、`P0-SETUP` 6/6 SHA-256 一致、零残留后台进程、`replace_owned_state_file()` 仍仅限 3 处合法生产调用点、零新增 Rust `unsafe`；`error_catalog.ts` / `index.html` `"安全"` `0/0`、`portal.ts` / `panel.js` 仅留纵深兜底正则 `1` 处；独立重跑 `build.mjs --check-portal`（字节级零漂移）与 `node --test` `30/30`（`172.91 ms`）；原始 `04-test-ws-final2.log` 重算 `suites=70 raw_passed=545 failed=0 ignored=0`（去重 `543`）；`w3-final/02-clippy.log` 与 `04-release.log` `warning:` 计数均为 `0`；`cargo-deny` 双端 `licenses ok`、`npm-licenses-all.json` 9/9 外部包 `MIT`；`06-package-smoke.log`（`.deb` `6,837,862 B`、`ldd 129/0`、`ipcDirMode=0o700`、`activateSockMode=0o600`、`portalProbe 200 OK`、`Pss 152.1 MiB`、`SIGTERM 31.61 ms`）与 `browser-e2e-direct-final.log`（Chrome 142 & Firefox 143 零代理直连全过）核查一致。
+- **结构性微差备忘**：§4 略漏列 `gridyard-net/src/api.rs`、`gridyard-storage/src/{backup.rs,lib.rs}`（因 `NetCommand` 与 `BackupSummary` 归属需要），已诚实登记，零越界。
+- **转交 `T-014`**：全栈代码质量与可靠性复审、`gridyard-server` 可选节点 Ed25519 身份确认、`single_instance.rs` `uid`/退避与旧 `ipc::set_compat_publish_mode` 清理、3 GB 真实压测/大文件续传/桌面 6 视图双浏览器实测、跨平台可移植性盘点与发行前准备。
