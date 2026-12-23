@@ -263,7 +263,36 @@ describe("Portal wire schemas (zod v4 & zod/mini)", () => {
       }).success,
       true,
     );
-    assert.equal(mini.portalPinInputSchema.safeParse("123456").success, true);
+    assert.equal(
+      schemas.coreCommandSchema.safeParse({ type: "set_compat_publish_mode", enabled: true }).success,
+      true,
+    );
+    assert.equal(
+      schemas.coreCommandSchema.safeParse({ type: "set_compat_publish_mode", enabled: "yes" }).success,
+      false,
+    );
+    assert.equal(
+      schemas.coreCommandSchema.safeParse({ type: "export_backup_summary" }).success,
+      true,
+    );
+    assert.equal(
+      schemas.coreCommandSchema.safeParse({ type: "export_backup_summary", extra: 1 }).success,
+      false,
+    );
+    assert.equal(
+      mini.portalUploadSuccessSchema.safeParse({
+        bytes: "4096",
+        sha256: hex64,
+        file: "demo.pdf",
+        compat_publish: true,
+        non_atomic_warning: "非原子可见",
+      }).success,
+      true,
+    );
+    assert.equal(
+      mini.portalPinInputSchema.safeParse("123456").success,
+      true,
+    );
     assert.equal(mini.portalPinInputSchema.safeParse("12345").success, false);
   });
 

@@ -40,7 +40,10 @@ pub mod shutdown;
 pub mod trust_gate;
 
 pub use config::{CoreConfig, WebPortalSettings};
-pub use dto::{CoreCommand, CoreEvent, DtoFile, DtoTarget, WebPortalAction};
+pub use dto::{
+    BackupSummaryDto, BackupSummaryPreferencesDto, CoreCommand, CoreEvent, DtoFile, DtoTarget,
+    WebPortalAction,
+};
 pub use error::CoreError;
 pub use fanout::{FanoutPlan, FanoutSession, FanoutTarget, Leakage};
 pub use ledger::{

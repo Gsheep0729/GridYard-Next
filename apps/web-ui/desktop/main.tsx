@@ -284,11 +284,13 @@ function DesktopApp(): JSX.Element {
         message: `已选择 ${paths.length} 项文件`,
         tone: "info",
       });
-    } else if (state.isPreview) {
+    } else {
       dispatch({
         type: "PUSH_TOAST",
-        id: "pick-files-preview",
-        message: "预览模式无法打开原生文件对话框",
+        id: "pick-files-guide",
+        message: state.isPreview
+          ? "预览模式无法打开原生文件对话框"
+          : "当前 Linux 桌面构建未内置系统文件对话框，请直接将文件或目录拖入本窗口添加。",
         tone: "info",
       });
     }
@@ -299,8 +301,17 @@ function DesktopApp(): JSX.Element {
     if (dir !== null) {
       dispatch({ type: "SET_RECEIVE_DIR_LOCAL", path: dir });
       await runCommand({ type: "set_receive_dir", path: dir }, "已更新本地接收目录");
+    } else {
+      dispatch({
+        type: "PUSH_TOAST",
+        id: "pick-dir-guide",
+        message: state.isPreview
+          ? "预览模式无法打开原生目录对话框，请在设置页手动填写绝对路径。"
+          : "当前 Linux 桌面构建未内置系统目录对话框，请在「设置与诊断」输入框手动填写接收目录绝对路径后点「保存」。",
+        tone: "info",
+      });
     }
-  }, [runCommand]);
+  }, [runCommand, state.isPreview]);
 
   const toggleCompatPublishMode = useCallback(async (enabled: boolean): Promise<void> => {
     try {
@@ -318,11 +329,13 @@ function DesktopApp(): JSX.Element {
       dispatch({
         type: "PUSH_TOAST",
         id: "compat-pub-err",
-        message: "切换兼容发布模式失败（预览模式只读）",
+        message: state.isPreview
+          ? "预览模式只读，无法切换兼容发布模式"
+          : "切换兼容发布模式失败",
         tone: "warning",
       });
     }
-  }, []);
+  }, [state.isPreview]);
 
   const runExportBackup = useCallback(async (): Promise<void> => {
     try {

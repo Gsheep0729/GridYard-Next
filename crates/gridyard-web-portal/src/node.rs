@@ -25,6 +25,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -465,10 +466,16 @@ pub(crate) struct Services {
     pub ws_sessions: Arc<WsSessions>,
     /// 接收目录（已规范化）。
     pub receive_dir: Arc<PathBuf>,
+    /// 应用数据目录（用于兼容发布意图日志 `compat-publish.journal`）。
+    pub app_data_dir: Arc<PathBuf>,
+    /// 兼容发布模式运行时开关（默认 `false` = 严格无覆盖原子发布 fail-closed）。
+    pub compat_publish_mode: Arc<AtomicBool>,
     /// 当前证书只读视图。
     pub certificate: watch::Sender<Arc<CertificateView>>,
     /// 当前 `TLS` 服务端配置（仅握手任务订阅）。
     pub tls_config: watch::Sender<Arc<rustls::ServerConfig>>,
+    /// `HTTP` 兼容档当前到期时刻（`None` = 未开启）；供 SSR 注入 `boot.compatExpiresAtMs`。
+    pub compat_expires_at_ms: watch::Sender<Option<u64>>,
     /// 停机信号。
     pub shutdown: CancellationToken,
     /// 全部后台任务登记表。
@@ -821,8 +828,11 @@ pub async fn start_portal(config: crate::config::PortalConfig) -> Result<Portal,
         uploads: Arc::new(UploadSlot::new()),
         ws_sessions: Arc::new(WsSessions::new()),
         receive_dir: Arc::new(disk.receive_dir.clone()),
+        app_data_dir: Arc::new(disk.app_data_dir.clone()),
+        compat_publish_mode: Arc::new(AtomicBool::new(false)),
         certificate: watch::channel(Arc::new(CertificateView::from(&identity))).0,
         tls_config: watch::channel(tls).0,
+        compat_expires_at_ms: watch::channel(None).0,
         shutdown: CancellationToken::new(),
         tracker: TaskTracker::new(),
         aborts: Arc::new(TaskAborts::default()),
@@ -1371,6 +1381,15 @@ impl Actor {
             PortalCommand::CompatStatus { reply } => {
                 let _ = reply.send(self.compat_status());
             }
+            PortalCommand::SetCompatPublishMode { enabled, reply } => {
+                self.services
+                    .compat_publish_mode
+                    .store(enabled, Ordering::SeqCst);
+                let _ = reply.send(());
+            }
+            PortalCommand::CompatPublishMode { reply } => {
+                let _ = reply.send(self.services.compat_publish_mode.load(Ordering::SeqCst));
+            }
         }
     }
 
@@ -1395,7 +1414,10 @@ impl Actor {
         let extra_hosts = self.config.allowed_hosts.clone();
         let lan_addrs = self.lan_addrs.clone();
         let host_local_name = self.host_local_name.clone();
-        let server = start_compat(
+        self.services
+            .compat_expires_at_ms
+            .send_replace(Some(expires_at_ms));
+        let server = match start_compat(
             self.services.clone(),
             SocketAddr::new(self.config.bind_ip, self.config.compat_listen_port),
             move |port| {
@@ -1412,7 +1434,14 @@ impl Actor {
             },
             self.info().urls,
         )
-        .await?;
+        .await
+        {
+            Ok(server) => server,
+            Err(error) => {
+                self.services.compat_expires_at_ms.send_replace(None);
+                return Err(error);
+            }
+        };
         self.compat = Some(server);
         self.compat_expires_at_ms = Some(expires_at_ms);
         let status = self.compat_status();
@@ -1439,11 +1468,13 @@ impl Actor {
     async fn disable_compat(&mut self) -> Result<(), PortalError> {
         let Some(server) = self.compat.take() else {
             self.compat_expires_at_ms = None;
+            self.services.compat_expires_at_ms.send_replace(None);
             return Ok(());
         };
         // 先停止 accept 并在代次闸门内失效凭据，随后清理活动请求再等待 graceful shutdown。
         server.stop_accepting();
         self.compat_expires_at_ms = None;
+        self.services.compat_expires_at_ms.send_replace(None);
         let generation = Arc::clone(&self.services.generation);
         let update = generation.synchronize().await;
         let reset = self.auth.reset_compat_domain();
@@ -1702,6 +1733,8 @@ mod tests {
             uploads: Arc::new(UploadSlot::new()),
             ws_sessions: Arc::new(WsSessions::new()),
             receive_dir: Arc::new(PathBuf::new()),
+            app_data_dir: Arc::new(directory.path().to_path_buf()),
+            compat_publish_mode: Arc::new(AtomicBool::new(false)),
             certificate: watch::channel(Arc::new(CertificateView {
                 fingerprint_hex: "0".repeat(64),
                 first16: "0".repeat(16),
@@ -1709,6 +1742,7 @@ mod tests {
             }))
             .0,
             tls_config: watch::channel(tls).0,
+            compat_expires_at_ms: watch::channel(None).0,
             shutdown: CancellationToken::new(),
             tracker: TaskTracker::new(),
             aborts: Arc::new(TaskAborts::default()),

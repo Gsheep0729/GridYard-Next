@@ -2,10 +2,9 @@
 //! 极薄 Tauri IPC 桥接层：零业务裁决逻辑，全部安全校验/授权/覆盖避让留在 Rust 核心 crate。
 
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use gridyard_core::{CoreCommand, CoreHandle};
 use gridyard_web_portal::PortalHandle;
@@ -19,26 +18,32 @@ use crate::single_instance::ActivateListener;
 /// 后台 `CoreRuntime::run` 任务槽位。
 pub type CoreRuntimeSlot = Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>;
 
+/// 后台 `core-event` 转发任务的取消信号与汇合句柄槽位。
+pub type EventForwardSlot = Arc<
+    std::sync::Mutex<
+        Option<(
+            tokio::sync::watch::Sender<bool>,
+            tokio::task::JoinHandle<()>,
+        )>,
+    >,
+>;
+
 /// Tauri 托管的进程级句柄集合（仅薄引用，零巨型业务 `Mutex`）。
 pub struct AppState {
     /// 核心 Actor 命令句柄。
     pub core: CoreHandle,
     /// 门户句柄（仅用于读取 `PIN` / 证书指纹 / URL / 兼容档状态）。
     pub portal: Option<PortalHandle>,
-    /// 本次运行观测到的已完成传输会话计数（完整历史库导出待核心暴露 DTO 命令）。
-    pub observed_sessions: Arc<AtomicU64>,
-    /// 本次运行观测到的聊天消息计数。
-    pub observed_chats: Arc<AtomicU64>,
     /// 核心 Tokio 运行时句柄。
     pub rt_handle: tokio::runtime::Handle,
     /// `CoreRuntime::run` 任务句柄。
     pub runtime_task: CoreRuntimeSlot,
-    /// 单实例本地唤起监听句柄。
-    pub activate_listener: Arc<Mutex<Option<ActivateListener>>>,
+    /// `core-event` 转发任务取消与句柄（短锁同步写入/取走，绝不跨 `.await`）。
+    pub event_forward_task: EventForwardSlot,
+    /// 单实例本地唤起监听句柄（短锁同步写入/取走，绝不跨 `.await`）。
+    pub activate_listener: Arc<std::sync::Mutex<Option<ActivateListener>>>,
     /// 最近一次观测到的 `PIN` 锁定到期毫秒。
     pub locked_until_ms: Arc<Mutex<Option<u64>>>,
-    /// 兼容发布模式开关（默认关闭）。
-    pub compat_publish_mode: Arc<AtomicBool>,
     /// 系统托盘是否可用。
     pub tray_available: Arc<AtomicBool>,
     /// 幂等停机标记。
@@ -86,7 +91,7 @@ pub struct BackupPreferencesDto {
     /// 本机设备名。
     pub device_name: String,
     /// 宿主默认材质档位。
-    pub material_mode: &'static str,
+    pub material_mode: String,
     /// 兼容发布模式开关。
     pub compat_publish_mode: bool,
     /// 接收目录。
@@ -112,14 +117,6 @@ pub struct BackupManifestDto {
     pub chat_count: String,
 }
 
-fn now_ms_string() -> String {
-    let ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or(0);
-    ms.to_string()
-}
-
 /// 转发经过校验的 `CoreCommand` 至 `gridyard-core`。
 #[tauri::command]
 pub async fn core_command(state: State<'_, AppState>, command: CoreCommand) -> Result<(), String> {
@@ -140,7 +137,7 @@ pub fn host_env(state: State<'_, AppState>) -> HostEnvDto {
         default_material: state.default_material,
         tray_available: state.tray_available.load(Ordering::SeqCst),
         receive_dir: Some(state.receive_dir.clone()),
-        compat_publish_mode: state.compat_publish_mode.load(Ordering::SeqCst),
+        compat_publish_mode: state.core.compat_publish_mode(),
         device_name: state.device_name.clone(),
         app_version: env!("CARGO_PKG_VERSION"),
     }
@@ -191,31 +188,49 @@ pub async fn portal_snapshot(state: State<'_, AppState>) -> Result<PortalSnapsho
     })
 }
 
-/// 切换兼容发布模式开关（默认关闭；实际发布安全仍由 `gridyard-fs-atomic` 控制）。
+/// 切换兼容发布模式开关（真实转发 `CoreCommand::SetCompatPublishMode` 至核心与发布层）。
 #[tauri::command]
-pub fn set_compat_publish_mode(state: State<'_, AppState>, enabled: bool) {
-    state.compat_publish_mode.store(enabled, Ordering::SeqCst);
+pub async fn set_compat_publish_mode(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    state
+        .core
+        .command(CoreCommand::SetCompatPublishMode { enabled })
+        .await
+        .map_err(|err| err.to_string())
 }
 
-/// 导出零秘密备份摘要（天然排除私钥、身份密钥与 `trust_pins.json`）。
+/// 导出零秘密备份摘要（经 `CoreCommand::ExportBackupSummary` 读取 SQLite 持久化真实计数）。
 #[tauri::command]
-pub fn export_backup_summary(state: State<'_, AppState>) -> BackupManifestDto {
-    let sessions = state.observed_sessions.load(Ordering::Relaxed);
-    let chats = state.observed_chats.load(Ordering::Relaxed);
-    BackupManifestDto {
-        schema_version: 1,
-        exported_at_ms: now_ms_string(),
-        exclude_secrets: true,
-        requires_repairing_on_import: true,
+pub async fn export_backup_summary(
+    state: State<'_, AppState>,
+) -> Result<BackupManifestDto, String> {
+    let summary = state
+        .core
+        .export_backup_summary()
+        .await
+        .map_err(|err| err.to_string())?;
+    Ok(BackupManifestDto {
+        schema_version: summary.schema_version,
+        exported_at_ms: summary.exported_at_ms.to_string(),
+        exclude_secrets: summary.exclude_secrets,
+        requires_repairing_on_import: summary.requires_repairing_on_import,
         preferences: BackupPreferencesDto {
-            device_name: state.device_name.clone(),
-            material_mode: state.default_material,
-            compat_publish_mode: state.compat_publish_mode.load(Ordering::SeqCst),
-            receive_dir: state.receive_dir.clone(),
+            device_name: summary.preferences.device_name,
+            material_mode: summary
+                .preferences
+                .material_mode
+                .unwrap_or_else(|| state.default_material.to_owned()),
+            compat_publish_mode: summary.preferences.compat_publish_mode,
+            receive_dir: summary
+                .preferences
+                .receive_dir
+                .unwrap_or_else(|| state.receive_dir.clone()),
         },
-        session_count: sessions.to_string(),
-        chat_count: chats.to_string(),
-    }
+        session_count: summary.session_count.to_string(),
+        chat_count: summary.chat_count.to_string(),
+    })
 }
 
 /// 文件选择占位（无额外未缓存 dialog 插件时走原生拖放路径）。

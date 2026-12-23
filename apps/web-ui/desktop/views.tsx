@@ -607,7 +607,7 @@ export function TransfersView({
               onClick={() => void actions.pickFilesAndQueue()}
             >
               <Icon name="file" size={14} />
-              <span>选择文件</span>
+              <span>拖入文件 / 目录（说明）</span>
             </button>
             {state.pendingSources.length > 0 && (
               <button
@@ -1774,7 +1774,7 @@ export function SettingsView({
                 className="gy-btn"
                 onClick={() => void actions.pickReceiveDir()}
               >
-                浏览…
+                手动填写说明
               </button>
               <button
                 type="button"
@@ -1784,6 +1784,9 @@ export function SettingsView({
                 保存
               </button>
             </div>
+            <span className="gy-muted-text">
+              当前 Linux 构建未内置系统目录选择器，请直接输入绝对路径后点「保存」。
+            </span>
             {dirError !== null && <span className="gy-error-text">{dirError}</span>}
           </div>
 
@@ -1797,11 +1800,11 @@ export function SettingsView({
                 }
               />
               <span>
-                <strong>兼容发布模式（默认关闭 · 待核心命令接线）</strong>
+                <strong>兼容发布模式（默认关闭）</strong>
               </span>
             </label>
             <p className="gy-muted-text">
-              当前仅记录桌面偏好占位，<strong>尚未接线至 <code>CoreCommand</code> / <code>gridyard-fs-atomic</code> 后端开关</strong>；实际发布仍默认保持严格无覆盖原子发布。正式启用后仅限 <code>DiskPublishUnsupportedFs</code> 场景，采用非原子可见写入（create_new + 复制 .part + 删除 .part），崩溃遗留半成品须告警且<strong>绝不自动删除用户侧文件名</strong>，重试递增 <code>name (n)</code>。
+              已通过 <code>CoreCommand::SetCompatPublishMode</code> 真实接线至 <code>gridyard-net</code> / <code>gridyard-web-portal</code> 与 <code>gridyard-fs-atomic::publish_compat_journaled</code>；默认关闭并严格保持无覆盖原子发布（遇不支持文件系统 fail-closed 返回 <code>DiskPublishUnsupportedFs</code>）。仅在显式开启后才采用带意图日志的非原子可见写入（<code>create_new</code> + 复制 <code>.part</code> + 删除 <code>.part</code>），崩溃遗留半成品将在启动时告警且<strong>绝不自动删除用户侧文件名</strong>，重试递增 <code>name (n)</code>。
             </p>
           </div>
         </section>

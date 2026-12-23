@@ -163,6 +163,18 @@ pub enum PortalCommand {
         /// 回执。
         reply: oneshot::Sender<CompatStatus>,
     },
+    /// 运行期切换兼容发布模式开关（默认关闭；仅显式开启后才走 `publish_compat_journaled`）。
+    SetCompatPublishMode {
+        /// `true` = 开启非原子兼容发布（写意图日志），`false` = 恢复默认无覆盖原子发布。
+        enabled: bool,
+        /// 回执。
+        reply: oneshot::Sender<()>,
+    },
+    /// 查询当前兼容发布模式开关。
+    CompatPublishMode {
+        /// 回执。
+        reply: oneshot::Sender<bool>,
+    },
     /// 有界停机：停止监听（兼容档 `≤ 2 s`）→ 汇合全部任务 → 落盘最终 `secrets.json`。
     Shutdown {
         /// 回执。
@@ -291,6 +303,18 @@ impl PortalHandle {
     /// 查询兼容档状态。
     pub async fn compat_status(&self) -> Result<CompatStatus, PortalError> {
         self.send(|reply| PortalCommand::CompatStatus { reply })
+            .await
+    }
+
+    /// 切换上传落盘的兼容发布模式开关（默认关闭 fail-closed）。
+    pub async fn set_compat_publish_mode(&self, enabled: bool) -> Result<(), PortalError> {
+        self.send(|reply| PortalCommand::SetCompatPublishMode { enabled, reply })
+            .await
+    }
+
+    /// 查询上传落盘的兼容发布模式开关。
+    pub async fn compat_publish_mode(&self) -> Result<bool, PortalError> {
+        self.send(|reply| PortalCommand::CompatPublishMode { reply })
             .await
     }
 

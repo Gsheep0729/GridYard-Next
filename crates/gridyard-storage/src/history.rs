@@ -18,7 +18,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::actor::ActorLink;
-use crate::backup::{self, BackupDocument, ImportReport};
+use crate::backup::{self, BackupDocument, BackupSummary, ImportReport};
 use crate::error::{StorageError, invalid_argument, unwide, wide};
 use crate::model::{
     CHAT_COLUMNS, ChatDeliveryState, ChatFilter, ChatMessage, HistoryStats, ITEM_COLUMNS,
@@ -109,6 +109,8 @@ pub(crate) enum HistoryCommand {
     Meta { reply: Reply<HistoryMeta> },
     /// 导出业务备份（一致性快照）。
     ExportBackup { reply: Reply<BackupDocument> },
+    /// 导出只读零秘密业务摘要（一致性快照；含真实会话/聊天计数与导出白名单偏好）。
+    ExportBackupSummary { reply: Reply<BackupSummary> },
     /// 导入业务备份（单事务）。
     ImportBackup {
         document: BackupDocument,
@@ -168,6 +170,7 @@ impl HistoryCommand {
             Stats,
             Meta,
             ExportBackup,
+            ExportBackupSummary,
             ImportBackup,
         );
     }
@@ -423,6 +426,12 @@ impl HistoryHandle {
             .await
     }
 
+    /// 导出只读零秘密业务摘要（真实持久化计数、版本与时间戳；只读降级下仍可用）。
+    pub async fn export_backup_summary(&self) -> Result<BackupSummary, StorageError> {
+        self.request(|reply| HistoryCommand::ExportBackupSummary { reply })
+            .await
+    }
+
     /// 导入业务备份（文档须已经 [`BackupDocument::parse`]；Actor 会再次校验后单事务追加）。
     pub async fn import_backup(
         &self,
@@ -638,6 +647,10 @@ fn execute(connection: &mut Connection, command: HistoryCommand) -> Outcome {
         }
         HistoryCommand::ExportBackup { reply } => {
             let _ = reply.send(backup::export_from(connection));
+            Outcome::Read
+        }
+        HistoryCommand::ExportBackupSummary { reply } => {
+            let _ = reply.send(backup::export_summary_from(connection));
             Outcome::Read
         }
     }

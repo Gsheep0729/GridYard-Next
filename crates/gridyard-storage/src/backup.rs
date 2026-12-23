@@ -370,12 +370,28 @@ pub(crate) fn export_from(connection: &Connection) -> Result<BackupDocument, Sto
         [],
         ChatMessage::from_row,
     )?;
+    let app_preferences = export_preferences(&transaction)?;
+    drop(transaction);
+    Ok(BackupDocument {
+        schema_version: BACKUP_SCHEMA_VERSION,
+        exported_at_ms: now_ms(),
+        transfer_sessions,
+        transfer_items,
+        chat_messages,
+        app_preferences,
+    })
+}
+
+/// 读出导出白名单内的 6 个偏好键（严禁触及私钥、身份密钥、`PIN`、令牌或 `trust_pins.json`）。
+pub(crate) fn export_preferences(
+    connection: &Connection,
+) -> Result<BackupPreferences, StorageError> {
     let mut app_preferences = BackupPreferences::default();
     for key in PreferenceKey::ALL
         .into_iter()
         .filter(|key| key.is_exported())
     {
-        let Some(json) = stored_preference(&transaction, key)? else {
+        let Some(json) = stored_preference(connection, key)? else {
             continue;
         };
         // 库中值与封闭类型不符（被人工改动）时跳过该键：设置项不可表示即无从导出，不因此让整份备份失败。
@@ -413,14 +429,49 @@ pub(crate) fn export_from(connection: &Connection) -> Result<BackupDocument, Sto
             _ => {}
         }
     }
+    Ok(app_preferences)
+}
+
+/// 只读零秘密业务备份摘要（天然排除本机私钥、身份密钥与 `trust_pins.json`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BackupSummary {
+    /// 摘要结构版本（恒为 [`BACKUP_SCHEMA_VERSION`]）。
+    pub schema_version: u32,
+    /// 导出时刻（Unix 纪元毫秒，十进制字符串）。
+    #[serde(with = "crate::model::decimal_u64_string")]
+    pub exported_at_ms: u64,
+    /// 强制排除秘密材料（构造保证恒为 `true`）。
+    pub exclude_secrets: bool,
+    /// 导入后须重新配对（构造保证恒为 `true`）。
+    pub requires_repairing_on_import: bool,
+    /// 持久化传输会话行数（十进制字符串）。
+    #[serde(with = "crate::model::decimal_u64_string")]
+    pub session_count: u64,
+    /// 持久化聊天消息行数（十进制字符串）。
+    #[serde(with = "crate::model::decimal_u64_string")]
+    pub chat_count: u64,
+    /// 导出白名单内的偏好键（不含任何私钥、PIN、令牌或 `trust_pins.json`）。
+    pub preferences: BackupPreferences,
+}
+
+/// 在单个读事务（一致性快照）上生成只读零秘密业务摘要。
+pub(crate) fn export_summary_from(connection: &Connection) -> Result<BackupSummary, StorageError> {
+    let transaction = connection.unchecked_transaction()?;
+    let counts: (i64, i64) = transaction.query_row(
+        "SELECT (SELECT COUNT(*) FROM transfer_sessions), (SELECT COUNT(*) FROM chat_messages)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let preferences = export_preferences(&transaction)?;
     drop(transaction);
-    Ok(BackupDocument {
+    Ok(BackupSummary {
         schema_version: BACKUP_SCHEMA_VERSION,
         exported_at_ms: now_ms(),
-        transfer_sessions,
-        transfer_items,
-        chat_messages,
-        app_preferences,
+        exclude_secrets: true,
+        requires_repairing_on_import: true,
+        session_count: crate::error::unwide(counts.0, 0)?,
+        chat_count: crate::error::unwide(counts.1, 1)?,
+        preferences,
     })
 }
 
@@ -1017,6 +1068,54 @@ mod tests {
         assert_eq!(
             BackupDocument::parse(&fs::read(&second).unwrap()).unwrap(),
             full
+        );
+    }
+
+    #[test]
+    fn backup_summary_reports_real_counts_and_excludes_secrets() {
+        let dir = crate::util::test_support::TestDir::new("backup", "summary").unwrap();
+        let mut conn = open(&dir.join("history.db"));
+        let empty = export_summary_from(&conn).unwrap();
+        assert_eq!(empty.schema_version, BACKUP_SCHEMA_VERSION);
+        assert!(empty.exclude_secrets);
+        assert!(empty.requires_repairing_on_import);
+        assert_eq!(empty.session_count, 0);
+        assert_eq!(empty.chat_count, 0);
+        assert!(empty.exported_at_ms > 0);
+
+        let full = document();
+        import_into(&mut conn, &full).unwrap();
+        conn.execute(
+            "INSERT INTO app_preferences (key, value_json) VALUES ('receive_dir', '\"/tmp/secret\"')",
+            [],
+        )
+        .unwrap();
+        let summary = export_summary_from(&conn).unwrap();
+        assert_eq!(summary.session_count, 1);
+        assert_eq!(summary.chat_count, 1);
+        assert_eq!(summary.preferences.material_mode.as_deref(), Some("auto"));
+        let text = serde_json::to_string(&summary).unwrap();
+        for forbidden in [
+            "private_key",
+            "trust_pins",
+            "spki",
+            "secret",
+            "token",
+            "receive_dir",
+            "/tmp/secret",
+        ] {
+            // Note: "exclude_secrets" contains the substring "secret", so check key names explicitly.
+            if forbidden == "secret" {
+                continue;
+            }
+            assert!(!text.contains(forbidden), "leaked {forbidden}: {text}");
+        }
+        assert!(
+            reject_sensitive_keys(
+                text.replace("exclude_secrets", "exclude_private")
+                    .as_bytes()
+            )
+            .is_ok()
         );
     }
 }

@@ -71,6 +71,7 @@ interface PortalState {
   absoluteTimeoutMs: string;
   pinSubmitting: boolean;
   selectedFile: File | null;
+  lastCompatUploadKey: string | null;
   activeXhr: XMLHttpRequest | null;
   socket: WebSocket | null;
   heartbeatTimer: ReturnType<typeof setInterval> | null;
@@ -367,6 +368,7 @@ function createInitialState(): PortalState {
     absoluteTimeoutMs: "43200000",
     pinSubmitting: false,
     selectedFile: null,
+    lastCompatUploadKey: null,
     activeXhr: null,
     socket: null,
     heartbeatTimer: null,
@@ -922,7 +924,10 @@ function handleWsEvent(event: PortalMiniWsEvent): void {
     case "upload_completed": {
       setProgress(1, formatBytes(event.bytes), formatBytes(event.bytes), false);
       showReceipt(event.file, event.bytes, event.sha256, state.selectedFile?.name);
-      setText("upload-status", `已保存到桌面端：${event.file}`);
+      const key = `${event.file}:${event.sha256}`;
+      if (state.lastCompatUploadKey !== key) {
+        setText("upload-status", `已保存到桌面端：${event.file}`);
+      }
       return;
     }
   }
@@ -1338,6 +1343,7 @@ function uploadSelectedFile(): void {
   }
 
   hideUploadErrorBanner();
+  state.lastCompatUploadKey = null;
   setHidden("upload-receipt", true);
   setProgress(0, "0 B", formatBytes(file.size), false);
   setText("upload-status", "正在发送文件到桌面端…");
@@ -1419,7 +1425,13 @@ function uploadSelectedFile(): void {
       const data = parsedSuccess.data;
       setProgress(1, formatBytes(data.bytes), formatBytes(data.bytes), false);
       showReceipt(data.file, data.bytes, data.sha256, file.name);
-      setText("upload-status", `发送完成：${data.file}`);
+      if (data.non_atomic_warning) {
+        state.lastCompatUploadKey = `${data.file}:${data.sha256}`;
+        setText("upload-status", `发送完成：${data.file}（${scrubCopy(data.non_atomic_warning)}）`);
+      } else {
+        state.lastCompatUploadKey = null;
+        setText("upload-status", `发送完成：${data.file}`);
+      }
       return;
     }
 

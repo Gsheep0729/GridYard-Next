@@ -4,10 +4,10 @@
 //! 职责仅限：
 //! - Linux 默认设置 `WEBKIT_DISABLE_DMABUF_RENDERER=1` 并注入 `solid` 默认材质；
 //! - 启动无 UI 的 `gridyard_core::CoreRuntime` 并持有 `CoreHandle`/`PortalHandle`；
-//! - 单实例互斥（由 `CoreRuntime`/SQLite OS 锁强制）+ 第二实例经 `activate.sock` 唤起主窗；
+//! - 单实例互斥（由 `CoreRuntime`/SQLite OS 锁强制）+ 第二实例经 `0o700` `ipc/activate.sock` 唤起主窗；
 //! - `StatusNotifierWatcher` / `libappindicator` 托盘接线（无宿主优雅降级）；
-//! - 原生拖放路径回传（CSP + 默认拖放监听阻断子资源与拖放跳转；显式 `on_navigation` 待后续增强）；
-//! - 四阶段有序停机（停止新接入 → 网络/门户汇合 → 存储 FIFO 排空 → 释放单实例锁）。
+//! - 原生拖放路径回传（CSP + 默认拖放监听 + `nav-guard` 插件显式 `on_navigation` 白名单阻断外部 URL/非预期协议跳转）；
+//! - 四阶段有序停机（停止新接入 → 网络/门户汇合 → 存储 FIFO 排空 → 取消并汇合唤起监听与事件转发 → 释放单实例锁）。
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -19,7 +19,7 @@ mod tray;
 
 use std::process::ExitCode;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
     Arc,
 };
 use std::time::Duration;
@@ -39,6 +39,42 @@ use crate::single_instance::{notify_existing_instance, ActivateListener};
 use crate::tray::{setup_tray, show_main_window};
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(6);
+const HELPER_JOIN_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// 桌面 WebView 导航白名单：仅放行桌面本地资产 origin，阻断任何外部 URL、非预期端口、
+/// userinfo 或非预期协议跳转。
+#[must_use]
+fn is_allowed_desktop_navigation(url: &tauri::Url) -> bool {
+    if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+        return false;
+    }
+    let scheme = url.scheme();
+    if scheme == "tauri" {
+        return !url.cannot_be_a_base() && url.host_str() == Some("localhost");
+    }
+    #[cfg(any(target_os = "windows", target_os = "android"))]
+    if scheme == "http" || scheme == "https" {
+        return url.host_str() == Some("tauri.localhost");
+    }
+    false
+}
+
+fn navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("nav-guard")
+        .on_navigation(|_webview, url| {
+            let allowed = is_allowed_desktop_navigation(url);
+            if !allowed {
+                tracing::warn!(
+                    target: "gridyard_desktop",
+                    scheme = url.scheme(),
+                    host = ?url.host_str(),
+                    "blocked unexpected webview navigation"
+                );
+            }
+            allowed
+        })
+        .build()
+}
 
 fn configure_linux_rendering_defaults() {
     #[cfg(target_os = "linux")]
@@ -60,6 +96,7 @@ fn initiate_graceful_shutdown(app: &AppHandle, exit_code: i32) {
     }
     let core = state.core.clone();
     let runtime_task = state.runtime_task.clone();
+    let event_forward_task = state.event_forward_task.clone();
     let activate_listener = state.activate_listener.clone();
     let app_handle = app.clone();
     let rt_handle = state.rt_handle.clone();
@@ -72,8 +109,26 @@ fn initiate_graceful_shutdown(app: &AppHandle, exit_code: i32) {
             }
         })
         .await;
-        if let Some(listener) = activate_listener.lock().await.take() {
-            listener.cleanup();
+        let listener = activate_listener
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(listener) = listener {
+            listener.shutdown().await;
+        }
+        let forwarder = event_forward_task
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some((cancel_tx, mut handle)) = forwarder {
+            let _ = cancel_tx.send(true);
+            if tokio::time::timeout(HELPER_JOIN_TIMEOUT, &mut handle)
+                .await
+                .is_err()
+            {
+                handle.abort();
+                let _ = handle.await;
+            }
         }
         app_handle.exit(exit_code);
     });
@@ -178,10 +233,6 @@ fn main() -> ExitCode {
     };
 
     let portal_handle = runtime.portal_handle();
-    let observed_sessions = Arc::new(AtomicU64::new(0));
-    let observed_chats = Arc::new(AtomicU64::new(0));
-    let event_sessions = Arc::clone(&observed_sessions);
-    let event_chats = Arc::clone(&observed_chats);
     let locked_until_ms = Arc::new(Mutex::new(None::<u64>));
     let event_lock_state = Arc::clone(&locked_until_ms);
 
@@ -190,21 +241,21 @@ fn main() -> ExitCode {
     }))));
 
     let rt_handle = rt.handle().clone();
-    let activate_slot = Arc::new(Mutex::new(None::<ActivateListener>));
+    let activate_slot = Arc::new(std::sync::Mutex::new(None::<ActivateListener>));
     let activate_slot_setup = Arc::clone(&activate_slot);
+    let event_forward_slot: crate::ipc::EventForwardSlot = Arc::new(std::sync::Mutex::new(None));
+    let event_forward_setup = Arc::clone(&event_forward_slot);
     let core_for_signals = core_handle.clone();
     let app_data_for_setup = app_data_dir.clone();
 
     let state = AppState {
         core: core_handle,
         portal: portal_handle,
-        observed_sessions,
-        observed_chats,
         rt_handle: rt_handle.clone(),
         runtime_task: Arc::clone(&runtime_task),
+        event_forward_task: Arc::clone(&event_forward_slot),
         activate_listener: Arc::clone(&activate_slot),
         locked_until_ms,
-        compat_publish_mode: Arc::new(AtomicBool::new(false)),
         tray_available: Arc::new(AtomicBool::new(false)),
         shutdown_started: Arc::new(AtomicBool::new(false)),
         dmabuf_disabled,
@@ -215,6 +266,7 @@ fn main() -> ExitCode {
 
     let context = tauri::generate_context!();
     let app_build = tauri::Builder::default()
+        .plugin(navigation_guard_plugin())
         .manage(state)
         .on_webview_event(|_, _| {})
         .invoke_handler(tauri::generate_handler![
@@ -240,9 +292,9 @@ fn main() -> ExitCode {
                 ActivateListener::bind_and_spawn(&app_data_for_setup, &rt_handle, move || {
                     show_main_window(&activate_handle);
                 });
-            rt_handle.spawn(async move {
-                *activate_slot_setup.lock().await = listener;
-            });
+            *activate_slot_setup
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = listener;
 
             if let Some(window) = app.get_webview_window("main") {
                 let init_js = format!(
@@ -253,10 +305,24 @@ fn main() -> ExitCode {
                 window.on_window_event(move |ev| handle_window_event(&win_handle, tray_ok, ev));
             }
 
-            // 脱敏 CoreEvent 转发至前端 WebView（零业务裁决）。
+            // 脱敏 CoreEvent 转发至前端 WebView（零业务裁决；接入取消信号以支持有界退出）。
             let events_app = app_handle.clone();
-            rt_handle.spawn(async move {
-                while let Some(event) = core_events.recv().await {
+            let (events_cancel_tx, mut events_cancel_rx) = tokio::sync::watch::channel(false);
+            let events_handle = rt_handle.spawn(async move {
+                loop {
+                    let next_event = tokio::select! {
+                        biased;
+                        changed = events_cancel_rx.changed() => {
+                            if changed.is_err() || *events_cancel_rx.borrow() {
+                                break;
+                            }
+                            continue;
+                        }
+                        event = core_events.recv() => event,
+                    };
+                    let Some(event) = next_event else {
+                        break;
+                    };
                     match &event {
                         gridyard_core::CoreEvent::WebPortalPinLocked {
                             locked_until_ms: until,
@@ -266,18 +332,15 @@ fn main() -> ExitCode {
                         gridyard_core::CoreEvent::WebPortalPinUnlocked => {
                             *event_lock_state.lock().await = None;
                         }
-                        gridyard_core::CoreEvent::TransferFinished { .. } => {
-                            event_sessions.fetch_add(1, Ordering::Relaxed);
-                        }
-                        gridyard_core::CoreEvent::ChatReceived { .. }
-                        | gridyard_core::CoreEvent::ChatSent { .. } => {
-                            event_chats.fetch_add(1, Ordering::Relaxed);
-                        }
                         _ => {}
                     }
                     let _ = events_app.emit("core-event", &event);
                 }
             });
+            *event_forward_setup
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                Some((events_cancel_tx, events_handle));
 
             // SIGINT / SIGTERM 有界四阶段停机。
             #[cfg(unix)]
@@ -341,5 +404,64 @@ async fn core_handle_shutdown(slot: CoreRuntimeSlot, core: &gridyard_core::CoreH
     let mut guard = slot.lock().await;
     if let Some(handle) = guard.take() {
         let _ = handle.await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_desktop_navigation;
+
+    #[test]
+    fn navigation_whitelist_allows_only_local_tauri_origins() {
+        for allowed in ["tauri://localhost/", "tauri://localhost/index.html"] {
+            let parsed = tauri::Url::parse(allowed).ok();
+            assert!(
+                parsed.as_ref().is_some_and(is_allowed_desktop_navigation),
+                "expected allowed: {allowed}"
+            );
+        }
+        #[cfg(any(target_os = "windows", target_os = "android"))]
+        for allowed in [
+            "http://tauri.localhost/",
+            "https://tauri.localhost/settings",
+        ] {
+            let parsed = tauri::Url::parse(allowed).ok();
+            assert!(
+                parsed.as_ref().is_some_and(is_allowed_desktop_navigation),
+                "expected allowed: {allowed}"
+            );
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "android")))]
+        for blocked in [
+            "http://tauri.localhost/",
+            "https://tauri.localhost/settings",
+        ] {
+            let parsed = tauri::Url::parse(blocked).ok();
+            assert!(
+                !parsed.as_ref().is_some_and(is_allowed_desktop_navigation),
+                "expected blocked on Linux: {blocked}"
+            );
+        }
+        for blocked in [
+            "tauri://localhost:8443/",
+            "tauri://user:pass@localhost/",
+            "tauri:opaque",
+            "tauri:///path",
+            "http://tauri.localhost:8443/",
+            "https://user:pass@tauri.localhost/",
+            "https://example.com/",
+            "http://127.0.0.1:8443/",
+            "https://tauri.localhost.evil.example/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "about:blank",
+        ] {
+            let parsed = tauri::Url::parse(blocked).ok();
+            assert!(
+                !parsed.as_ref().is_some_and(is_allowed_desktop_navigation),
+                "expected blocked: {blocked}"
+            );
+        }
     }
 }
