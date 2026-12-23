@@ -13,7 +13,7 @@
 - **背景**：截至 `T-013`，GridYard-Next 的 Linux 软件全栈（根核心 7 crate + `apps/web-ui` React 19/零框架门户 + `apps/desktop-tauri` Linux `.deb`）已实现**零代理、零占位、零警告**端到端闭环。
 - **本步做什么**：在启动外部跨平台实机验收（Windows / 校园实网 / iOS）前，执行一次覆盖全仓的 **4 波次质量与可靠性长任务**：
   1. **Wave 1 — 全栈只读代码质量、架构与界面一致性复审**：全面核查 7 个 Rust crate、`apps/web-ui` 与 `apps/desktop-tauri` 对 `AGENTS.md`、`ADR-001` v1.5、`docs/specs/` v1.1 与 `docs/design/` 规范的一致性（重点：边界输入校验、权限一致性、并发取消与有界停机、协议状态机与错误码、UI/动效/无障碍与 `DEC-016` 默认策略），产出结构化问题台账；
-  2. **Wave 2 — 台账问题修复、`gridyard-server` 节点身份确认增强与宿主细项收敛**：修复 Wave 1 核实的全部阻断/高优先问题及低风险微瑕；为 `gridyard-server` 目录注册增加**可选配置化的节点 Ed25519 签名校验**（使用现有 `ring`，零新依赖，保持局域网 MVP 默认兼容）；收紧 `single_instance.rs` 的 `meta.uid()` 校验与瞬时 `accept()` 退避，并清理 `ipc::set_compat_publish_mode` 旧入口（若前端已完全迁移至 `core_command`）；
+  2. **Wave 2 — 台账问题修复、品牌 Logo/图标全端替换、`gridyard-server` 节点身份确认增强与宿主细项收敛**：修复 Wave 1 核实的全部阻断/高优先问题及低风险微瑕；以仓库内 [docs/design/brand/](../../design/brand/) 三枚官方 SVG（`gridyard-light.svg` / `gridyard-dark.svg` / `gridyard-mono.svg`）统一替换桌面端 UI、Web 门户、`tauri.conf.json`、系统托盘与 `.deb` hicolor 多尺寸图标；为 `gridyard-server` 目录注册增加**可选配置化的节点 Ed25519 签名校验**（使用现有 `ring`，零新依赖，保持局域网 MVP 默认兼容）；收紧 `single_instance.rs` 的 `meta.uid()` 校验与瞬时 `accept()` 退避，并清理 `ipc::set_compat_publish_mode` 旧入口（若前端已完全迁移至 `core_command`）；
   3. **Wave 3 — 大负载可靠性、断点续传与桌面 6 视图实测套件**：在 Linux 实测真正接近生产量级的负载（不修改只读 `tests/e2e-oracle/`）：① 真实 `gridyard-web-portal` **3 GB 流式上传**（RSS 增量 ≤ 64 MiB）与中途取消 `.part` 清理 ≤ 500 ms；② 真实 `gridyard-core` / `gridyard-net` 大文件（≥ 512 MiB，视耗时扩展至 3 GB）传输中断、续传与源变更拒绝；③ 12 选 10 批量部分失败保留与接收方元数据隔离；④ `gridyard-server` 持续密文转发（≥ 200 MiB，零落盘，RSS/HWM 增量 ≤ 32 MiB，优雅 `SIGTERM` 排空）；⑤ `apps/web-ui/dist/desktop/` 在 headless Chrome 142 + Firefox 143 下的 **6 视图渲染、亮/暗主题、`1280×800` / `390×844` 溢出、降动效与无外链**实测（如采集截图，须通过纯文本子检查或指标脚本汇报，避免向长主对话塞入大量图片）；
   4. **Wave 4 — 跨平台可移植性静态盘点、发行包准备与全栈回归**：核查 `gridyard-fs-atomic` / `storage` / `net` / `core` / `desktop-tauri` 的 `#[cfg(windows)]` 与 `#[cfg(target_os = "macos")]` 分支接口一致性（若未装交叉目标则诚实记 `NotRun`）；构建 `gridyard-server` release 二进制与最新 `gridyard-desktop_0.1.0_amd64.deb` 并刷新统一 SBOM 草稿；输出精简的《新 `.deb` 人工桌面体验核对单》与外部门禁对接指引；全栈门禁回归并停手。
 - **诚实边界（本卡不伪装完成）**：外部实机/校园实网门禁（`P0-B2` Windows、`P0-B3` macOS `1.x`、`P0-B4` iOS Safari、`P0-A` 校园实网 `NET-01..06`、`P0-B1` Wayland/KDE/Dolphin/干净机与人工 IME/视觉）及 `Phase 2`（`T1 DCUtR` / `quinn` / `mdns-sd` / `keyring` / `spake2`）均按诚实五态留待后续。
@@ -44,7 +44,8 @@
 
 - `crates/gridyard-{proto,fs-atomic,storage,net,web-portal,core,server}/`（Wave 2 修复审查发现、`gridyard-server` 可选节点签名确认、Wave 3 压力/可靠性集成测试；严禁改动 `core_e2e.rs` 与既有 `core_dtos.v1.json`）
 - `apps/web-ui/`（Wave 2 修复与 UI/无障碍抛光、同步 `--sync-portal`；严禁改动 `package.json`/`package-lock.json`）
-- `apps/desktop-tauri/src-tauri/src/`（Wave 2 `single_instance.rs` `uid`/退避与旧入口清理等；严禁改动 `Cargo.toml`/`Cargo.lock`/`deny.toml`）
+- `apps/desktop-tauri/src-tauri/src/`、`apps/desktop-tauri/src-tauri/icons/`、`apps/desktop-tauri/src-tauri/tauri.conf.json`（仅 `bundle.icon` 多尺寸图标清单）、`apps/desktop-tauri/scripts/build_deb.py`（仅 hicolor 多尺寸/scalable 图标打包）（Wave 2 `single_instance.rs` `uid`/退避、旧入口清理与品牌图标替换；严禁改动 `Cargo.toml`/`Cargo.lock`/`deny.toml`）
+- `docs/design/brand/`（只读权威源：`gridyard-dark.svg` / `gridyard-light.svg` / `gridyard-mono.svg`）
 - `docs/handoffs/T-014-handoff.md`（新建，≤180 行）
 - `docs/STATUS.md`（仅顶部写入者置`空闲`与 §1.3 索引追加；严禁改 §2/§3）
 
@@ -58,6 +59,10 @@
    - 输出问题清单至 `target/p1-meta/t014/audit-ledger.md`（按 `BLOCKING / MAJOR / MINOR / INFO` 附文件行号与验证证据），写入 Wave 1 检查点。
 2. **Wave 2 — 台账问题修复、`gridyard-server` 节点身份确认增强与宿主细项收敛**：
    - 修复 Wave 1 全部已核实的 `BLOCKING`、`MAJOR` 与清晰低风险 `MINOR`（每项配回归单测或断言，严禁顺手扩大无关重构）；若涉及规格或基线变更，不改冻结文档，写入交接单建议附录；
+   - **品牌 Logo 与软件图标全端替换（源文件 `docs/design/brand/gridyard-{dark,light,mono}.svg`，零外链、零新依赖）**：
+     - **桌面端与门户前端**：替换 `apps/web-ui/{shared/icons.ts,desktop/icons.tsx,portal/icons.ts}` 中的旧 `brand` 图形为 `gridyard-mono.svg` 路径（`viewBox="0 0 256 256"`、`currentColor` 随亮/暗主题自适应），按需在侧栏/登录头使用 `gridyard-light.svg` / `gridyard-dark.svg`（随主题切换），并同步更新桌面与门户 `index.html` 的内联 `data:` favicon（零外链！），执行 `build.mjs --sync-portal` 保证 `crates/gridyard-web-portal` 零漂移；
+     - **Tauri 应用图标与托盘图标**：使用本机离线 **`python3-gi`（`GdkPixbuf`）** 或 headless Chrome（严禁联网装新工具）将官方 SVG 光栅化为清晰的 RGBA PNG：`apps/desktop-tauri/src-tauri/icons/{32x32.png,128x128.png,128x128@2x.png,icon.png}`（`icon.png` 用 `256×256`、`gridyard-light.svg` 或 `gridyard-dark.svg` 选清晰高对比版，推荐暗色 squircle `gridyard-dark.svg` 作通用桌面图标并在交接单写明选择；`tray.rs` 可评估使用 `gridyard-mono.svg` 适配深浅状态栏），同步更新 `tauri.conf.json` 的 `bundle.icon`（含 `icons/icon.png` 及多尺寸 PNG）；
+     - **Linux `.deb` 图标集**：扩展 `apps/desktop-tauri/scripts/build_deb.py`，除 `32x32` 外同步打包 `128x128`、`256x256` 与 `scalable/apps/gridyard-desktop.svg`（使用 `gridyard-dark.svg`），并在 `deb` 校验报告核实全部图标条目与权限 `0o644`；
    - `crates/gridyard-server/`：利用现有 `ring` 新增**可选配置化的节点 Ed25519 签名校验（身份持有确认）**——支持配置开关（如 `require_directory_pop: bool`，默认保持 `false` 以兼容局域网 MVP，开启时拒绝无有效签名或时间戳超窗的目录注册/查询），并补充正负向集成测试；
    - `apps/desktop-tauri/src-tauri/src/single_instance.rs`：补充目录/socket `uid` 归属核对（若需非 `unsafe` 方式，优先 `std::os::unix::fs::MetadataExt::uid()`；核对 `geteuid` 若不便引入 `libc` 则诚实记限制）与 `accept()` 瞬时错误退避重试，防单次瞬断终止唤起循环；确认前端已全走 `core_command` 后清理冗余 `ipc::set_compat_publish_mode`（同步检查测试与 `main.rs` 注册表）；
    - 写入 Wave 2 检查点。
@@ -79,7 +84,7 @@
 
 ## 6. 量化验收标准
 
-- Wave 1 审计台账覆盖全 7 crate + `web-ui` + `desktop-tauri`；Wave 2 收敛至 **`0 BLOCKING / 0 未修 MAJOR`**，`gridyard-server` 可选节点签名校验正负向测试全过。
+- Wave 1 审计台账覆盖全 7 crate + `web-ui` + `desktop-tauri`；Wave 2 收敛至 **`0 BLOCKING / 0 未修 MAJOR`**，`gridyard-server` 可选节点签名校验正负向测试全过；品牌 Logo 与图标已统一来自 `docs/design/brand/gridyard-{dark,light,mono}.svg`（桌面/门户零漂移、多尺寸 PNG + `.deb` `hicolor` 图标条目齐全、零外链）。
 - Wave 3 实测指标全量有实证日志：门户 3 GB 流式 RSS 增量 `≤ 64 MiB`、取消 `.part` 清理 `≤ 500 ms`；`server` ≥ `200 MiB` 转发零落盘且 HWM/RSS 增量 `≤ 32 MiB`；大文件续传与源变更拒绝、批量部分失败与元数据隔离、Chrome/Firefox 桌面 6 视图渲染全 `Pass`；测试结束后临时大文件已清理。
 - Wave 4 `gridyard-server` release + `.deb` + 统一 SBOM 就绪；全栈门禁全 `exit 0`（`desktop-tauri` **0 warnings**）、`P0-SETUP` 6/6 SHA-256 零变动、零残留后台进程。
 
