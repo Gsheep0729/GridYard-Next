@@ -38,11 +38,11 @@ PYTHON = "/usr/bin/python3"
 CODES = {"Pass": 0, "Blocked": 10, "Fail": 20}
 BASELINES = {
     "AGENTS.md": "5b2df536d80afc2a81d93f675493219c0528d8498b4ec579e0f93d643d14bbd7",
-    "docs/adr/ADR-001-architecture.md": "1ed2b9f167c1aef1b8d26ac5aae7cbaf9b532edc6e3c9440ed11fe6d437c6995",
+    "docs/adr/ADR-001-architecture.md": "e43cf5336e2a34cb0a15b481df43eb23977726b123bbc402b66063bd3423f9cd",
     "docs/phase0/phase0-verification-and-survey.md": "46815bc150cdc133aa2678fdfd63df241b1ebee58df5d3031edb17deb6e01cdf",
     "docs/reviews/B1-B6-closure-matrix.md": "218e638aad5b33cd716684cf79d582856ad57100c7c18b54a4460bd8694a0996",
     "tests/e2e-oracle/README.md": "2a858df2f4656c23f05a1325a794fa24d28b95b0e750970b2359c8bfae01df33",
-    "THIRD_PARTY_NOTICES.md": "41e1611fbb53dda4eb254a0a341ab653f18fe0df5242027c44335080d9a292fc",
+    "THIRD_PARTY_NOTICES.md": "3c82960b20cbed4da98fed9ca18f1dceb076a86ef3669273fb5dd8bcabb1b249",
 }
 # 仅对此次实际读过的候选源码允许有界负向测试；变更后必须再次独立复核。
 TESTABLE_SOURCE_SHA256 = {

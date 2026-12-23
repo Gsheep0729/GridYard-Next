@@ -103,3 +103,13 @@
 1. `docs/handoffs/T-012-handoff.md`（≤180 行）：五波次矩阵、各层测试/门禁退出码、npm 与 `tsc 7.0.2` 兼容性结论、`.deb` 大小/路径/`ldd`/烟测指标、双浏览器联调摘要、待总架构师同步的 `ADR-001` 与 `THIRD_PARTY_NOTICES.md` 增量清单、两维度审查结论、诚实未覆盖项。
 2. 仅更新 `docs/STATUS.md` 顶部写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。
+
+
+---
+
+## 总架构师验收与归档评语（2026-12-23）
+
+- **验收结论**：`Pass`（`0 BLOCKING`，合并提交 `10e1941`，分支 `feat/t012-hardening-webui-tauri-and-server` → `main`）。
+- **独立复验摘要**：只读禁区零改动、`P0-SETUP` 6/6 SHA-256 一致、零残留后台进程、`trust.rs` `O_NOFOLLOW|O_NONBLOCK` 常量与 `replace_owned_state_file()` 3 处合法调用点核实无误、`apps/web-ui` `node --test 24/24` 独立复跑通过、9 个 npm 包全 `MIT`；原始 `04-test-ws.log` 重算 `suites=69 passed=539 failed=0 ignored=0`（去重 `537`），`deb-report.json`（`6,761,824 B`，`ldd 127` 零缺失）、`smoke-report-final.json`（`201.02 ms`、`Pss 150.871 MiB`、`SIGTERM 31.42 ms`）、`browser-e2e-report.json`（Chrome 142 & Firefox 143 全过）核查通过。
+- **治理同步**：`ADR-001` 升至 v1.5，`THIRD_PARTY_NOTICES.md` 升至 v1.4，`P0-SETUP.py` `BASELINES` 已同步。
+- **遗留转交 `T-013`**：`gridyard-web-portal` 真嵌入 `apps/web-ui/portal/` 与 `boot.mode = "http_compat"`、`CoreCommand` 真接线（`SetCompatPublishMode` / `ExportBackupSummary`）、`error_catalog.ts` 清理 17 处 `"安全"`、`tasks.rs:76` 补 `#[cfg(any(test, feature = "audit-guard"))]` 消警、`single_instance.rs` `activate.sock` 迁入 `0o700` 子目录与取消令牌、`on_navigation` 白名单。

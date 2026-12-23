@@ -1,6 +1,6 @@
 # 许可证与第三方组件合规声明（THIRD_PARTY_NOTICES）
 
-- **文档版本**：v1.3（2026-12-20，`T-010` 补登核心离线依赖与 `ring = "=0.17.14"` 钉死）
+- **文档版本**：v1.4（2026-12-23，`T-012` 合入后补登 `apps/web-ui` 9 个 `MIT` npm 包与 `apps/desktop-tauri/src-tauri` 独立锁文件）
 
 ## 1. 自有原创代码许可与第三方许可边界
 
@@ -12,6 +12,9 @@
   - **Windows WebView2 / macOS WKWebView**：受各自操作系统/SDK 分发条款约束；
   - **若触发逃生舱切换为 Electron**：须同步补齐 Electron 及内置 Chromium / ffmpeg（LGPL 动态库）全部上游许可与随包通知义务；
   - **Rust / npm 传递依赖**：受各包 `MIT`、`Apache-2.0`、`BSD-2/3-Clause`、`ISC`、`MPL-2.0`（`DEC-014` 未修改文件）、`Unicode-3.0` 等上游条款约束。
+  - **根核心工作区（7 个本地 crate，含 `gridyard-server`）**：`T-012` SBOM 统计共 `164` 个包（外部 `157` 个），`cargo-deny check licenses` 零 `MPL-2.0`、零 GUI 依赖、零未批许可。
+  - **桌面壳独立工作区（`apps/desktop-tauri/src-tauri/`）**：独立 `Cargo.lock` / `deny.toml`，`T-012` SBOM 统计共 `460` 个包（外部 `453` 个）；`cargo-deny check licenses` 通过，仅按 `DEC-014` 以 `[[licenses.exceptions]]` 显式放行 5 个未修改上游 `MPL-2.0` crate：`cssparser`、`cssparser-macros`、`dtoa-short`、`option-ext`、`selectors`。
+  - **前端依赖（`apps/web-ui/`，`license-checker` 全 `MIT`、`unapproved = 0`）**：`react 19.3.1`、`react-dom 19.3.1`、`zod 4.6.7`、`esbuild 0.25.12`、`@types/react 19.3.4`、`@types/react-dom 19.3.0`、`csstype 3.2.4`、`scheduler 0.28.0` 及平台可选包 `@esbuild/linux-x64 0.25.12`（`package-lock.json` 非可选锁包 8 个，本机实装核验 9 个；完整草稿见 `target/p1-meta/t012/sbom.json`）。
 
 ## 2. 净室重写与旧仓代码继承纪律
 

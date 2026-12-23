@@ -1,7 +1,7 @@
-# ADR-001：GridYard-Next 零沉没成本重构技术架构总方案（v1.4 审计勘误定版）
+# ADR-001：GridYard-Next 零沉没成本重构技术架构总方案（v1.5 T-012 核壳隔离与服务边界增补）
 
-- **文档版本与状态**：**v1.4（2026-12-20 `T-010` Wave 4 审计勘误版；对齐 `DECISION-REGISTER.md` v2.1 的 `DEC-017`–`DEC-022`；明确 `Interrupted` 可续传非硬终态、`Completed = PeerSaved`、`PairReq.method` 含 `Sas6`、`compat-publish.journal` 纳入自有状态白名单与 `ring = "=0.17.14"` 钉死）**
-- **生成日期**：2026-12-13（v1.3 修订：2026-12-19；v1.4 勘误：2026-12-20）
+- **文档版本与状态**：**v1.5（2026-12-23 `T-012` 合入后增补；承接 v1.4 勘误与 `DEC-017`–`DEC-022`，登记 `apps/desktop-tauri/src-tauri` 独立 `[workspace]` 隔离、`activate.sock` 单实例唤起、`gridyard-server` MVP 信任边界与 `T-013` 核心接线增补项）**
+- **生成日期**：2026-12-13（v1.3 修订：2026-12-19；v1.4 勘误：2026-12-20；v1.5 增补：2026-12-23）
 - **适用仓库**：`/home/gy_ubuntu/QT_Code_gy/GridYard-Next`（净室重构新仓；同步镜像至旧仓 `.local.md`）
 - **修订依据**：
   - 前置草案（v1.0）：`GridYard零沉没成本重构技术架构总方案-ADR草案-20261213.local.md`（SHA-256：`02784221798b8e165fd7e8a8a90d2a75d736e9b5011cdf84b7313abab86776ee`）
@@ -203,10 +203,10 @@
    - **应用自有状态例外 API**：`replace_owned_state_file()`（临时文件 + `fsync` + 原子替换 + 目录 `fsync`）仅允许更新应用数据目录下的 `trust_pins.json`、`.part.meta`、`secrets.json` 与 `compat-publish.journal`（`DEC-022` 原子 `clear()`），配 lint/审计禁用于用户发布目标。
 
 ### 模块 5–9：发现、Web、桌面宿主、存储与可观测性
-- **发现与服务端**：一期靠 UDP 双脉冲广播 + 邀请码 + 手动 IP + 客户端一键【临时 Peer Relay 宿主】；**`mdns-sd` 移至 Phase 2**；**`gridyard-server`（TCP/WSS 443）移至 Phase 1.5（视 `P0-A`）**。
-- **Web 门户**：内嵌 `axum` 流式 `BodyStream`/`Multipart` 直写 `.part`（3 GB 上传主进程 RSS 增量 ≤ 64 MiB）；前端采用 **零框架严格 TS + `zod/mini` + `esbuild`**。
-- **桌面前端与宿主**：桌面端采用 **`React 19 + zod (v4) + tokens.css`（不引 Tailwind）+ `esbuild`**（不用 Vite）；退役自研 `ipc_schemas.ts`，保留 `error_catalog.ts`；`@tanstack/react-virtual` 可选（先分页 200 条）；**IPC `u64` 一律用十进制字符串**；`shared/tokens.generated.ts` 走相对路径导入；Tauri 2（**Linux+Win 先 GA，macOS 1.x 跟进**；Linux 默认 `WEBKIT_DISABLE_DMABUF_RENDERER=1` + `solid` 材质），量化 Pivot 阈值见 `OPEN-02`。
-- **存储与凭据**：**OS 级进程单实例锁**强制启用；`rusqlite`（`bundled` WAL/`FULL`/`foreign_keys=ON`/`busy_timeout=5000`/`autocheckpoint=1000`、`-wal`/`-shm` 同序号隔离）+ 物理隔离 `trust_pins.json`（JSON + `replace_owned_state_file()` + `ring = "=0.17.14"` 常量时间公钥比对）；一期私钥存 `0600` 文件（Win 用户目录 ACL），**`keyring` 移至 Phase 2**；`tracing` 脱敏滚动日志（必须脱敏 `Sec-WebSocket-Protocol`）。
+- **发现与服务端**：一期靠 UDP 双脉冲广播 + 邀请码 + 手动 IP + 客户端一键【临时 Peer Relay 宿主】；**`mdns-sd` 移至 Phase 2**；**`gridyard-server`（TCP/可选 WS(S) 443，无 UI，零 `MPL-2.0`）** 已在 `T-012` 合入根 workspace 预置 MVP（分区目录当前为可信局域网令牌鉴权边界，Phase 1.5 可选升级为节点公钥 PoP 签名；内层 E2E `TLS 1.3 RPK` 仍防解密与身份伪造）。
+- **Web 门户**：内嵌 `axum` 流式 `BodyStream`/`Multipart` 直写 `.part`（3 GB 上传主进程 RSS 增量 ≤ 64 MiB）；前端采用 **零框架严格 TS + `zod/mini` + `esbuild`**，构建产物由 `T-013` 同步嵌入 `gridyard-web-portal` 并统一 `boot.mode = "http_compat"`（保证干净检出零外链构建且与 `apps/web-ui/portal/` 零漂移）。
+- **桌面前端与宿主**：桌面端采用 **`React 19 + zod (v4) + tokens.css`（不引 Tailwind）+ `esbuild`**（不用 Vite）；退役自研 `ipc_schemas.ts`，保留 `error_catalog.ts`；`@tanstack/react-virtual` 可选（先分页 200 条）；**IPC `u64` 一律用十进制字符串**；`shared/tokens.ts` 经相对路径导入 `docs/design/tokens.generated.ts`；**`apps/desktop-tauri/src-tauri/` 采用独立 `[workspace]` + `Cargo.lock` + `deny.toml`**（仅放行 `DEC-014` 批准的 5 个 `MPL-2.0` 上游 crate，彻底隔离根核心 workspace）；Tauri 2（**Linux+Win 先 GA，macOS 1.x 跟进**；Linux 默认 `WEBKIT_DISABLE_DMABUF_RENDERER=1` + `solid` 材质），量化 Pivot 阈值见 `OPEN-02`。
+- **存储、单实例与凭据**：**OS 级进程单实例锁**强制启用，第二实例经 Unix `activate.sock`（`0600`；`T-013` 迁入 `0700` 子目录并补取消令牌）唤起主窗；`rusqlite`（`bundled` WAL/`FULL`/`foreign_keys=ON`/`busy_timeout=5000`/`autocheckpoint=1000`、`-wal`/`-shm` 同序号隔离）+ 物理隔离 `trust_pins.json`（JSON + `replace_owned_state_file()` + `ring = "=0.17.14"` 常量时间公钥比对；Unix 加载强制 `O_NOFOLLOW | O_NONBLOCK` 与 `0o600` 收紧）；`CoreCommand::SetCompatPublishMode` 与 `ExportBackupSummary` 由 `T-013` 接入核心与桌面 IPC；一期私钥存 `0600` 文件（Win 用户目录 ACL），**`keyring` 移至 Phase 2**；`tracing` 脱敏滚动日志（必须脱敏 `Sec-WebSocket-Protocol`）。
 
 ---
 
