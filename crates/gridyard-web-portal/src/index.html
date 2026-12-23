@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GridYard</title>
+<style>
+:root{color-scheme:light dark;--gy-accent:#2f6fed;--gy-warn:#b45309;--gy-danger:#b91c1c;--gy-text:#1f2328;--gy-muted:#59636e;--gy-line:#d1d9e0}
+@media (prefers-color-scheme:dark){:root{--gy-text:#e6edf3;--gy-muted:#9198a1;--gy-line:#3d444d}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;font:16px/1.5 system-ui,sans-serif;color:var(--gy-text);background:#fff}
+@media (prefers-color-scheme:dark){body{background:#0d1117}}
+main{max-width:640px;margin:0 auto}
+h1{font-size:1.4rem;margin:0}
+h2{font-size:1.05rem;margin:24px 0 8px}
+.endpoint{margin:4px 0 12px;color:var(--gy-muted)}
+.badge{display:inline-block;padding:4px 10px;border-radius:999px;border:1px solid var(--gy-line);font-size:.9rem}
+.badge-unverified{border-color:var(--gy-warn);color:var(--gy-warn)}
+.badge-verified{border-color:var(--gy-accent);color:var(--gy-accent)}
+.badge-plaintext{border-color:var(--gy-danger);color:var(--gy-danger)}
+.bar{padding:12px;border-radius:8px;margin:12px 0}
+.bar-compat{background:#fef3c7;color:#7c2d12;border:1px solid #f59e0b}
+.bar-locked{background:#fee2e2;color:#7f1d1d;border:1px solid var(--gy-danger)}
+.bar-mismatch{background:#fee2e2;color:#7f1d1d;border:1px solid var(--gy-danger)}
+.fp{font-family:ui-monospace,monospace;font-size:1.05rem;letter-spacing:.02em}
+.fp-line{white-space:pre}
+.fp-gap{opacity:.35}
+.fp-a,.fp-b{font-weight:700}
+.fp-a{color:var(--gy-accent)}
+.fp-b{color:#7c3aed}
+label{display:block;margin:8px 0 4px}
+input{font:inherit;padding:8px;border:1px solid var(--gy-line);border-radius:6px;max-width:100%}
+input[type=text],input[type=password]{width:16ch}
+button{font:inherit;padding:8px 14px;margin:8px 8px 0 0;border:1px solid var(--gy-accent);border-radius:6px;background:var(--gy-accent);color:#fff;cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}
+.status{min-height:1.5em;color:var(--gy-muted)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>GridYard</h1>
+<p class="endpoint">本地桌面端即本次 Web 互传终点</p>
+<p id="badge" class="badge">__BADGE__</p>
+</header>
+__COMPAT_BAR__
+<aside class="bar bar-locked" id="lock-banner" role="alert" hidden>
+<strong>PIN 已锁定</strong>
+<p>PIN 连续错误 5 次，已锁定 60 秒并作废当前令牌（<span id="lock-until"></span> 解锁）。等待解锁后在桌面端查看新 PIN。</p>
+</aside>
+<section id="verify"__VERIFY_HIDDEN__>
+<h2>证书指纹</h2>
+<p>请与桌面端显示的完整 64 位指纹逐组核对，并输入首 16 位与末 16 位后点「核对」。门户页不能替代浏览器证书详情中的人工核对。</p>
+<p id="fingerprint" class="fp" aria-label="证书指纹">__FINGERPRINT__</p>
+<label for="fp-first">首 16 位</label>
+<input id="fp-first" type="text" autocomplete="off" spellcheck="false" maxlength="40" inputmode="text">
+<label for="fp-last">末 16 位</label>
+<input id="fp-last" type="text" autocomplete="off" spellcheck="false" maxlength="40" inputmode="text">
+<br>
+<button id="verify-btn" type="button">核对</button>
+<p id="verify-status" class="status"></p>
+<aside id="mismatch" class="bar bar-mismatch" role="alert" hidden>
+<strong>CertificateFingerprintMismatch</strong>
+<p>证书指纹与桌面端显示不一致，连接可能被冒充，已停止。请立即关闭页面，勿输入 PIN。</p>
+</aside>
+</section>
+<section id="pin-panel">
+<h2>PIN</h2>
+<p>在桌面端查看当前 6 位 PIN。PIN 一次性使用，连接成功后桌面端会换发新的 PIN。</p>
+<input id="pin" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="PIN">
+<button id="pin-btn" type="button">连接</button>
+<p id="pin-status" class="status" aria-live="polite"></p>
+</section>
+<section id="upload-panel" hidden>
+<h2>发送文件</h2>
+<p>文件直接发送到本地桌面端，不经任何中转。</p>
+<input id="file" type="file">
+<button id="upload-btn" type="button">上传</button>
+<p id="upload-status" class="status" aria-live="polite"></p>
+</section>
+</main>
+<script id="gy-boot" type="application/json">__BOOT__</script>
+<script src="/panel.js"></script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "gridyard-web-portal"
+description = "GridYard 本地 Web 门户服务端（WP-05，Linux）：axum + rcgen + rustls 自签 HTTPS、分级指纹核验、一次性 PIN / 256-bit 令牌 / 会话时限、冻结路由矩阵与流式无覆盖落盘（无 UI 页面）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# 仅测试可用的注入入口（默认关闭；生产构建零注入代码）：时钟推进与内存计数读取。
+# 集成测试经 dev-dependencies 的 `features = ["test-util"]` 启用，严禁进入默认 feature。
+test-util = []
+
+[dependencies]
+gridyard-proto = { workspace = true }
+gridyard-fs-atomic = { workspace = true }
+# net：TcpListener / TcpStream；rt-multi-thread：上传分块同步写仅在多线程运行时走 block_in_place
+# （单线程运行时直接写，避免 block_in_place panic）。
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+tokio-rustls = { workspace = true, features = ["tls12"] }
+rustls = { workspace = true, features = ["tls12"] }
+# TaskTracker（rt feature）+ CancellationToken。
+tokio-util = { workspace = true }
+axum = { workspace = true }
+# rcgen 默认 feature（aws-lc-rs）未缓存：仅 crypto + ring。
+rcgen = { workspace = true }
+ring = { workspace = true }
+# 上传内容 SHA-256（流式）与证书 DER 指纹。
+sha2 = { workspace = true }
+# tls-key.pem 的 PKCS#8 PEM 外壳（rcgen pem feature 依赖未缓存的 pem-rfc7468）。
+base64 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# 仅事件宏（tracing-attributes 未缓存，无 #[instrument]）。
+tracing = { workspace = true }
+# StreamExt：axum Body 数据流逐块消费。
+futures = { workspace = true }
+
+[dev-dependencies]
+# 仅测试客户端：WS 子协议握手（服务端侧统一走 axum::extract::ws）。
+tokio-tungstenite = { workspace = true }
+gridyard-web-portal = { path = ".", features = ["test-util"] }
+
+[lints]
+workspace = true
+# 说明：DEC-020 的 replace_owned_state_file 调用豁免不在此处覆写（Cargo 禁止成员覆写 workspace.lints），
+# 而是在 src 内唯一合法调用点（secrets.json 落盘）显式 #[allow(clippy::disallowed_methods, reason = "DEC-020 …")]。

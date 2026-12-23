@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "gridyard-net"
+description = "GridYard 原生 P2P 传输层（WP-04）：rustls RFC 7250 Ed25519 RPK 双向认证 + yamux、T0/T2/T4 连通引擎、Tier 2 临时 Peer Relay、独立块续传流水线与 R3 诊断（无 UI）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# 审计护栏（默认关闭，规格 02 §2.5）：开放出口审计账本、链路/中继计数与故障注入入口。
+# 生产构建零命中；仅 #[cfg(test)] 或显式开启本 feature 的审计构建可见。
+audit-guard = []
+
+[dependencies]
+gridyard-proto = { workspace = true }
+gridyard-fs-atomic = { workspace = true }
+tokio = { workspace = true, features = ["net"] }
+tokio-rustls = { workspace = true }
+rustls = { workspace = true }
+tokio-util = { workspace = true }
+yamux = { workspace = true }
+futures = { workspace = true }
+ring = { workspace = true }
+blake3 = { workspace = true }
+socket2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "process"] }
+gridyard-net = { path = ".", features = ["audit-guard"] }
+
+[lints]
+workspace = true

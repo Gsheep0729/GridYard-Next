@@ -121,3 +121,18 @@
 1. `docs/handoffs/T-011-handoff.md`（≤160 行）：四波次矩阵、执行方式与分工摘要（若派发了子代理则简列角色，无模型一致性硬要求）、6 crate 测试计数明细、各门禁真实退出码、3 进程中继/流式上传 RSS/清理耗时/停机排空实测指标、两维度审查结论与诚实未覆盖项。
 2. 仅更新 `docs/STATUS.md` 顶部写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。
+
+---
+
+## 8. 总架构师验收评语（2026-12-23）
+
+- **验收结论**：**`Accepted & Merged`**（`Phase 1-α` 全部 6 个核心 Rust crate + Linux Web 门户服务端合入 `main` 并归档；完整证据见 [T-011-handoff.md](../../handoffs/T-011-handoff.md)）。
+- **独立核验**：
+  - `FORBIDDEN_CLEAN`（`T-010` 三 crate、`docs/specs/`、`tests/e2e-oracle/`、6 份核心基线全部零改动，`P0-SETUP.py BASELINES` 6/6 SHA-256 精确一致）；3 新 crate 均 `#![forbid(unsafe_code)]`，`unsafe`/`fs::rename`/`#[ignore]` 与禁入依赖均 0；`replace_owned_state_file` 全仓仅 3 合法调用点（`storage/trust.rs:445`、`web-portal/auth.rs:675`、`fs-atomic/compat_journal.rs:209`）；
+  - 独立重算 `final-gates/04a` 与 `04b` 日志：两轮各 `suites=62 / passed=523 / failed=0 / ignored=0`；独立复跑 `cargo test -p gridyard-core --offline --test core_e2e`（`4/4` pass，`2.99s`）、`cargo fmt --all -- --check`、`cargo-deny check licenses`（`licenses ok`）；`02`/`03a`/`03b`/`03c` clippy、`06-cargo-tree`（`ZERO_FORBIDDEN`）、`08-node-test`（`82/82`）、`09-p0-setup-baseline-sha256`（`6/6`）全部验证通过；
+  - 独立核实 `core/src/shutdown.rs::drain_network()` 只 await 一次有界停机 future（带 `PanicOnPoll` 单测）；追认 `web-portal/tls-key.pem` 不走 `replace_owned_state_file()`（独占 `0600` 一次创建永不替换）。
+- **已核实的待后续处理项（进入独立模型全仓总审计 #1 与加固卡 `T-012`）**：
+  1. `crates/gridyard-storage/src/trust.rs:368-393` 加载既有 `trust_pins.json` 时未核验/收紧 Unix `0600` 权限（已实读确认）；
+  2. `crates/gridyard-net/src/link.rs:76-95` `send_confirmed` 与 `DisconnectPeer` 间理论 TCP flush 窗口；
+  3. `Oracle #4` 跨进程重启后从磁盘重建接收端 `saved` 集合仍待补测试；
+  4. `target/p1-meta/t011/{w2-net,w3-core}/report.md` 仍存旧失败备注；`crates/gridyard-proto/src/lib.rs:3` 注释仍写 `v1.0`；`ADR-001` v1.4 中 `tls-key.pem` / `.part.meta` 不走 `replace_owned_state_file()` 的口径待小修对齐。

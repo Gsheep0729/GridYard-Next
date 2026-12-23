@@ -1,0 +1,849 @@
+{
+  "schemaVersion": 1,
+  "frozen": "T-011 WP-06 (Phase 1-α); docs/specs FROZEN (v1.1, 2026-12-20)",
+  "u64Encoding": "decimal-string",
+  "note": "gridyard-core 脱敏 Command/Event DTO 共享夹具：Phase 1-β 的 zod v4 契约须以同一夹具做对向校验。invalid 样本必须被 Rust serde 严格模型（stage=serde）或 CoreCommand::validate（stage=validate）拒绝。",
+  "commands": [
+    {
+      "name": "start_pairing",
+      "json": {
+        "type": "start_pairing",
+        "target": {
+          "peer_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "addresses": [
+            "192.168.1.20"
+          ],
+          "tcp_port": 35100
+        }
+      }
+    },
+    {
+      "name": "confirm_pairing",
+      "json": {
+        "type": "confirm_pairing",
+        "peer_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "report_pairing_mismatch",
+      "json": {
+        "type": "report_pairing_mismatch",
+        "peer_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "cancel_pairing",
+      "json": {
+        "type": "cancel_pairing",
+        "peer_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "revoke_trust",
+      "json": {
+        "type": "revoke_trust",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "name": "repair_trust_store",
+      "json": {
+        "type": "repair_trust_store"
+      }
+    },
+    {
+      "name": "send_files",
+      "json": {
+        "type": "send_files",
+        "target": {
+          "peer_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "addresses": [
+            "192.168.1.20"
+          ],
+          "tcp_port": 35100
+        },
+        "sources": [
+          "/srv/share/report.pdf"
+        ]
+      }
+    },
+    {
+      "name": "broadcast_files",
+      "json": {
+        "type": "broadcast_files",
+        "targets": [
+          {
+            "peer_id": "0000000000000000000000000000000000000000000000000000000000000000",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35100
+          },
+          {
+            "peer_id": "0101010101010101010101010101010101010101010101010101010101010101",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35101
+          },
+          {
+            "peer_id": "0202020202020202020202020202020202020202020202020202020202020202",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35102
+          },
+          {
+            "peer_id": "0303030303030303030303030303030303030303030303030303030303030303",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35103
+          },
+          {
+            "peer_id": "0404040404040404040404040404040404040404040404040404040404040404",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35104
+          },
+          {
+            "peer_id": "0505050505050505050505050505050505050505050505050505050505050505",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35105
+          },
+          {
+            "peer_id": "0606060606060606060606060606060606060606060606060606060606060606",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35106
+          },
+          {
+            "peer_id": "0707070707070707070707070707070707070707070707070707070707070707",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35107
+          },
+          {
+            "peer_id": "0808080808080808080808080808080808080808080808080808080808080808",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35108
+          },
+          {
+            "peer_id": "0909090909090909090909090909090909090909090909090909090909090909",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35109
+          },
+          {
+            "peer_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35110
+          },
+          {
+            "peer_id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "addresses": [
+              "192.168.1.20"
+            ],
+            "tcp_port": 35111
+          }
+        ],
+        "sources": [
+          "/srv/share/Photos"
+        ]
+      }
+    },
+    {
+      "name": "accept_transfer",
+      "json": {
+        "type": "accept_transfer",
+        "session_id": "000102030405060708090a0b0c0d0e0f"
+      }
+    },
+    {
+      "name": "reject_transfer",
+      "json": {
+        "type": "reject_transfer",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "reason": "not now"
+      }
+    },
+    {
+      "name": "cancel_transfer",
+      "json": {
+        "type": "cancel_transfer",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "reason": null
+      }
+    },
+    {
+      "name": "resume_transfer",
+      "json": {
+        "type": "resume_transfer",
+        "session_id": "000102030405060708090a0b0c0d0e0f"
+      }
+    },
+    {
+      "name": "send_chat",
+      "json": {
+        "type": "send_chat",
+        "target": {
+          "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "addresses": [
+            "192.168.1.20"
+          ],
+          "tcp_port": 35100
+        },
+        "body": "see you at 6?"
+      }
+    },
+    {
+      "name": "probe",
+      "json": {
+        "type": "probe",
+        "target": {
+          "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "addresses": [
+            "fd00::20"
+          ],
+          "tcp_port": 35101
+        }
+      }
+    },
+    {
+      "name": "start_relay_host",
+      "json": {
+        "type": "start_relay_host"
+      }
+    },
+    {
+      "name": "stop_relay_host",
+      "json": {
+        "type": "stop_relay_host"
+      }
+    },
+    {
+      "name": "issue_relay_invites",
+      "json": {
+        "type": "issue_relay_invites",
+        "sender": {
+          "peer_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "addresses": [
+            "192.168.1.20"
+          ],
+          "tcp_port": 35100
+        },
+        "receiver": {
+          "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "addresses": [
+            "192.168.1.21"
+          ],
+          "tcp_port": 35100
+        }
+      }
+    },
+    {
+      "name": "join_relay",
+      "json": {
+        "type": "join_relay",
+        "relay_addr": "192.168.1.5:35200",
+        "pairing_id": "0102030405060708090a0b0c0d0e0f10",
+        "ticket_id": "9f2c1a7e5b3d4c6a",
+        "role": "receiver",
+        "expires_at_ms": "1766200000000",
+        "mac_hex": "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677ffb4ff9e1c4b0d4a55"
+      }
+    },
+    {
+      "name": "set_receive_dir",
+      "json": {
+        "type": "set_receive_dir",
+        "path": "/srv/incoming"
+      }
+    },
+    {
+      "name": "web_portal_revoke",
+      "json": {
+        "type": "web_portal",
+        "action": "revoke_sessions"
+      }
+    },
+    {
+      "name": "web_portal_rotate_pin",
+      "json": {
+        "type": "web_portal",
+        "action": "rotate_pin"
+      }
+    },
+    {
+      "name": "web_portal_change_port",
+      "json": {
+        "type": "web_portal",
+        "action": {
+          "change_port": {
+            "port": 9443
+          }
+        }
+      }
+    },
+    {
+      "name": "web_portal_enable_compat",
+      "json": {
+        "type": "web_portal",
+        "action": {
+          "enable_compat_http": {
+            "confirmation": "I_ACKNOWLEDGE_NO_ENCRYPTION_AND_NO_SECURE_CONTEXT"
+          }
+        }
+      }
+    },
+    {
+      "name": "web_portal_disable_compat",
+      "json": {
+        "type": "web_portal",
+        "action": "disable_compat_http"
+      }
+    },
+    {
+      "name": "web_portal_refresh_certificate",
+      "json": {
+        "type": "web_portal",
+        "action": {
+          "refresh_certificate": {
+            "lan_addrs": [
+              "192.168.1.10",
+              "fd00::10"
+            ],
+            "host_local_name": "lab-pc.local"
+          }
+        }
+      }
+    },
+    {
+      "name": "shutdown",
+      "json": {
+        "type": "shutdown"
+      }
+    }
+  ],
+  "events": [
+    {
+      "name": "started",
+      "json": {
+        "type": "started",
+        "device_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "listen_port": 35100,
+        "history_available": true,
+        "trust_store_state": "healthy",
+        "receive_dir_set": true
+      }
+    },
+    {
+      "name": "peer_discovered",
+      "json": {
+        "type": "peer_discovered",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "device_name": "LAB-PC-04",
+        "tcp_port": 35100,
+        "address": "192.168.1.21"
+      }
+    },
+    {
+      "name": "trust_changed",
+      "json": {
+        "type": "trust_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "visual_state": "Trusted"
+      }
+    },
+    {
+      "name": "pairing_code",
+      "json": {
+        "type": "pairing_code",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "code": "270005"
+      }
+    },
+    {
+      "name": "pairing_completed",
+      "json": {
+        "type": "pairing_completed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "name": "pairing_failed",
+      "json": {
+        "type": "pairing_failed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "code": "SasMismatch"
+      }
+    },
+    {
+      "name": "pairing_cooldown",
+      "json": {
+        "type": "pairing_failed",
+        "peer_id": null,
+        "code": "PairingCooldownLocked",
+        "retry_in_ms": "60000"
+      }
+    },
+    {
+      "name": "transfer_offered",
+      "json": {
+        "type": "transfer_offered",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "device_name": "LAB-PC-04",
+        "root_name": "Photos",
+        "is_directory": true,
+        "total_files": 2,
+        "total_bytes": "3146484",
+        "files": [
+          {
+            "index": 0,
+            "rel_path": "Photos/a.jpg",
+            "size": "1048576",
+            "chunk_size": 1048576
+          },
+          {
+            "index": 1,
+            "rel_path": "Photos/b.jpg",
+            "size": "2097908",
+            "chunk_size": 1048576
+          }
+        ],
+        "decide_deadline_ms": "1766200060000"
+      }
+    },
+    {
+      "name": "transfer_progress",
+      "json": {
+        "type": "transfer_progress",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "file_index": 1,
+        "bytes_done": "1048576",
+        "bytes_total": "2097908"
+      }
+    },
+    {
+      "name": "transfer_item_saved",
+      "json": {
+        "type": "transfer_item_saved",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "file_index": 0,
+        "rel_path": "Photos/a.jpg",
+        "final_name": "a (1).jpg"
+      }
+    },
+    {
+      "name": "transfer_finished",
+      "json": {
+        "type": "transfer_finished",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "direction": "recv",
+        "terminal_state": "PeerSaved",
+        "saved": "2",
+        "failed": "0",
+        "incomplete": "0",
+        "error_code": null
+      }
+    },
+    {
+      "name": "transfer_failed_partial",
+      "json": {
+        "type": "transfer_finished",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "direction": "recv",
+        "terminal_state": "Failed",
+        "saved": "5",
+        "failed": "1",
+        "incomplete": "4",
+        "error_code": "DigestMismatch"
+      }
+    },
+    {
+      "name": "web_transfer_finished",
+      "json": {
+        "type": "transfer_finished",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "peer_id": null,
+        "direction": "web_recv",
+        "terminal_state": "PeerSaved",
+        "saved": "1",
+        "failed": "0",
+        "incomplete": "0",
+        "error_code": null
+      }
+    },
+    {
+      "name": "transfer_interrupted",
+      "json": {
+        "type": "transfer_interrupted",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "name": "chat_received",
+      "json": {
+        "type": "chat_received",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "msg_id": "6f1c1b2e-3d4a-4c5b-9d6e-7f8091a2b3c4",
+        "utc_ms": "1766200000000",
+        "body": "see you at 6?"
+      }
+    },
+    {
+      "name": "chat_sent",
+      "json": {
+        "type": "chat_sent",
+        "msg_id": "6f1c1b2e-3d4a-4c5b-9d6e-7f8091a2b3c4"
+      }
+    },
+    {
+      "name": "chat_delivered",
+      "json": {
+        "type": "chat_delivered",
+        "msg_id": "6f1c1b2e-3d4a-4c5b-9d6e-7f8091a2b3c4",
+        "status": "Delivered"
+      }
+    },
+    {
+      "name": "chat_failed",
+      "json": {
+        "type": "chat_failed",
+        "msg_id": null,
+        "code": "ChatRelayForbidden"
+      }
+    },
+    {
+      "name": "diagnostic_ready",
+      "json": {
+        "type": "diagnostic_ready",
+        "report": {
+          "schemaVersion": 1,
+          "sampledAtUtc": "2026-12-20T09:00:00.000Z",
+          "selectedTier": "Tier4Unreachable",
+          "connectionEstablished": false,
+          "rateBudget": {
+            "maxPktPerSec": 32,
+            "perAttemptTimeoutMs": 3000
+          },
+          "retentionStatus": "unknown",
+          "claimedRootCause": null,
+          "guessesAllowed": false,
+          "redacted": true,
+          "observedFacts": [
+            {
+              "tier": "Tier0Direct",
+              "target": "peer:aaaaaaaa",
+              "protocol": "tcp+tls",
+              "outcome": "timeout",
+              "elapsedMs": 3000.0,
+              "detail": "IoError"
+            },
+            {
+              "tier": "Tier0Direct",
+              "target": "peer:aaaaaaaa",
+              "protocol": "tcp+tls",
+              "outcome": "refused",
+              "elapsedMs": 1.5,
+              "detail": "IoError"
+            }
+          ],
+          "unknownItems": [
+            "root cause of the unreachable path",
+            "whether the peer is powered on"
+          ],
+          "guidance": [
+            "open the R3 diagnostic card",
+            "verify the peer address and try again on the same LAN"
+          ]
+        }
+      }
+    },
+    {
+      "name": "relay_host_changed",
+      "json": {
+        "type": "relay_host_changed",
+        "listening": true,
+        "address": "192.168.1.10:35200",
+        "expires_at_ms": "1766201800000"
+      }
+    },
+    {
+      "name": "relay_host_stopped",
+      "json": {
+        "type": "relay_host_changed",
+        "listening": false,
+        "address": null
+      }
+    },
+    {
+      "name": "relay_invited",
+      "json": {
+        "type": "relay_invited",
+        "from": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "relay_addr": "192.168.1.10:35200",
+        "expires_at_ms": "1766200060000"
+      }
+    },
+    {
+      "name": "web_portal_started",
+      "json": {
+        "type": "web_portal_started",
+        "urls": [
+          "https://192.168.1.10:8443",
+          "https://lab-pc.local:8443"
+        ],
+        "fingerprint_hex": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "port": 8443
+      }
+    },
+    {
+      "name": "web_portal_certificate_changed",
+      "json": {
+        "type": "web_portal_certificate_changed",
+        "fingerprint_hex": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      }
+    },
+    {
+      "name": "web_portal_pin_locked",
+      "json": {
+        "type": "web_portal_pin_locked",
+        "locked_until_ms": "1766200060000"
+      }
+    },
+    {
+      "name": "web_portal_pin_unlocked",
+      "json": {
+        "type": "web_portal_pin_unlocked"
+      }
+    },
+    {
+      "name": "web_portal_session_authorized",
+      "json": {
+        "type": "web_portal_session_authorized",
+        "verified": false
+      }
+    },
+    {
+      "name": "web_portal_upload_completed",
+      "json": {
+        "type": "web_portal_upload_completed",
+        "file_name": "IMG_0001 (1).jpg",
+        "bytes": "3146484",
+        "sha256_hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "web_portal_upload_aborted",
+      "json": {
+        "type": "web_portal_upload_aborted",
+        "error_code": "PortalSessionExpired"
+      }
+    },
+    {
+      "name": "web_portal_compat_changed",
+      "json": {
+        "type": "web_portal_compat_changed",
+        "enabled": true,
+        "port": 8500,
+        "expires_at_ms": "1766200600000"
+      }
+    },
+    {
+      "name": "web_portal_compat_disabled",
+      "json": {
+        "type": "web_portal_compat_changed",
+        "enabled": false,
+        "port": null
+      }
+    },
+    {
+      "name": "shutting_down",
+      "json": {
+        "type": "shutting_down"
+      }
+    },
+    {
+      "name": "shutdown_finished",
+      "json": {
+        "type": "shutdown_finished",
+        "stop_accept_ms": "1000",
+        "net_drain_ms": "1004",
+        "storage_drain_ms": "1050",
+        "exit_ready_ms": "1051",
+        "orphan_tasks": "0"
+      }
+    },
+    {
+      "name": "error",
+      "json": {
+        "type": "error",
+        "code": "TrustRequired",
+        "detail": "peer is not paired",
+        "session_id": null
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "command_unknown_field",
+      "kind": "command",
+      "stage": "serde",
+      "json": {
+        "type": "confirm_pairing",
+        "peer_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "extra": 1
+      }
+    },
+    {
+      "name": "command_unknown_type",
+      "kind": "command",
+      "stage": "serde",
+      "json": {
+        "type": "delete_everything"
+      }
+    },
+    {
+      "name": "command_u64_as_number",
+      "kind": "command",
+      "stage": "serde",
+      "json": {
+        "type": "join_relay",
+        "relay_addr": "192.168.1.5:35200",
+        "pairing_id": "0102030405060708090a0b0c0d0e0f10",
+        "ticket_id": "t",
+        "role": "receiver",
+        "expires_at_ms": 1766200000000,
+        "mac_hex": "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677ffb4ff9e1c4b0d4a55"
+      }
+    },
+    {
+      "name": "command_missing_type",
+      "kind": "command",
+      "stage": "serde",
+      "json": {
+        "peer_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "event_u64_as_number",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "type": "transfer_progress",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "file_index": 0,
+        "bytes_done": 10,
+        "bytes_total": 20
+      }
+    },
+    {
+      "name": "event_missing_type",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "port": 8443
+      }
+    },
+    {
+      "name": "command_hostname_address_rejected",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "probe",
+        "target": {
+          "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "addresses": [
+            "lab-pc.local:35100"
+          ],
+          "tcp_port": 35100
+        }
+      }
+    },
+    {
+      "name": "command_relative_source_rejected",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "send_files",
+        "target": {
+          "peer_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "addresses": [
+            "192.168.1.20"
+          ],
+          "tcp_port": 35100
+        },
+        "sources": [
+          "../etc/passwd"
+        ]
+      }
+    },
+    {
+      "name": "command_bad_peer_id_rejected",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "confirm_pairing",
+        "peer_id": "NOT-HEX"
+      }
+    },
+    {
+      "name": "command_empty_sources_rejected",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "send_files",
+        "target": {
+          "peer_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "addresses": [
+            "192.168.1.20"
+          ],
+          "tcp_port": 35100
+        },
+        "sources": []
+      }
+    },
+    {
+      "name": "command_bad_role_rejected",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "join_relay",
+        "relay_addr": "192.168.1.5:35200",
+        "pairing_id": "0102030405060708090a0b0c0d0e0f10",
+        "ticket_id": "t",
+        "role": "relay",
+        "expires_at_ms": "1766200000000",
+        "mac_hex": "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677ffb4ff9e1c4b0d4a55"
+      }
+    },
+    {
+      "name": "command_low_port_rejected",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "web_portal",
+        "action": {
+          "change_port": {
+            "port": 80
+          }
+        }
+      }
+    }
+  ]
+}

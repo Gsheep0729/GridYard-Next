@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "gridyard-core"
+description = "GridYard 组合根（WP-06）：Tokio Actor 编排 storage / net / web-portal、6 位 SAS 配对、12 选 10 隐私隔离群发调度、零依赖脱敏日志层、脱敏 Command/Event DTO 与四阶段有序停机（无 UI）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gridyard-proto = { workspace = true }
+gridyard-storage = { workspace = true }
+gridyard-net = { workspace = true }
+gridyard-web-portal = { workspace = true }
+ring = { workspace = true }
+tokio = { workspace = true, features = ["fs"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tokio-util = { workspace = true }
+# 组合根 E2E 需观测 net 的任务账本做「0 孤儿任务」断言：仅为 test/审计构建打开 net 的
+# `audit-guard`（与 gridyard-net 自身 dev-dependencies 的用法一致）。生产 `cargo build -p
+# gridyard-core` 不启用本特性；同时使 `-p gridyard-core --all-targets` 下的普通 lib 依赖构建
+# 与 workspace `--all-targets` 一致地编译 net 审计面，`TaskOwner::len`（`pub(crate)`，仅被
+# `#[cfg(any(test, feature="audit-guard"))]` 的 `NetNode::live_task_count` 使用）不再 dead_code。
+gridyard-net = { workspace = true, features = ["audit-guard"] }
+
+[lints]
+workspace = true

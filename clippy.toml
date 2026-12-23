@@ -9,8 +9,11 @@ allow-panic-in-tests = true
 
 # DEC-020 / DEC-022：replace_owned_state_file 仅限应用数据目录自有状态文件
 # （trust_pins.json / secrets.json / compat-publish.journal / *.part.meta），严禁用于用户发布目标；
-# 合法调用方为 gridyard-storage 与 gridyard-fs-atomic::compat_journal（仅原子 clear()），调用点须显式
+# 合法调用方为 gridyard-storage、gridyard-fs-atomic::compat_journal（仅原子 clear()）与
+# gridyard-web-portal（仅 secrets.json；T-011 按 DEC-020 授权扩展），调用点须显式
 # #[allow(clippy::disallowed_methods, reason = "DEC-020/DEC-022 …")]（workspace 级 lint 级别为 deny）。
+# gridyard-net 不调用本 API：续传元数据 .part.meta 以「不可变快照 + publish_once 无覆盖发布」落盘，
+# 门户 TLS 私钥 web-portal/tls-key.pem 不在白名单内（Oracle S5(c) 要求拒绝），仅做一次独占创建。
 disallowed-methods = [
     { path = "gridyard_fs_atomic::replace_owned_state_file", reason = "DEC-020/DEC-022：仅限应用数据目录自有状态文件，严禁用于用户发布目标" },
 ]
