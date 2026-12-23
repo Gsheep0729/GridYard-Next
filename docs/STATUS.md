@@ -1,15 +1,15 @@
 # GridYard-Next 仓库实时状态仪表盘（STATUS）
 
 - **最后更新**：2026-12-23
-- **当前阶段**：`Phase 1-α 已完成（全部 6 核心 Rust crate + Linux Web 门户已合入 main；下一站：独立模型全仓总审计 #1 → T-012 加固 → Phase 1-β）`
-- **活跃单写入者**：空闲（**`T-011` 已验收归档并合入 `main`**：两轮 523/523 测试 + `cargo-deny` + 禁入零命中全过；已诚实登记上游 `storage/trust.rs:368` 加载未校验 `0600` 权限等项，留待独立全仓总审计 #1 一并扫清）
-- **当前活跃任务卡**：无（先交由**独立模型执行全仓总审计 #1**〔只读〕，汇总修复后启动 `T-012` 加固 / `Phase 1-β`）
+- **当前阶段**：`Phase 1-α 已完成（6 核心 Rust crate 已合入 main）；负责人已授权暂停审计 #1，按 T-012 先行推进 Linux 全栈主干（1-α 加固 + WP-08 + WP-09 Linux + WP-07）`
+- **活跃单写入者**：空闲（`T-011` 已合入 `main`；待按 **`T-012`** 推进全栈主干收官：`1-α` 加固 + `WP-08` React 19/门户前端 + `WP-09` Tauri 2 Linux `.deb` + `WP-07` `gridyard-server`）
+- **当前活跃任务卡**：[T-012-full-stack-hardening-webui-tauri-and-server.md](tasks/active/T-012-full-stack-hardening-webui-tauri-and-server.md)（全栈 5 波次主干收官卡，编排与子代理无硬限制）
 - **桌面宿主选择**：`Tauri 2`（`OPEN-02` 量化 Pivot 阈值已锁定；Linux 默认 `WEBKIT_DISABLE_DMABUF_RENDERER=1` + `solid` 材质；Linux+Win 先 GA，macOS 1.x 跟进）
 - **Web 门户决策**：`DEC-019`（默认 HTTPS + 持久化私钥 + 分级指纹 `16+16`/未核验诚实标注 + `256-bit` Token + `15m`/`12h` 上限；HTTP 兼容档限 `10 min` 禁沿用 PIN；iOS 优先引导未核验 HTTPS）
 
 ## 1. 当前有效授权与锁定边界
 
-1. **当前有效授权**：`Phase 1-α` 全部 6 个核心 crate（`proto`/`fs-atomic`/`storage`/`net`/`web-portal`/`core`）已合入 `main`；下一步先进行**独立模型全仓审计 #1（只读）**与针对性加固；`Phase 1-β`（桌面壳 Linux+Win + React 19 前端 + 手机门户 UI）待 `P0-B2` Windows 实机门通过、npm 离线缓存就绪并核验 `tsc 7.0.2` 兼容性。
+1. **当前有效授权**：`Phase 1-α` 全部 6 个核心 crate（`proto`/`fs-atomic`/`storage`/`net`/`web-portal`/`core`）已合入 `main`；负责人已授权暂停独立全仓总审计 #1，先按 **`T-012`** 推进 Linux 全栈主干（`1-α` 加固 + `Phase 1-β` Linux 先行 `WP-08`/`WP-09` + `Phase 1.5` `WP-07` `gridyard-server` 代码预置）；独立全仓审计顺延至 `T-012` 后、`GA` 前执行，Windows/GA 仍须补齐 `P0-B2` 等外部实机/校园实网门禁。
 2. **全局进展摘要**：`P0-SETUP`（18/18）、`P0-B5`（10/10 原型）、11 个 Linux 微原型、`error_catalog.ts`（`82/82`）及 **`Phase 1-α` 全部 6 核心 Rust crate（`523/523`、`clippy -D warnings`、`cargo-deny licenses ok`）** 全 `Pass`；剩余外部 GA 门禁为 `P0-A`（专测宿舍→教学楼 L3）、`P0-B1` 余项、`P0-B4` iOS、`P0-M2/B2` Win（`macOS` 归 1.x）。
 3. **里程碑交接索引**：[P0-SETUP Pass](handoffs/2026-12-13-phase0-setup-pass.md) · [P0-M2 Linux Pass/三端 Blocked](handoffs/2026-12-13-phase0-m2-linux-pass-three-platform-blocked.md) · [P0-M1 补登记](handoffs/2026-12-14-phase0-m3a-preflight-notrun-m1-receipt.md) · [P0-M3a/M3b Pass & B5/B1/B4 Blocked](handoffs/2026-12-14-phase0-m3a-m3b-b5-b1-b4-receipt.md) · [P0-B5/B1 准备与优化收口](handoffs/2026-12-15-phase0-b5-b1-receipt.md) · [P0-B4/B5 验收与优化收口](handoffs/2026-12-17-phase0-b4-b5-b1-receipt.md) · [跨平台与 P0-A 续跑验收](handoffs/2026-12-18-phase0-overnight-crossplatform-receipt.md) · [T-001](handoffs/T-001-handoff.md) · [T-002](handoffs/T-002-handoff.md) · [T-003](handoffs/T-003-handoff.md) · [T-004](handoffs/T-004-handoff.md) · [T-005](handoffs/T-005-handoff.md) · [T-006](handoffs/T-006-handoff.md) · [T-007](handoffs/T-007-handoff.md) · [T-008](handoffs/T-008-handoff.md) · [T-009（Wave 1 & 2a 归档）](handoffs/T-009-handoff.md) · **[Batch 2 终局签收单](handoffs/batch2-decision-sheet.md)** · [Phase 1 离线启动盘点](handoffs/phase1-kickoff-audit.md) · [现场实机速查卡](handoffs/operator-field-test-checklist.md) · [统一 UI/动效规范](design/README.md) · [Batch 2 预就绪简报](handoffs/batch2-pre-readiness-brief.md) · **[T-010（Phase 1-α 启动卡，已合入 main）](handoffs/T-010-handoff.md)** · **[T-011（Phase 1-α 收官卡，已验收合入 main）](handoffs/T-011-handoff.md)**。
 4. **治理与仓库卫生（`DEC-012` / `DEC-013` / `DEC-015` / `DEC-017`–`022`）**：`AGENTS.md` v1.6、[DECISION-REGISTER.md](decisions/DECISION-REGISTER.md) v2.1、[ROADMAP.md](plan/ROADMAP.md) 与任务卡体系已就位；Phase 1 以 CI 日志为主收据。
