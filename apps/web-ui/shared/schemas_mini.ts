@@ -45,6 +45,8 @@ export const portalUploadSuccessSchema = z.strictObject({
   bytes: u64Dec,
   sha256: hex64,
   file: z.string().check(z.minLength(1)),
+  compat_publish: z.optional(z.boolean()),
+  non_atomic_warning: z.optional(z.string().check(z.minLength(1))),
 });
 
 export const portalMiniWsEventSchema = z.discriminatedUnion("type", [

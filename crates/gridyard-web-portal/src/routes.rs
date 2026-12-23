@@ -913,7 +913,7 @@ mod tests {
             // `POST /upload`、`GET /ws`，不含 `GET /authorized`。规格 `02` §2.2 的 `HostOriginForbidden403`
             // 仅由「非法或重复 `Host`/`Origin`、`POST` 与 `/ws` 缺 `Origin`、`Sec-Fetch-Site` 不在放行矩阵、
             // 缺令牌或无 ACK」触发（Oracle #9 W6 / W7 同口径），`GET /authorized` 缺 `Origin` 不在其列。
-            // 浏览器对同源 `GET` 不发 `Origin`：`src/panel.js:315` 的 `restoreSession`
+            // 浏览器对同源 `GET` 不发 `Origin`：门户脚本的 `restoreSession`
             // （`fetch('/authorized', …)`）即此调用，若在此要求 `Origin`，带令牌的页面刷新将恒为 `403`。
             // `/ws` 缺 `Origin` 仍 `403`，见循环后的断言。
             let label = format!("头缺失 {method} {path}");

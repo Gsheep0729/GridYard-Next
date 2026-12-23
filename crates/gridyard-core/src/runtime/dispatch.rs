@@ -65,8 +65,7 @@ impl CoreRuntime {
                     if matches!(request.command(), CoreCommand::Shutdown) {
                         return Ok(Some(request));
                     }
-                    let result = self.handle_command(request.command().clone()).await;
-                    request.reply(result);
+                    self.execute_request(request).await;
                 }
                 Input::Command(None) => return Ok(None),
                 Input::Network(Some(event)) => {
@@ -88,6 +87,42 @@ impl CoreRuntime {
                 }
             }
         }
+    }
+
+    pub(super) async fn execute_request(&mut self, request: CoreRequest) {
+        if matches!(request.command(), CoreCommand::ExportBackupSummary) {
+            let result = self.export_backup_summary().await;
+            request.reply_summary(result);
+            return;
+        }
+        let result = self.handle_command(request.command().clone()).await;
+        request.reply(result);
+    }
+
+    pub(super) async fn export_backup_summary(&self) -> Result<BackupSummaryDto, CoreError> {
+        let summary = self
+            .storage_ref()?
+            .history()
+            .export_backup_summary()
+            .await
+            .map_err(storage_error)?;
+        Ok(BackupSummaryDto {
+            schema_version: summary.schema_version,
+            exported_at_ms: summary.exported_at_ms,
+            exclude_secrets: true,
+            requires_repairing_on_import: true,
+            preferences: BackupSummaryPreferencesDto {
+                device_name: self.device_name.clone(),
+                material_mode: summary.preferences.material_mode,
+                compat_publish_mode: self.compat_publish_mode.load(Ordering::SeqCst),
+                receive_dir: self
+                    .receive_dir
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
+            },
+            session_count: summary.session_count,
+            chat_count: summary.chat_count,
+        })
     }
 
     /// Apply an already-received command using the same exhaustive router as all queue consumers.
@@ -255,6 +290,48 @@ impl CoreRuntime {
                     .await
                     .map_err(storage_error)?;
                 self.receive_dir = Some(destination);
+                Ok(())
+            }
+            CoreCommand::SetCompatPublishMode { enabled } => {
+                let prev = self.compat_publish_mode.load(Ordering::SeqCst);
+                let (reply, ack) = oneshot::channel();
+                self.net_handle
+                    .command_tx()
+                    .send(NetCommand::SetCompatPublishMode { enabled, reply })
+                    .await
+                    .map_err(|_| channel_closed())?;
+                ack.await.map_err(|_| channel_closed())?;
+                if let Some(portal) = self.portal_handle()
+                    && let Err(error) = portal.set_compat_publish_mode(enabled).await
+                {
+                    let (rb_reply, rb_ack) = oneshot::channel();
+                    let rb_ok = match self
+                        .net_handle
+                        .command_tx()
+                        .send(NetCommand::SetCompatPublishMode {
+                            enabled: prev,
+                            reply: rb_reply,
+                        })
+                        .await
+                    {
+                        Ok(()) => rb_ack.await.is_ok(),
+                        Err(_) => false,
+                    };
+                    if !rb_ok {
+                        tracing::error!(
+                            target: "gridyard_core",
+                            prev,
+                            enabled,
+                            "failed to roll back net compat_publish_mode after portal error"
+                        );
+                    }
+                    return Err(portal_error(error));
+                }
+                self.compat_publish_mode.store(enabled, Ordering::SeqCst);
+                Ok(())
+            }
+            CoreCommand::ExportBackupSummary => {
+                let _ = self.export_backup_summary().await?;
                 Ok(())
             }
             CoreCommand::Shutdown => {

@@ -21,7 +21,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::api::PeerId;
-use gridyard_fs_atomic::{PublishError, Trace, publish_once, publish_with_avoidance};
+use gridyard_fs_atomic::{
+    CompatJournal, PublishError, Trace, publish_compat_journaled, publish_once,
+    publish_with_avoidance,
+};
 use gridyard_proto::error_code::ErrorCode;
 use gridyard_proto::json_scalar::{FixedHex, Hex64, SessionId, encode_hex_into, u64_decimal};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -873,14 +876,40 @@ pub(crate) fn reopen_part(part_path: &Path) -> io::Result<File> {
     OpenOptions::new().append(true).open(part_path)
 }
 
-/// 无覆盖发布暂存文件到目标目录（`name (n)` 避让），返回最终路径。
-pub(crate) fn publish_entry(
+/// 发布结果（含是否走非原子兼容发布模式）。
+pub(crate) struct PublishOutcome {
+    /// 最终发布路径。
+    pub path: PathBuf,
+    /// `true` 表示走了 `publish_compat_journaled`（非原子可见，崩溃遗留须告警）。
+    pub used_compat_mode: bool,
+}
+
+/// 按运行时开关发布暂存文件：
+/// - `compat_publish_mode == false`（默认）：严格走 [`publish_with_avoidance`]，
+///   不支持原子无覆盖的文件系统必须 fail-closed 返回 `DiskPublishUnsupportedFs`；
+/// - `compat_publish_mode == true`：显式走 [`publish_compat_journaled`]（意图日志写入
+///   `<app_data_dir>/compat-publish.journal`；非原子可见，崩溃遗留须告警）。
+pub(crate) fn publish_entry_with_mode(
     part_path: &Path,
     dest_dir: &Path,
     desired_name: &str,
-) -> Result<PathBuf, PublishError> {
-    let mut trace = Trace::default();
-    publish_with_avoidance(part_path, dest_dir, desired_name, &mut trace)
+    compat_publish_mode: bool,
+    app_data_dir: &Path,
+) -> Result<PublishOutcome, PublishError> {
+    if !compat_publish_mode {
+        let mut trace = Trace::default();
+        let path = publish_with_avoidance(part_path, dest_dir, desired_name, &mut trace)?;
+        return Ok(PublishOutcome {
+            path,
+            used_compat_mode: false,
+        });
+    }
+    let journal = CompatJournal::open(app_data_dir)?;
+    let path = publish_compat_journaled(&journal, part_path, dest_dir, desired_name)?;
+    Ok(PublishOutcome {
+        path,
+        used_compat_mode: true,
+    })
 }
 
 /// 独占创建空目录（已存在则 `name (n)` 避让），返回最终目录路径。
@@ -1138,5 +1167,48 @@ mod tests {
             created.file_name().and_then(|n| n.to_str()),
             Some("occupied (1)")
         );
+    }
+
+    #[test]
+    fn publish_entry_with_mode_defaults_atomic_and_switches_to_journaled_compat() {
+        let dir = TempDir::new("compat-mode");
+        let app_dir = dir.path().join("app");
+        let dest_dir = dir.path().join("dest");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::create_dir_all(&dest_dir).unwrap();
+
+        let (part1, mut f1) = gridyard_fs_atomic::create_staging(&dest_dir, "a.txt").unwrap();
+        f1.write_all(b"atomic").unwrap();
+        f1.sync_all().unwrap();
+        drop(f1);
+        let out1 = publish_entry_with_mode(&part1, &dest_dir, "a.txt", false, &app_dir).unwrap();
+        assert!(!out1.used_compat_mode);
+        assert_eq!(fs::read(&out1.path).unwrap(), b"atomic");
+        assert!(
+            !app_dir
+                .join(gridyard_fs_atomic::compat_journal::JOURNAL_FILE_NAME)
+                .exists(),
+            "default atomic publish must not create compat journal"
+        );
+
+        let (part2, mut f2) = gridyard_fs_atomic::create_staging(&dest_dir, "a.txt").unwrap();
+        f2.write_all(b"compat").unwrap();
+        f2.sync_all().unwrap();
+        drop(f2);
+        let out2 = publish_entry_with_mode(&part2, &dest_dir, "a.txt", true, &app_dir).unwrap();
+        assert!(out2.used_compat_mode);
+        assert_eq!(
+            out2.path.file_name().and_then(|n| n.to_str()),
+            Some("a (1).txt")
+        );
+        assert_eq!(fs::read(&out2.path).unwrap(), b"compat");
+        assert!(
+            app_dir
+                .join(gridyard_fs_atomic::compat_journal::JOURNAL_FILE_NAME)
+                .exists(),
+            "compat publish must use compat-publish.journal"
+        );
+        let journal = CompatJournal::open(&app_dir).unwrap();
+        assert!(journal.scan_interrupted().unwrap().is_empty());
     }
 }

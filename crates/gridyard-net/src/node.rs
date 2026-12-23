@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::FutureExt;
@@ -140,6 +140,8 @@ pub(crate) struct NodeCtx {
     event_tx: mpsc::Sender<NetEvent>,
     link_sequence: AtomicU64,
     pub(crate) probe_gate: tokio::sync::Semaphore,
+    /// 兼容发布模式开关（默认 `false` = 严格无覆盖原子发布 fail-closed）。
+    pub(crate) compat_publish_mode: Arc<AtomicBool>,
 }
 
 impl NodeCtx {
@@ -328,6 +330,7 @@ impl NetNode {
             event_tx,
             link_sequence: AtomicU64::new(1),
             probe_gate: tokio::sync::Semaphore::new(1),
+            compat_publish_mode: Arc::new(AtomicBool::new(false)),
         });
         if let Some(socket) = disco_socket {
             crate::disco::spawn_discovery(Arc::clone(&ctx), socket);
@@ -1439,6 +1442,12 @@ impl NodeActor {
                 if let Some(host) = self.relay_host.take() {
                     let _ = host.stop().await;
                 }
+            }
+            NetCommand::SetCompatPublishMode { enabled, reply } => {
+                self.ctx
+                    .compat_publish_mode
+                    .store(enabled, Ordering::SeqCst);
+                let _ = reply.send(());
             }
             NetCommand::Shutdown { reply } => {
                 self.ctx.cancel.cancel();

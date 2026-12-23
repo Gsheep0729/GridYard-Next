@@ -173,10 +173,7 @@ export async function getPortalSnapshot(): Promise<PortalSnapshot> {
 
 export async function setCompatPublishMode(enabled: boolean): Promise<void> {
   const validated = z.boolean().parse(enabled);
-  if (!isTauriRuntime()) {
-    throw new Error("PREVIEW_MODE_READ_ONLY");
-  }
-  await invokeTauri("set_compat_publish_mode", { enabled: validated });
+  await sendCommand({ type: "set_compat_publish_mode", enabled: validated });
 }
 
 export async function exportBackupSummary(): Promise<BackupManifest> {

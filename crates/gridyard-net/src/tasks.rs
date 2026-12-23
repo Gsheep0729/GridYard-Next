@@ -73,6 +73,7 @@ impl TaskOwner {
     }
 
     /// 当前登记的任务数（含阻塞任务）。
+    #[cfg(any(test, feature = "audit-guard"))]
     pub(crate) fn len(&self) -> usize {
         self.tracker.len()
     }

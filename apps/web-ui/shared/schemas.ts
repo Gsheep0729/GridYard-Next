@@ -265,6 +265,8 @@ export const coreCommandSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("set_receive_dir"), path: safeAbsolutePathSchema }),
   z.strictObject({ type: z.literal("web_portal"), action: webPortalActionSchema }),
+  z.strictObject({ type: z.literal("set_compat_publish_mode"), enabled: z.boolean() }),
+  z.strictObject({ type: z.literal("export_backup_summary") }),
   z.strictObject({ type: z.literal("shutdown") }),
 ]);
 
@@ -482,6 +484,8 @@ export const portalUploadOkSchema = z.strictObject({
   bytes: u64DecimalSchema,
   sha256: hex64Schema,
   file: z.string().min(1),
+  compat_publish: z.boolean().optional(),
+  non_atomic_warning: z.string().min(1).optional(),
 });
 
 export const portalWsEventSchema = z.discriminatedUnion("type", [

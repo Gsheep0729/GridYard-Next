@@ -107,18 +107,33 @@ describe("apps/web-ui static hygiene & design red lines", () => {
     }
   });
 
-  it("never claims 安全 inside portal templates, scripts, or built portal output", () => {
-    const files = [
+  it("never claims 安全 inside shared error_catalog, portal templates, scripts, or built portal output", () => {
+    const strictNoEscaped = [
+      resolve(webUiRoot, "shared/error_catalog.ts"),
       resolve(webUiRoot, "portal/index.html"),
-      resolve(webUiRoot, "portal/portal.ts"),
       resolve(webUiRoot, "portal/styles.css"),
       resolve(webUiRoot, "dist/portal/index.html"),
-      resolve(webUiRoot, "dist/portal/panel.js"),
     ];
-    for (const file of files) {
+    for (const file of strictNoEscaped) {
       if (!existsSync(file)) continue;
       const text = readFileSync(file, "utf8");
       assert.equal(text.includes("安全"), false, `${file} must never contain the word 安全`);
+      assert.equal(text.includes("\\u5b89\\u5168"), false, `${file} must never contain escaped 安全`);
+    }
+    const scrubAllowed = [
+      resolve(webUiRoot, "portal/portal.ts"),
+      resolve(webUiRoot, "dist/portal/panel.js"),
+    ];
+    for (const file of scrubAllowed) {
+      if (!existsSync(file)) continue;
+      const text = readFileSync(file, "utf8");
+      assert.equal(text.includes("安全"), false, `${file} must never contain the word 安全`);
+      // Only the runtime scrubCopy regex literal (/\u5b89\u5168/g) may appear as defense-in-depth.
+      const escapedHits = text.match(/\\u5b89\\u5168/g) ?? [];
+      assert.ok(escapedHits.length <= 1, `${file} has unexpected escaped 安全 occurrences: ${escapedHits.length}`);
+      if (escapedHits.length === 1) {
+        assert.equal(text.includes("/\\u5b89\\u5168/g"), true, `${file} escaped 安全 must only be the scrubCopy regex`);
+      }
     }
   });
 

@@ -169,7 +169,7 @@ pub async fn request(
             .1
             .trim()
             .parse::<usize>()?;
-        if length > 65_536 {
+        if length > 524_288 {
             return Err(io::Error::other("response body too large for test client").into());
         }
         let mut raw = vec![0; length];
@@ -246,7 +246,7 @@ pub async fn read_http_reply(
         .map(|(_, value)| value.trim().parse::<usize>())
         .transpose()?
         .unwrap_or(0);
-    if length > 65_536 {
+    if length > 524_288 {
         return Err(io::Error::other("response body too large for test client").into());
     }
     let mut raw = vec![0; if with_body { length } else { 0 }];

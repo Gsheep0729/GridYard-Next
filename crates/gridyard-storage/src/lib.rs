@@ -42,7 +42,7 @@ mod util;
 
 pub use backup::{
     AddedSkipped, BACKUP_FILE_PREFIX, BACKUP_SCHEMA_VERSION, BackupDocument, BackupPreferences,
-    ImportReport, MAX_BACKUP_IMPORT_BYTES, SENSITIVE_KEY_MARKERS, read_backup_file,
+    BackupSummary, ImportReport, MAX_BACKUP_IMPORT_BYTES, SENSITIVE_KEY_MARKERS, read_backup_file,
     write_backup_file,
 };
 pub use corrupt::MAX_CORRUPT_BACKUP_ATTEMPTS;

@@ -196,8 +196,54 @@ pub enum CoreCommand {
         /// 动作。
         action: WebPortalAction,
     },
+    /// 运行期切换兼容发布模式开关（默认关闭；仅显式开启后才走 `publish_compat_journaled`）。
+    SetCompatPublishMode {
+        /// `true` = 开启非原子兼容发布（写意图日志），`false` = 恢复默认无覆盖原子发布。
+        enabled: bool,
+    },
+    /// 导出只读零秘密业务备份摘要（经 `gridyard-storage::HistoryHandle` 读取持久化计数）。
+    ExportBackupSummary,
     /// 四阶段有序停机。
     Shutdown,
+}
+
+/// 只读零秘密业务备份摘要偏好子集（仅封闭非秘密字段）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupSummaryPreferencesDto {
+    /// 本机设备名。
+    pub device_name: String,
+    /// 界面材质档位（若历史库中已保存）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_mode: Option<String>,
+    /// 兼容发布模式运行时开关。
+    pub compat_publish_mode: bool,
+    /// 接收目录（仅在已配置时提供）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receive_dir: Option<String>,
+}
+
+/// 只读零秘密业务备份摘要（天然排除私钥、身份密钥与 `trust_pins.json`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupSummaryDto {
+    /// 摘要结构版本（恒为 `1`）。
+    pub schema_version: u32,
+    /// 导出时刻（Unix 纪元毫秒，十进制字符串）。
+    #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+    pub exported_at_ms: u64,
+    /// 强制排除秘密材料（构造保证恒为 `true`）。
+    pub exclude_secrets: bool,
+    /// 导入后须重新配对（构造保证恒为 `true`）。
+    pub requires_repairing_on_import: bool,
+    /// 封闭偏好子集。
+    pub preferences: BackupSummaryPreferencesDto,
+    /// 持久化传输会话计数（十进制字符串）。
+    #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+    pub session_count: u64,
+    /// 持久化聊天消息计数（十进制字符串）。
+    #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+    pub chat_count: u64,
 }
 
 impl CoreCommand {
@@ -223,6 +269,8 @@ impl CoreCommand {
         "join_relay",
         "set_receive_dir",
         "web_portal",
+        "set_compat_publish_mode",
+        "export_backup_summary",
         "shutdown",
     ];
 
@@ -250,6 +298,8 @@ impl CoreCommand {
             Self::JoinRelay { .. } => "join_relay",
             Self::SetReceiveDir { .. } => "set_receive_dir",
             Self::WebPortal { .. } => "web_portal",
+            Self::SetCompatPublishMode { .. } => "set_compat_publish_mode",
+            Self::ExportBackupSummary => "export_backup_summary",
             Self::Shutdown => "shutdown",
         }
     }
@@ -646,6 +696,8 @@ impl CoreCommand {
             Self::RepairTrustStore
             | Self::StartRelayHost
             | Self::StopRelayHost
+            | Self::SetCompatPublishMode { .. }
+            | Self::ExportBackupSummary
             | Self::Shutdown => Ok(()),
             Self::AcceptTransfer { session_id }
             | Self::RejectTransfer { session_id, .. }
@@ -822,8 +874,8 @@ mod tests {
     #[test]
     fn fixture_commands_round_trip_both_ways_and_validate() {
         let samples = samples("commands");
-        // 21 个标签：web_portal 有 6 条动作样本，其余各 1 条。
-        assert_eq!(samples.len(), CoreCommand::TAGS.len() + 5);
+        // v1.1 冻结夹具共 21 个基础标签（web_portal 有 6 条动作样本 = 26 条）；新增 v1.2 命令另行测试。
+        assert_eq!(samples.len(), 26);
         for (name, json) in samples {
             let command: CoreCommand = serde_json::from_value(json.clone())
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -853,7 +905,11 @@ mod tests {
 
     #[test]
     fn every_variant_has_at_least_one_fixture_sample() {
+        const V1_2_INCREMENTAL: &[&str] = &["set_compat_publish_mode", "export_backup_summary"];
         for tag in CoreCommand::TAGS {
+            if V1_2_INCREMENTAL.contains(tag) {
+                continue;
+            }
             assert!(
                 samples("commands")
                     .iter()
@@ -870,8 +926,59 @@ mod tests {
             );
         }
         let listed = |tags: &'static [&'static str]| -> usize { tags.len() };
-        assert_eq!(listed(CoreCommand::TAGS), 21);
+        assert_eq!(listed(CoreCommand::TAGS), 23);
         assert_eq!(listed(CoreEvent::TAGS), 29);
+    }
+
+    #[test]
+    fn v1_2_incremental_commands_and_backup_summary_round_trip() {
+        for (cmd, expected) in [
+            (
+                CoreCommand::SetCompatPublishMode { enabled: true },
+                serde_json::json!({ "type": "set_compat_publish_mode", "enabled": true }),
+            ),
+            (
+                CoreCommand::ExportBackupSummary,
+                serde_json::json!({ "type": "export_backup_summary" }),
+            ),
+        ] {
+            cmd.validate().unwrap();
+            let encoded = serde_json::to_value(&cmd).unwrap();
+            assert_eq!(encoded, expected);
+            let decoded: CoreCommand = serde_json::from_value(encoded).unwrap();
+            assert_eq!(decoded, cmd);
+            assert!(CoreCommand::TAGS.contains(&cmd.tag()));
+        }
+        assert!(
+            serde_json::from_value::<CoreCommand>(serde_json::json!({
+                "type": "set_compat_publish_mode",
+                "enabled": true,
+                "extra": 1
+            }))
+            .is_err()
+        );
+        let summary = BackupSummaryDto {
+            schema_version: 1,
+            exported_at_ms: 1_766_200_000_000,
+            exclude_secrets: true,
+            requires_repairing_on_import: true,
+            preferences: BackupSummaryPreferencesDto {
+                device_name: "LAB".to_owned(),
+                material_mode: Some("solid".to_owned()),
+                compat_publish_mode: false,
+                receive_dir: None,
+            },
+            session_count: 2,
+            chat_count: 5,
+        };
+        let encoded = serde_json::to_value(&summary).unwrap();
+        assert_eq!(encoded["exported_at_ms"], "1766200000000");
+        assert_eq!(encoded["session_count"], "2");
+        assert_eq!(encoded["chat_count"], "5");
+        assert_eq!(
+            serde_json::from_value::<BackupSummaryDto>(encoded).unwrap(),
+            summary
+        );
     }
 
     #[test]

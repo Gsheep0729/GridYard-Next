@@ -31,8 +31,8 @@ use crate::error::NetError;
 use crate::node::NodeCtx;
 use crate::session::{TransferInbound, TransferPort};
 use crate::transfer::meta::{
-    self, DEFAULT_TTL_MS, MetaKey, PartMeta, StagedEntry, create_empty_dir, publish_entry,
-    random_hex32, reopen_part, sync_dir, verify_prefix, write_snapshot,
+    self, DEFAULT_TTL_MS, MetaKey, PartMeta, StagedEntry, create_empty_dir,
+    publish_entry_with_mode, random_hex32, reopen_part, sync_dir, verify_prefix, write_snapshot,
 };
 use crate::transfer::{OFFER_TIMEOUT, SNAPSHOT_EVERY_CHUNKS};
 use crate::util::now_ms;
@@ -962,10 +962,15 @@ impl Receiver {
             .to_path_buf();
         let desired = rel_path.rsplit('/').next().unwrap_or(&rel_path).to_owned();
         let publish_part_path = part_path.clone();
+        let compat_mode = self
+            .ctx
+            .compat_publish_mode
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let app_data_dir = self.ctx.config.app_data_dir.clone();
         let outcome = self
             .ctx
             .tracker
-            .blocking(move || -> Result<String, NetError> {
+            .blocking(move || -> Result<(String, bool), NetError> {
                 let parent = ensure_safe_parent(&dest_root, &relative_parent)?;
                 if let Some(handle) = file.as_ref() {
                     handle
@@ -973,19 +978,38 @@ impl Receiver {
                         .map_err(|_| NetError::io("part_sync_failed"))?;
                 }
                 drop(file);
-                let published =
-                    publish_entry(&publish_part_path, &parent, &desired).map_err(|e| {
-                        NetError::new(meta::publish_error_code(&e), meta::publish_error_reason(&e))
-                    })?;
-                Ok(published
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or(&desired)
-                    .to_owned())
+                let published = publish_entry_with_mode(
+                    &publish_part_path,
+                    &parent,
+                    &desired,
+                    compat_mode,
+                    &app_data_dir,
+                )
+                .map_err(|e| {
+                    NetError::new(meta::publish_error_code(&e), meta::publish_error_reason(&e))
+                })?;
+                Ok((
+                    published
+                        .path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&desired)
+                        .to_owned(),
+                    published.used_compat_mode,
+                ))
             })
             .await;
         match outcome {
-            Ok(final_name) => {
+            Ok((final_name, used_compat_mode)) => {
+                if used_compat_mode {
+                    tracing::warn!(
+                        target: "gridyard_net::receiver",
+                        event = "net.transfer.compat_publish_used",
+                        file_index = index,
+                        non_atomic = true,
+                        "published via non-atomic compat mode; verify compat journal after crash"
+                    );
+                }
                 // 已发布：清理本条续传快照（.part 已原子改名为最终目标）。
                 let meta_dir = self.ctx.staging.dir().to_path_buf();
                 let _ = self
@@ -1021,29 +1045,38 @@ impl Receiver {
                 Flow::Continue
             }
             Err(code) => {
-                // 发布失败：仅清当前条目，已发布条目保留。
-                let victim = StagedEntry {
-                    key,
-                    meta_id,
-                    part_path,
-                    meta_path: PathBuf::new(),
-                    seq: 0,
-                    verified_offset: 0,
-                    chunk_hashes: Vec::new(),
-                    file_size: 0,
-                    chunk_size: 0,
-                    blake3_root: Hex64::default(),
-                    updated_at_ms: now_ms(),
-                };
+                let source_retained = code.code == ErrorCode::PublishedButSourceRetained;
                 self.ctx.staging.remove(&key).await;
-                self.ctx.staging.delete_entries(vec![victim]).await;
+                if !source_retained {
+                    // 发布失败：仅清当前条目，已发布条目保留。
+                    // PublishedButSourceRetained 表示目标已写入成功但源 .part 未能移除，按契约不删源 .part。
+                    let victim = StagedEntry {
+                        key,
+                        meta_id,
+                        part_path,
+                        meta_path: PathBuf::new(),
+                        seq: 0,
+                        verified_offset: 0,
+                        chunk_hashes: Vec::new(),
+                        file_size: 0,
+                        chunk_size: 0,
+                        blake3_root: Hex64::default(),
+                        updated_at_ms: now_ms(),
+                    };
+                    self.ctx.staging.delete_entries(vec![victim]).await;
+                }
+                let reason = if source_retained {
+                    "publish_source_retained"
+                } else {
+                    "publish_failed"
+                };
                 let _ = self
                     .send(ControlFrame::FileFailed(FileFailed {
                         session_id: self.session_id(),
                         transfer_generation: self.generation(),
                         file_index: index,
                         error_code: code.code,
-                        reason: Some("publish_failed".to_owned()),
+                        reason: Some(reason.to_owned()),
                     }))
                     .await;
                 Flow::Stop

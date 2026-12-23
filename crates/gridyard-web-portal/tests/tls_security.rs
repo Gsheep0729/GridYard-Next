@@ -88,9 +88,9 @@ async fn certificate_sans_and_grouped_fingerprint_match_the_live_tls_identity() 
         assert!(page.body.contains("本地桌面端即本次 Web 互传终点"));
         let rendered = page
             .body
-            .split("aria-label=\"证书指纹\">")
+            .split("aria-label=\"完整 64 位证书指纹\">")
             .nth(1)
-            .and_then(|text| text.split("</p>").next())
+            .and_then(|text| text.split("<div class=\"gy-fp-legend\">").next())
             .expect("fingerprint region");
         assert_eq!(rendered.matches("class=\"fp-line\"").count(), 4);
         assert_eq!(rendered.matches("class=\"fp-a\"").count(), 4);

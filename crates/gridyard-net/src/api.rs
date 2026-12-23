@@ -398,6 +398,13 @@ pub enum NetCommand {
         /// 回执。
         reply: oneshot::Sender<Result<(), NetError>>,
     },
+    /// 运行期切换兼容发布模式开关（默认关闭；仅显式开启后才走 `publish_compat_journaled`）。
+    SetCompatPublishMode {
+        /// `true` = 启用带意图日志的非原子兼容发布，`false` = 恢复默认无覆盖原子发布。
+        enabled: bool,
+        /// 切换完成回执（避免调用方在 `NodeActor` 应用前就误判完成或回滚失效）。
+        reply: oneshot::Sender<()>,
+    },
     /// 有界停机：停止新接入 → 网络 / 传输任务有界汇合（≤ `2 s`）→ 回执停机报告。
     Shutdown {
         /// 回执。

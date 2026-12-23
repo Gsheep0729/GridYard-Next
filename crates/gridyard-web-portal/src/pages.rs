@@ -35,15 +35,45 @@ const BADGE_UNVERIFIED: &str = "加密·未核验";
 /// 徽章文案：明文兼容档。
 const BADGE_PLAINTEXT: &str = "明文 HTTP · 未加密";
 /// 兼容档警示条（`__HTTPS_URL__` 为「切回 HTTPS」入口）。
-const COMPAT_BAR: &str = r#"<aside class="bar bar-compat" role="alert">
+const COMPAT_BAR: &str = r#"<aside class="bar bar-compat" id="compat-bar" role="alert">
 <strong>警告：当前为明文 HTTP 兼容档</strong>
 <ul>
 <li>非 Secure Context：浏览器加密接口（<code>crypto.subtle</code>）不可用。</li>
 <li>文件与 PIN 以明文在局域网内传输，无加密。</li>
 <li>存在中间人（MITM）与窃听风险。</li>
 </ul>
-<p>本模式最多开启 10 分钟，到点自动关闭。<a id="back-to-https" href="__HTTPS_URL__">立即关闭并切回 HTTPS</a></p>
+<p>本模式最多开启 10 分钟，到点自动关闭。<a id="back-to-https" href="__HTTPS_URL__">切回 HTTPS（关闭兼容档请在桌面端操作）</a></p>
 </aside>"#;
+
+fn escape_json_for_script(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for ch in json.chars() {
+        match ch {
+            '<' => out.push_str(r"\u003c"),
+            '>' => out.push_str(r"\u003e"),
+            '&' => out.push_str(r"\u0026"),
+            '\u{2028}' => out.push_str(r"\u2028"),
+            '\u{2029}' => out.push_str(r"\u2029"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn escape_html_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
 
 /// `/`：按档位渲染门户页（`HTTPS` 含指纹核验；兼容档含常驻警示条）。
 pub(crate) fn index_response(tier: &TierState) -> Response {
@@ -57,16 +87,27 @@ pub(crate) fn index_response(tier: &TierState) -> Response {
         .cloned()
         .unwrap_or_else(|| "https://localhost/".to_owned());
     let fingerprint_html = render_fingerprint(fingerprint);
-    let boot = json!({
-        "mode": if https { "https" } else { "http" },
-        "fingerprint": fingerprint,
-        "first16": certificate.first16,
-        "last16": certificate.last16,
-        "httpsUrls": boundary.https_urls,
-        "idleTimeoutMs": crate::config::SESSION_IDLE_TIMEOUT_MS.to_string(),
-    });
-    let boot_text = boot.to_string();
-    let compat_bar = COMPAT_BAR.replace("__HTTPS_URL__", &https_url);
+    let mut boot_obj = serde_json::Map::new();
+    boot_obj.insert(
+        "mode".to_owned(),
+        json!(if https { "https" } else { "http_compat" }),
+    );
+    boot_obj.insert("fingerprint".to_owned(), json!(fingerprint));
+    boot_obj.insert("first16".to_owned(), json!(certificate.first16));
+    boot_obj.insert("last16".to_owned(), json!(certificate.last16));
+    boot_obj.insert("httpsUrls".to_owned(), json!(boundary.https_urls));
+    boot_obj.insert(
+        "idleTimeoutMs".to_owned(),
+        json!(crate::config::SESSION_IDLE_TIMEOUT_MS.to_string()),
+    );
+    if !https && let Some(expires_at_ms) = *tier.services.compat_expires_at_ms.borrow() {
+        boot_obj.insert(
+            "compatExpiresAtMs".to_owned(),
+            json!(expires_at_ms.to_string()),
+        );
+    }
+    let boot_text = escape_json_for_script(&serde_json::Value::Object(boot_obj).to_string());
+    let compat_bar = COMPAT_BAR.replace("__HTTPS_URL__", &escape_html_attr(&https_url));
     let html = INDEX_HTML
         .replace("__BOOT__", &boot_text)
         .replace(
@@ -184,12 +225,92 @@ mod tests {
             );
         }
         assert!(INDEX_HTML.contains("本地桌面端即本次 Web 互传终点"));
-        assert!(COMPAT_BAR.contains("立即关闭并切回 HTTPS"));
+        assert!(COMPAT_BAR.contains("id=\"compat-bar\""));
+        assert!(COMPAT_BAR.contains("切回 HTTPS"));
         assert!(COMPAT_BAR.contains("crypto.subtle"));
         assert!(COMPAT_BAR.contains("明文"));
         assert!(COMPAT_BAR.contains("窃听"));
         assert!(INDEX_HTML.contains("__BOOT__") && INDEX_HTML.contains("__COMPAT_BAR__"));
         assert!(PANEL_JS.contains("CertificateFingerprintMismatch"));
         assert!(PANEL_JS.contains("gridyard-portal.v1"));
+        assert!(!INDEX_HTML.contains("\\u5b89\\u5168"));
+        // 仅允许运行期 scrubCopy 纵深兜底正则 `/\u5b89\u5168/g` 最多出现一次。
+        let escaped_count = PANEL_JS.matches("\\u5b89\\u5168").count();
+        assert!(escaped_count <= 1);
+        if escaped_count == 1 {
+            assert!(PANEL_JS.contains("/\\u5b89\\u5168/g"));
+        }
+    }
+
+    #[test]
+    fn http_compat_boot_uses_http_compat_mode_and_expiry() {
+        assert_eq!(
+            escape_html_attr("https://127.0.0.1:8443/?a=1&b=\"x\""),
+            "https://127.0.0.1:8443/?a=1&amp;b=&quot;x&quot;"
+        );
+        let dir = crate::testutil::TempDir::new("pages-boot");
+        let receive = dir.path().join("recv");
+        std::fs::create_dir_all(&receive).expect("mkdir");
+        let services = crate::node::Services {
+            clock: std::sync::Arc::new(crate::clock::Clock::new()),
+            requests: tokio::sync::mpsc::channel(1).0,
+            events: tokio::sync::broadcast::channel(1).0,
+            ws_events: tokio::sync::broadcast::channel(1).0,
+            generation: std::sync::Arc::new(crate::node::GenerationWatch::new(0, 0)),
+            uploads: std::sync::Arc::new(crate::node::UploadSlot::new()),
+            ws_sessions: std::sync::Arc::new(crate::node::WsSessions::new()),
+            receive_dir: std::sync::Arc::new(receive),
+            app_data_dir: std::sync::Arc::new(dir.path().to_path_buf()),
+            compat_publish_mode: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            certificate: tokio::sync::watch::channel(std::sync::Arc::new(
+                crate::node::CertificateView {
+                    fingerprint_hex: "0".repeat(64),
+                    first16: "0".repeat(16),
+                    last16: "0".repeat(16),
+                },
+            ))
+            .0,
+            tls_config: tokio::sync::watch::channel(
+                crate::tls_cert::load_or_create_identity(
+                    dir.path(),
+                    None,
+                    &[std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)],
+                    Some("test.local"),
+                )
+                .expect("tls")
+                .identity()
+                .expect("id")
+                .server_config()
+                .expect("cfg"),
+            )
+            .0,
+            compat_expires_at_ms: tokio::sync::watch::channel(Some(1_766_200_600_000)).0,
+            shutdown: tokio_util::sync::CancellationToken::new(),
+            tracker: tokio_util::task::TaskTracker::new(),
+            aborts: std::sync::Arc::new(crate::node::TaskAborts::default()),
+        };
+        let tier = TierState {
+            services,
+            domain: SessionDomain::Compat,
+            boundary: tokio::sync::watch::channel(std::sync::Arc::new(crate::node::Boundary::new(
+                "http",
+                vec!["127.0.0.1:8080".to_owned()],
+                vec!["https://127.0.0.1:8443/".to_owned()],
+            )))
+            .0,
+            listener_stop: tokio_util::sync::CancellationToken::new(),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("rt");
+        let resp = index_response(&tier);
+        let body = rt
+            .block_on(axum::body::to_bytes(resp.into_body(), 2 * 1024 * 1024))
+            .expect("body");
+        let html = String::from_utf8(body.to_vec()).expect("utf8");
+        assert!(html.contains(r#""mode":"http_compat""#));
+        assert!(html.contains(r#""compatExpiresAtMs":"1766200600000""#));
+        assert!(html.contains(r#"id="compat-bar""#));
+        assert!(!html.contains("安全"));
     }
 }

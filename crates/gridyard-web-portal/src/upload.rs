@@ -32,7 +32,10 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, extract::State};
 use futures::StreamExt;
-use gridyard_fs_atomic::{PublishError, Trace, create_staging, publish_with_avoidance};
+use gridyard_fs_atomic::{
+    CompatJournal, PublishError, Trace, create_staging, publish_compat_journaled,
+    publish_with_avoidance,
+};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
@@ -181,13 +184,13 @@ struct UploadFailure {
 }
 
 fn storage_failure(code: &'static str, close: bool) -> UploadFailure {
+    let message = if code == "PublishedButSourceRetained" {
+        "文件已写入目标目录，但临时文件未能移除，请人工核查"
+    } else {
+        STORAGE_FAILURE_MESSAGE
+    };
     UploadFailure {
-        response: reject_code(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            code,
-            STORAGE_FAILURE_MESSAGE,
-            close,
-        ),
+        response: reject_code(StatusCode::INTERNAL_SERVER_ERROR, code, message, close),
         event_code: Some(code),
         cleanup_ms: 0,
     }
@@ -208,32 +211,54 @@ fn publish_error_code(error: &PublishError) -> &'static str {
     error.code()
 }
 
-/// 仅当上传开始时捕获的代次仍当前时执行最终无覆盖发布。
+/// 仅当上传开始时捕获的代次仍当前时执行最终发布。
+///
+/// - 默认 `compat_publish_mode == false`：严格走 [`publish_with_avoidance`]（fail-closed）；
+/// - 显式开启 `compat_publish_mode == true`：走 [`publish_compat_journaled`]（意图日志在
+///   `app_data_dir/compat-publish.journal`；非原子可见，崩溃遗留须告警）。
 ///
 /// 发布调用与 Actor 的代次更新由 [`GenerationWatch`] 的同一闸门串行化；吊销先取得闸门时，
 /// 本函数不调用文件发布原语，未发布的 `.part` 由 `Part::drop` 清理。
+#[allow(clippy::too_many_arguments)]
 fn publish_part_if_current(
     generation_watch: &GenerationWatch,
     domain: crate::auth::SessionDomain,
     expected_generation: u64,
-    part: Part,
+    mut part: Part,
     receive_dir: &std::path::Path,
+    app_data_dir: &std::path::Path,
+    compat_publish_mode: bool,
     name: &str,
     check_cancelled: impl FnOnce() -> Result<(), PublishError>,
-) -> Result<Option<PathBuf>, PublishError> {
+) -> Result<Option<(PathBuf, bool)>, PublishError> {
     let update = generation_watch.synchronize_blocking();
-    let path = update
+    let result = update
         .publish_if_current(domain, expected_generation, || {
             // 取锁可能等待正在进行的吊销；停机/监听关闭须在取得闸门后再次复核。
             check_cancelled()?;
-            publish_with_avoidance(&part.path, receive_dir, name, &mut Trace::default())
+            if !compat_publish_mode {
+                let path =
+                    publish_with_avoidance(&part.path, receive_dir, name, &mut Trace::default())?;
+                return Ok((path, false));
+            }
+            let journal = CompatJournal::open(app_data_dir)?;
+            let path = publish_compat_journaled(&journal, &part.path, receive_dir, name)?;
+            Ok((path, true))
         })
-        .transpose()?;
-    let Some(path) = path else {
-        return Ok(None);
-    };
-    part.published();
-    Ok(Some(path))
+        .transpose();
+    match result {
+        Ok(Some((path, used_compat))) => {
+            part.published();
+            Ok(Some((path, used_compat)))
+        }
+        Ok(None) => Ok(None),
+        Err(error @ PublishError::PublishedButSourceRetained(_)) => {
+            // 目标已完整发布但源 .part 保留，按契约不删除源 .part，交由上层显式上报。
+            part.owned = false;
+            Err(error)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// 流式落盘主流程。
@@ -402,6 +427,10 @@ async fn stream_to_disk(
         });
     }
     let receive_dir = Arc::clone(&services.receive_dir);
+    let app_data_dir = Arc::clone(&services.app_data_dir);
+    let compat_publish_mode = services
+        .compat_publish_mode
+        .load(std::sync::atomic::Ordering::SeqCst);
     let publish_name = name.to_owned();
     let generation_watch = Arc::clone(&services.generation);
     let domain = tier.domain;
@@ -416,6 +445,8 @@ async fn stream_to_disk(
                 expected_generation,
                 part,
                 &receive_dir,
+                &app_data_dir,
+                compat_publish_mode,
                 &publish_name,
                 || {
                     if shutdown.is_cancelled() || listener_stop.is_cancelled() {
@@ -430,8 +461,8 @@ async fn stream_to_disk(
         })
         .await
         .map_err(|_| PortalError::io("publish task failed"));
-    let final_path = match published {
-        Ok(Ok(Some(path))) => path,
+    let (final_path, used_compat_mode) = match published {
+        Ok(Ok(Some(outcome))) => outcome,
         Ok(Ok(None)) => {
             tracing::info!(event = "portal.upload.aborted_before_publish");
             let mut response = session_expired_response();
@@ -446,7 +477,7 @@ async fn stream_to_disk(
             });
         }
         Ok(Err(error)) => {
-            // fail-closed：删除未发布的 `.part`，零覆盖。
+            // fail-closed：删除未发布的 `.part`（PublishedButSourceRetained 除外），零覆盖。
             tracing::warn!(
                 event = "portal.upload.publish_failed",
                 code = publish_error_code(&error)
@@ -463,11 +494,23 @@ async fn stream_to_disk(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| name.to_owned());
     let sha256_hex = hex_encode(&hasher.finalize());
-    Ok(json!({
-        "bytes": bytes.to_string(),
-        "sha256": sha256_hex,
-        "file": file_name,
-    }))
+    let mut receipt = serde_json::Map::new();
+    receipt.insert("bytes".to_owned(), json!(bytes.to_string()));
+    receipt.insert("sha256".to_owned(), json!(sha256_hex));
+    receipt.insert("file".to_owned(), json!(file_name));
+    if used_compat_mode {
+        tracing::warn!(
+            event = "portal.upload.compat_publish_used",
+            non_atomic = true,
+            "portal upload published via non-atomic compat mode; check compat journal on crash"
+        );
+        receipt.insert("compat_publish".to_owned(), json!(true));
+        receipt.insert(
+            "non_atomic_warning".to_owned(),
+            json!("已使用兼容发布模式（非原子可见，崩溃遗留须人工核查）"),
+        );
+    }
+    Ok(serde_json::Value::Object(receipt))
 }
 
 /// `POST /upload`。
@@ -711,6 +754,8 @@ mod tests {
                 3,
                 part,
                 &receive_dir,
+                &receive_dir,
+                false,
                 "final.bin",
                 move || {
                     entered_tx.send(()).expect("enter final publish window");
@@ -787,6 +832,8 @@ mod tests {
                 3,
                 part,
                 &receive_dir,
+                &receive_dir,
+                false,
                 "final.bin",
                 || Ok(()),
             )
@@ -819,5 +866,57 @@ mod tests {
         assert_eq!(std::fs::read(&path).expect("read"), b"abcdef");
         let mut closed = None;
         assert!(write_chunk(&mut closed, b"x").is_err());
+    }
+
+    #[test]
+    fn compat_publish_mode_uses_journal_and_avoids_overwrite() {
+        let dir = crate::testutil::TempDir::new("upload-compat");
+        let app_dir = dir.path().join("app");
+        let recv_dir = dir.path().join("recv");
+        std::fs::create_dir_all(&app_dir).expect("app");
+        std::fs::create_dir_all(&recv_dir).expect("recv");
+        std::fs::write(recv_dir.join("doc.txt"), b"existing").expect("seed");
+
+        let (path, mut file) = create_staging(&recv_dir, "doc.txt").expect("staging");
+        file.write_all(b"uploaded-via-compat").expect("write");
+        file.sync_all().expect("sync");
+        drop(file);
+        let part = Part {
+            file: None,
+            path,
+            owned: true,
+        };
+        let watch = GenerationWatch::new(1, 1);
+        let (final_path, used_compat) = publish_part_if_current(
+            &watch,
+            SessionDomain::Secure,
+            1,
+            part,
+            &recv_dir,
+            &app_dir,
+            true,
+            "doc.txt",
+            || Ok(()),
+        )
+        .expect("publish ok")
+        .expect("published");
+        assert!(used_compat);
+        assert_eq!(
+            final_path.file_name().and_then(|n| n.to_str()),
+            Some("doc (1).txt")
+        );
+        assert_eq!(
+            std::fs::read(recv_dir.join("doc.txt")).expect("orig"),
+            b"existing"
+        );
+        assert_eq!(
+            std::fs::read(&final_path).expect("compat file"),
+            b"uploaded-via-compat"
+        );
+        assert!(
+            app_dir
+                .join(gridyard_fs_atomic::compat_journal::JOURNAL_FILE_NAME)
+                .exists()
+        );
     }
 }

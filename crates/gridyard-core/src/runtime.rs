@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gridyard_net::NetNode;
@@ -25,7 +27,10 @@ use tokio::time::{Duration, sleep};
 use crate::fanout::{FanoutSession, FanoutTarget, assign_sessions, plan_fanout};
 use crate::ledger::{LedgerChange, TransferLedger, rows, web_recv_rows};
 use crate::pairing_actor::PairingActor;
-use crate::{CoreCommand, CoreConfig, CoreError, CoreEvent, DtoTarget};
+use crate::{
+    BackupSummaryDto, BackupSummaryPreferencesDto, CoreCommand, CoreConfig, CoreError, CoreEvent,
+    DtoTarget,
+};
 
 mod dispatch;
 
@@ -36,6 +41,7 @@ pub const CORE_CHANNEL_CAPACITY: usize = 256;
 pub struct CoreRequest {
     command: CoreCommand,
     reply: oneshot::Sender<Result<(), CoreError>>,
+    summary_reply: Option<oneshot::Sender<Result<BackupSummaryDto, CoreError>>>,
 }
 
 impl CoreRequest {
@@ -47,7 +53,23 @@ impl CoreRequest {
 
     /// Complete the request and notify its caller.
     pub fn reply(self, result: Result<(), CoreError>) {
+        if let Some(summary_reply) = self.summary_reply {
+            let err =
+                result.as_ref().err().cloned().unwrap_or_else(|| {
+                    CoreError::new(ErrorCode::IoError, "backup summary missing")
+                });
+            let _ = summary_reply.send(Err(err));
+        }
         let _ = self.reply.send(result);
+    }
+
+    /// Complete a backup-summary request with its typed payload.
+    pub(super) fn reply_summary(self, result: Result<BackupSummaryDto, CoreError>) {
+        let ack = result.as_ref().map(|_| ()).map_err(Clone::clone);
+        if let Some(summary_reply) = self.summary_reply {
+            let _ = summary_reply.send(result);
+        }
+        let _ = self.reply.send(ack);
     }
 }
 
@@ -55,6 +77,7 @@ impl CoreRequest {
 #[derive(Clone)]
 pub struct CoreHandle {
     commands: mpsc::Sender<CoreRequest>,
+    compat_publish_mode: Arc<AtomicBool>,
 }
 
 impl CoreHandle {
@@ -62,7 +85,11 @@ impl CoreHandle {
     pub async fn command(&self, command: CoreCommand) -> Result<(), CoreError> {
         let (reply, acknowledgement) = oneshot::channel();
         self.commands
-            .send(CoreRequest { command, reply })
+            .send(CoreRequest {
+                command,
+                reply,
+                summary_reply: None,
+            })
             .await
             .map_err(|_| CoreError::new(ErrorCode::IoError, "core command channel is closed"))?;
         acknowledgement.await.map_err(|_| {
@@ -71,6 +98,32 @@ impl CoreHandle {
                 "core command acknowledgement was dropped",
             )
         })?
+    }
+
+    /// Execute `CoreCommand::ExportBackupSummary` via the Core actor and return the zero-secret summary.
+    pub async fn export_backup_summary(&self) -> Result<BackupSummaryDto, CoreError> {
+        let (reply, _ack) = oneshot::channel();
+        let (summary_tx, summary_rx) = oneshot::channel();
+        self.commands
+            .send(CoreRequest {
+                command: CoreCommand::ExportBackupSummary,
+                reply,
+                summary_reply: Some(summary_tx),
+            })
+            .await
+            .map_err(|_| CoreError::new(ErrorCode::IoError, "core command channel is closed"))?;
+        summary_rx.await.map_err(|_| {
+            CoreError::new(
+                ErrorCode::IoError,
+                "backup summary acknowledgement was dropped",
+            )
+        })?
+    }
+
+    /// Read the authoritative compat-publish mode switch owned by `CoreRuntime` (default `false`).
+    #[must_use]
+    pub fn compat_publish_mode(&self) -> bool {
+        self.compat_publish_mode.load(Ordering::SeqCst)
     }
 }
 
@@ -87,6 +140,8 @@ pub struct CoreRuntime {
     pairing: PairingActor,
     ledger: TransferLedger,
     receive_dir: Option<PathBuf>,
+    device_name: String,
+    compat_publish_mode: Arc<AtomicBool>,
     auto_accept_incoming: bool,
     incoming_decisions: HashMap<SessionId, oneshot::Sender<gridyard_net::TransferDecision>>,
     outgoing_sources: HashMap<SessionId, (PeerTarget, Vec<TransferSource>)>,
@@ -191,6 +246,30 @@ impl CoreRuntime {
                 receive_dir_set,
             })
             .await;
+        if open_report.compat_journal_scan_failed {
+            let _ = events
+                .send(CoreEvent::Error {
+                    code: ErrorCode::CompatPublishIncomplete.code().to_owned(),
+                    detail:
+                        "compat publish journal scan failed; verify app data directory manually"
+                            .to_owned(),
+                    session_id: None,
+                })
+                .await;
+        }
+        if !open_report.interrupted_compat_publishes.is_empty() {
+            let count = open_report.interrupted_compat_publishes.len();
+            let _ = events
+                .send(CoreEvent::Error {
+                    code: ErrorCode::CompatPublishIncomplete.code().to_owned(),
+                    detail: format!(
+                        "detected {count} interrupted compat publish item(s); user files were NOT deleted"
+                    ),
+                    session_id: None,
+                })
+                .await;
+        }
+        let compat_publish_mode = Arc::new(AtomicBool::new(false));
 
         Ok((
             Self {
@@ -202,6 +281,8 @@ impl CoreRuntime {
                 pairing,
                 ledger: TransferLedger::new(),
                 receive_dir: config.receive_dir,
+                device_name: config.device_name,
+                compat_publish_mode: Arc::clone(&compat_publish_mode),
                 auto_accept_incoming: config.auto_accept_incoming,
                 incoming_decisions: HashMap::new(),
                 outgoing_sources: HashMap::new(),
@@ -213,6 +294,7 @@ impl CoreRuntime {
             },
             CoreHandle {
                 commands: command_tx,
+                compat_publish_mode,
             },
             event_rx,
         ))
@@ -268,8 +350,7 @@ impl CoreRuntime {
             self.commands.recv().await?
         };
 
-        let result = self.handle_command(request.command().clone()).await;
-        request.reply(result);
+        self.execute_request(request).await;
         Some(())
     }
 
