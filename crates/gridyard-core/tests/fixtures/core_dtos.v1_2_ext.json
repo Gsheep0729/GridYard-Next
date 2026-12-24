@@ -1,0 +1,203 @@
+{
+  "schema": "gridyard.core_dto.v1_2_ext",
+  "u64Encoding": "decimal-string",
+  "commands": [
+    {
+      "name": "send_chat_with_correlation",
+      "json": {
+        "type": "send_chat",
+        "target": {
+          "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "addresses": ["127.0.0.1"],
+          "tcp_port": 49152
+        },
+        "body": "hello\nworld",
+        "correlation_id": "cid-1_ok"
+      }
+    }
+  ],
+  "events": [
+    {
+      "name": "transfer_started",
+      "json": {
+        "type": "transfer_started",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "device_name": "Peer-B",
+        "root_name": "report.pdf",
+        "is_directory": false,
+        "total_files": 1,
+        "total_bytes": "4096",
+        "files": [
+          {
+            "index": 0,
+            "rel_path": "report.pdf",
+            "size": "4096",
+            "chunk_size": 65536
+          }
+        ],
+        "transfer_generation": "1"
+      }
+    },
+    {
+      "name": "chat_sent_with_correlation",
+      "json": {
+        "type": "chat_sent",
+        "msg_id": "0f2e7d3a-1b4c-4e5f-8a9b-0c1d2e3f4a5b",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "correlation_id": "cid-1_ok"
+      }
+    },
+    {
+      "name": "peer_connection_changed_direct",
+      "json": {
+        "type": "peer_connection_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "path_tier": "Tier0Direct",
+        "connected": true
+      }
+    },
+    {
+      "name": "peer_connection_changed_relay",
+      "json": {
+        "type": "peer_connection_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "path_tier": "Tier2PeerRelay",
+        "connected": true
+      }
+    },
+    {
+      "name": "peer_connection_changed_disconnected",
+      "json": {
+        "type": "peer_connection_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "path_tier": null,
+        "connected": false
+      }
+    },
+    {
+      "name": "trust_mismatch_detected",
+      "json": {
+        "type": "trust_mismatch_detected",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "pinned_fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+        "received_fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+        "persist_failed": false
+      }
+    },
+    {
+      "name": "trust_mismatch_detected_persist_failed",
+      "json": {
+        "type": "trust_mismatch_detected",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "pinned_fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+        "received_fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+        "persist_failed": true
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "send_chat_empty_correlation_id",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "send_chat",
+        "target": {
+          "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "addresses": ["127.0.0.1"],
+          "tcp_port": 49152
+        },
+        "body": "hello",
+        "correlation_id": ""
+      }
+    },
+    {
+      "name": "send_chat_unknown_field",
+      "kind": "command",
+      "stage": "serde",
+      "json": {
+        "type": "send_chat",
+        "target": {
+          "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "addresses": ["127.0.0.1"],
+          "tcp_port": 49152
+        },
+        "body": "hello",
+        "correlation_id": "cid-1",
+        "extra_field": true
+      }
+    },
+    {
+      "name": "peer_connection_changed_bad_tier",
+      "kind": "event",
+      "stage": "validate",
+      "json": {
+        "type": "peer_connection_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "path_tier": "Tier9",
+        "connected": true
+      }
+    },
+    {
+      "name": "peer_connection_changed_tier4_rejected",
+      "kind": "event",
+      "stage": "validate",
+      "json": {
+        "type": "peer_connection_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "path_tier": "Tier4Unreachable",
+        "connected": true
+      }
+    },
+    {
+      "name": "peer_connection_changed_disconnected_with_tier",
+      "kind": "event",
+      "stage": "validate",
+      "json": {
+        "type": "peer_connection_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "path_tier": "Tier0Direct",
+        "connected": false
+      }
+    },
+    {
+      "name": "trust_mismatch_short_fingerprint",
+      "kind": "event",
+      "stage": "validate",
+      "json": {
+        "type": "trust_mismatch_detected",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "pinned_fingerprint": "1111",
+        "received_fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+        "persist_failed": false
+      }
+    },
+    {
+      "name": "transfer_started_missing_generation",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "type": "transfer_started",
+        "session_id": "000102030405060708090a0b0c0d0e0f",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "device_name": "Peer-B",
+        "root_name": "report.pdf",
+        "is_directory": false,
+        "total_files": 1,
+        "total_bytes": "4096",
+        "files": []
+      }
+    },
+    {
+      "name": "peer_connection_changed_missing_connected",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "type": "peer_connection_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "path_tier": "Tier0Direct"
+      }
+    }
+  ]
+}

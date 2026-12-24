@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use tokio::time::Instant;
 
 use gridyard_net::api::{ConnectionInfo, NetCommand, NetEvent, PairFrame, PeerId, PeerTarget};
-use gridyard_proto::control::{PairMethod, PairReq, PairRsp};
+use gridyard_proto::control::{LinkTier, PairMethod, PairReq, PairRsp};
 use gridyard_proto::error_code::ErrorCode;
 use gridyard_proto::json_scalar::Hex64;
 use gridyard_storage::{TrustError, TrustHandle, TrustRequiredDetail, TrustState};
@@ -20,12 +20,69 @@ use crate::trust_gate::gate_from_authorize;
 /// Pending pairing handshakes are bounded independently from Net's own event queue.
 const MAX_PENDING_PAIR_PEERS: usize = 32;
 
+pub(crate) const fn link_tier_name(tier: LinkTier) -> &'static str {
+    match tier {
+        LinkTier::Tier0Direct => "Tier0Direct",
+        LinkTier::Tier1HolePunch => "Tier1HolePunch",
+        LinkTier::Tier2PeerRelay => "Tier2PeerRelay",
+        LinkTier::Tier3ServerRelay => "Tier3ServerRelay",
+    }
+}
+
+pub(crate) async fn authorize_with_mismatch_event(
+    trust: &TrustHandle,
+    peer_id: PeerId,
+    pubkey: Hex64,
+    events: &mpsc::Sender<CoreEvent>,
+) -> Result<(), TrustError> {
+    let peer_id_hex = peer_id.to_hex_string();
+    let pubkey_hex = pubkey.to_hex_string();
+    let result = trust
+        .authorize(peer_id_hex.clone(), pubkey_hex.clone())
+        .await;
+    if let Err(TrustError::Mismatch | TrustError::MismatchPersistFailed) = result {
+        let persist_failed = matches!(result, Err(TrustError::MismatchPersistFailed));
+        match trust.inspect().await {
+            Ok(entries) => {
+                if let Some(entry) = entries
+                    .into_iter()
+                    .find(|entry| entry.peer_id == peer_id_hex)
+                {
+                    let _ = events
+                        .send(CoreEvent::TrustChanged {
+                            peer_id: peer_id_hex.clone(),
+                            visual_state: "MismatchLocked".to_owned(),
+                        })
+                        .await;
+                    let _ = events
+                        .send(CoreEvent::TrustMismatchDetected {
+                            peer_id: peer_id_hex,
+                            pinned_fingerprint: entry.spki_hex,
+                            received_fingerprint: pubkey_hex,
+                            persist_failed,
+                        })
+                        .await;
+                } else {
+                    tracing::warn!(
+                        "trust mismatch detected but pinned entry was not found in trust store"
+                    );
+                }
+            }
+            Err(_) => {
+                tracing::warn!("trust mismatch detected but trust store inspect failed");
+            }
+        }
+    }
+    result
+}
+
 /// The serialized pairing state owned by the Core actor.
 pub(crate) struct PairingActor {
     local_peer_id: PeerId,
     local_pubkey: Hex64,
     gate: PairingGate,
     connections: HashMap<PeerId, ConnectionInfo>,
+    last_closed_conn_gen: HashMap<PeerId, u64>,
     pending_pair_frames: HashMap<PeerId, Vec<PairFrame>>,
     deferred_net_events: VecDeque<NetEvent>,
     pending_trust_refresh: Option<PendingTrustRefresh>,
@@ -54,6 +111,7 @@ impl PairingActor {
             local_pubkey,
             gate: PairingGate::new(),
             connections: HashMap::new(),
+            last_closed_conn_gen: HashMap::new(),
             pending_pair_frames: HashMap::new(),
             deferred_net_events: VecDeque::new(),
             pending_trust_refresh: None,
@@ -108,9 +166,7 @@ impl PairingActor {
                 reply,
             } => {
                 let decision = gate_from_authorize(
-                    trust
-                        .authorize(peer_id.to_hex_string(), pubkey.to_hex_string())
-                        .await,
+                    authorize_with_mismatch_event(trust, peer_id, pubkey, events).await,
                 );
                 let _ = reply.send(decision);
                 Ok(None)
@@ -134,6 +190,10 @@ impl PairingActor {
             NetEvent::ConnectionClosed { peer_id, .. } => {
                 self.pending_pair_frames.remove(&peer_id);
                 let info = self.connections.remove(&peer_id);
+                if let Some(closed) = &info {
+                    let prev = self.last_closed_conn_gen.entry(peer_id).or_insert(0);
+                    *prev = (*prev).max(closed.conn_gen);
+                }
                 if self
                     .pending_trust_refresh
                     .as_ref()
@@ -232,12 +292,7 @@ impl PairingActor {
         // ConnectionInfo is a handshake snapshot. Pairing/revocation may have changed the
         // durable verdict since then; never dispatch on that stale snapshot.
         info.trust = gate_from_authorize(
-            trust
-                .authorize(
-                    info.peer_id.to_hex_string(),
-                    info.peer_pubkey.to_hex_string(),
-                )
-                .await,
+            authorize_with_mismatch_event(trust, info.peer_id, info.peer_pubkey, events).await,
         );
         self.connections.insert(info.peer_id, info.clone());
         Ok(info)
@@ -270,7 +325,7 @@ impl PairingActor {
             ));
         }
         self.connections.insert(info.peer_id, info.clone());
-        let method = self.ensure_repair_allowed(trust, &info).await?;
+        let method = self.ensure_repair_allowed(trust, &info, events).await?;
         let action = self
             .begin(&info, method, PairingRole::Initiator)
             .map_err(pairing_error)?;
@@ -380,6 +435,40 @@ impl PairingActor {
         self.connections.get(peer_id)
     }
 
+    pub(crate) fn connection_tiers(&self) -> Vec<(PeerId, LinkTier)> {
+        let mut tiers: Vec<(PeerId, LinkTier)> = self
+            .connections
+            .iter()
+            .map(|(peer_id, info)| (*peer_id, info.path_tier))
+            .collect();
+        tiers.sort_by_key(|(peer_id, _)| peer_id.to_hex_string());
+        tiers
+    }
+
+    pub(crate) fn record_connection(&mut self, info: ConnectionInfo) -> bool {
+        if self
+            .last_closed_conn_gen
+            .get(&info.peer_id)
+            .is_some_and(|closed_gen| info.conn_gen <= *closed_gen)
+        {
+            return false;
+        }
+        if self
+            .connections
+            .get(&info.peer_id)
+            .is_none_or(|current| current.conn_gen <= info.conn_gen)
+        {
+            self.connections.insert(info.peer_id, info);
+            return true;
+        }
+        false
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remove_connection(&mut self, peer_id: &PeerId) {
+        self.connections.remove(peer_id);
+    }
+
     async fn handle_pair_frame(
         &mut self,
         frame: PairFrame,
@@ -422,7 +511,7 @@ impl PairingActor {
                 .reject_incoming(peer_id, request.method, None, None, net, events)
                 .await;
         }
-        let required_method = match self.ensure_repair_allowed(trust, &info).await {
+        let required_method = match self.ensure_repair_allowed(trust, &info, events).await {
             Ok(method) => method,
             Err(error) => {
                 return self
@@ -1009,14 +1098,9 @@ impl PairingActor {
         &self,
         trust: &TrustHandle,
         info: &ConnectionInfo,
+        events: &mpsc::Sender<CoreEvent>,
     ) -> Result<PairMethod, CoreError> {
-        match trust
-            .authorize(
-                info.peer_id.to_hex_string(),
-                info.peer_pubkey.to_hex_string(),
-            )
-            .await
-        {
+        match authorize_with_mismatch_event(trust, info.peer_id, info.peer_pubkey, events).await {
             Ok(()) => Err(CoreError::new(
                 ErrorCode::ProtocolViolation,
                 "peer is already trusted",

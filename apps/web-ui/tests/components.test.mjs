@@ -293,4 +293,324 @@ describe("migrated pure UI-lab components", () => {
     });
     assert.equal(chatState.chatMessagesByPeer[peerA][0].tier, null);
   });
+
+  it("handles DEC-023 transfer_started outgoing progress and terminal guard (webui#1)", () => {
+    const peerA = "a".repeat(64);
+    const sid = "1".repeat(32);
+    let s = desktopState.createInitialDesktopState(false);
+
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: {
+        type: "transfer_started",
+        session_id: sid,
+        peer_id: peerA,
+        device_name: "Peer-A",
+        root_name: "archive.tar",
+        is_directory: false,
+        total_files: 1,
+        total_bytes: "1000",
+        files: [{ index: 0, rel_path: "archive.tar", size: "1000", chunk_size: 262144 }],
+        transfer_generation: "2",
+      },
+    });
+    assert.equal(s.transferOrder[0], sid);
+    assert.equal(s.transfers[sid].direction, "send");
+    assert.equal(s.transfers[sid].phase, "Transferring");
+    assert.equal(s.transfers[sid].decideDeadlineMs, null);
+    assert.equal(s.transfers[sid].transferGeneration, "2");
+
+    // Progress updates in-flight outgoing record.
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: {
+        type: "transfer_progress",
+        session_id: sid,
+        file_index: 0,
+        bytes_done: "500",
+        bytes_total: "1000",
+      },
+    });
+    assert.equal(s.transfers[sid].progressRatio, 0.5);
+    assert.equal(s.transfers[sid].files[0].bytesDone, "500");
+
+    // Duplicate same-generation transfer_started must not reset progress or duplicate order.
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: {
+        type: "transfer_started",
+        session_id: sid,
+        peer_id: peerA,
+        device_name: "Peer-A",
+        root_name: "archive.tar",
+        is_directory: false,
+        total_files: 1,
+        total_bytes: "1000",
+        files: [{ index: 0, rel_path: "archive.tar", size: "1000", chunk_size: 262144 }],
+        transfer_generation: "2",
+      },
+    });
+    assert.equal(s.transferOrder.filter((id) => id === sid).length, 1);
+    assert.equal(s.transfers[sid].progressRatio, 0.5);
+
+    // Finish session, then confirm late progress and late transfer_started cannot revive it.
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: {
+        type: "transfer_finished",
+        session_id: sid,
+        peer_id: peerA,
+        direction: "send",
+        terminal_state: "Cancelled",
+        saved: "0",
+        failed: "0",
+        incomplete: "1",
+        error_code: null,
+      },
+    });
+    assert.equal(s.transfers[sid].phase, "Cancelled");
+    const afterLate = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: {
+        type: "transfer_progress",
+        session_id: sid,
+        file_index: 0,
+        bytes_done: "900",
+        bytes_total: "1000",
+      },
+    });
+    assert.equal(afterLate.transfers[sid].phase, "Cancelled");
+    assert.equal(afterLate.transfers[sid].progressRatio, 0.5);
+    const afterLateStart = desktopState.reduceDesktopState(afterLate, {
+      type: "CORE_EVENT",
+      event: {
+        type: "transfer_started",
+        session_id: sid,
+        peer_id: peerA,
+        device_name: "Peer-A",
+        root_name: "archive.tar",
+        is_directory: false,
+        total_files: 1,
+        total_bytes: "1000",
+        files: [{ index: 0, rel_path: "archive.tar", size: "1000", chunk_size: 262144 }],
+        transfer_generation: "3",
+      },
+    });
+    assert.equal(afterLateStart.transfers[sid].phase, "Cancelled");
+  });
+
+  it("correlates concurrent and rapid chat_sent ACKs safely (webui#2)", () => {
+    const peerA = "a".repeat(64);
+    const peerB = "b".repeat(64);
+    let s = desktopState.createInitialDesktopState(false);
+
+    // Concurrent sends across Peer A and Peer B.
+    s = desktopState.reduceDesktopState(s, {
+      type: "ADD_LOCAL_CHAT_SENDING",
+      peerId: peerA,
+      body: "hi A",
+      tier: 0,
+      correlationId: "cid-a1",
+    });
+    s = desktopState.reduceDesktopState(s, {
+      type: "ADD_LOCAL_CHAT_SENDING",
+      peerId: peerB,
+      body: "hi B",
+      tier: 0,
+      correlationId: "cid-b1",
+    });
+
+    // Wrong peer_id for correlation_id must fail closed.
+    const wrongPeer = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "chat_sent", msg_id: "srv-bad", peer_id: peerB, correlation_id: "cid-a1" },
+    });
+    assert.equal(wrongPeer.chatMessagesByPeer[peerA][0].status, "sending");
+    assert.equal(wrongPeer.chatMessagesByPeer[peerB][0].status, "sending");
+
+    // Unknown correlation_id must fail closed.
+    const unknownCid = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "chat_sent", msg_id: "srv-miss", correlation_id: "cid-unknown" },
+    });
+    assert.equal(unknownCid.chatMessagesByPeer[peerA][0].status, "sending");
+    assert.equal(unknownCid.chatMessagesByPeer[peerB][0].status, "sending");
+
+    // Unattributed chat_failed with multiple pending peers must not corrupt unrelated peers.
+    const unattribFail = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "chat_failed", msg_id: null, code: "ProtocolError" },
+    });
+    assert.equal(unattribFail.chatMessagesByPeer[peerA][0].status, "sending");
+    assert.equal(unattribFail.chatMessagesByPeer[peerB][0].status, "sending");
+    assert.equal(unattribFail.lastError.code, "ProtocolError");
+
+    // Valid ACK for Peer A resolves ONLY Peer A.
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "chat_sent", msg_id: "srv-a1", peer_id: peerA, correlation_id: "cid-a1" },
+    });
+    assert.equal(s.chatMessagesByPeer[peerA][0].msgId, "srv-a1");
+    assert.equal(s.chatMessagesByPeer[peerA][0].status, "sent");
+    assert.equal(s.chatMessagesByPeer[peerB][0].status, "sending");
+    assert.equal(s.pendingChatByCorrelationId["cid-a1"], undefined);
+    assert.ok(s.pendingChatByCorrelationId["cid-b1"] !== undefined);
+
+    // Rapid consecutive sends to Peer A resolved out-of-order.
+    s = desktopState.reduceDesktopState(s, {
+      type: "ADD_LOCAL_CHAT_SENDING",
+      peerId: peerA,
+      body: "a2",
+      tier: 0,
+      correlationId: "cid-a2",
+    });
+    s = desktopState.reduceDesktopState(s, {
+      type: "ADD_LOCAL_CHAT_SENDING",
+      peerId: peerA,
+      body: "a3",
+      tier: 0,
+      correlationId: "cid-a3",
+    });
+
+    // Legacy ACK with no peer_id/correlation_id must refuse when >1 message is pending.
+    const legacyAmbig = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "chat_sent", msg_id: "srv-legacy" },
+    });
+    assert.equal(legacyAmbig.chatMessagesByPeer[peerA][1].status, "sending");
+    assert.equal(legacyAmbig.chatMessagesByPeer[peerA][2].status, "sending");
+
+    // Resolve cid-a3 before cid-a2; lastPendingChatMsgByPeer[peerA] must fall back to cid-a2.
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "chat_sent", msg_id: "srv-a3", peer_id: peerA, correlation_id: "cid-a3" },
+    });
+    assert.equal(s.chatMessagesByPeer[peerA][1].status, "sending");
+    assert.equal(s.chatMessagesByPeer[peerA][2].msgId, "srv-a3");
+    assert.equal(s.chatMessagesByPeer[peerA][2].status, "sent");
+    assert.equal(s.lastPendingChatMsgByPeer[peerA], s.chatMessagesByPeer[peerA][1].msgId);
+
+    // peer_id-only ACK resolves Peer A's remaining pending message without touching Peer B.
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "chat_sent", msg_id: "srv-a2", peer_id: peerA },
+    });
+    assert.equal(s.chatMessagesByPeer[peerA][1].msgId, "srv-a2");
+    assert.equal(s.chatMessagesByPeer[peerA][1].status, "sent");
+    assert.equal(s.lastPendingChatMsgByPeer[peerA], undefined);
+    assert.equal(s.chatMessagesByPeer[peerB][0].status, "sending");
+
+    // Single remaining pending message (Peer B) still resolves via legacy v1 fallback.
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "chat_sent", msg_id: "srv-b1" },
+    });
+    assert.equal(s.chatMessagesByPeer[peerB][0].msgId, "srv-b1");
+    assert.equal(s.chatMessagesByPeer[peerB][0].status, "sent");
+    assert.deepEqual(s.lastPendingChatMsgByPeer, {});
+    assert.deepEqual(s.pendingChatByCorrelationId, {});
+  });
+
+  it("updates peer tier via peer_connection_changed fail-closed (webui#4)", () => {
+    const peerA = "a".repeat(64);
+    let s = desktopState.createInitialDesktopState(false);
+
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: {
+        type: "peer_discovered",
+        peer_id: peerA,
+        device_name: "A",
+        tcp_port: 35200,
+        address: "192.168.1.5",
+      },
+    });
+    assert.equal(s.peers[peerA].tier, null);
+    assert.equal(conn.isChatAllowedForTier(s.peers[peerA].tier), false);
+
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "peer_connection_changed", peer_id: peerA, path_tier: "Tier0Direct", connected: true },
+    });
+    assert.equal(s.peers[peerA].tier, 0);
+    assert.equal(conn.isChatAllowedForTier(s.peers[peerA].tier), true);
+
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "peer_connection_changed", peer_id: peerA, path_tier: "Tier2PeerRelay", connected: true },
+    });
+    assert.equal(s.peers[peerA].tier, 2);
+    assert.equal(conn.isChatAllowedForTier(s.peers[peerA].tier), false);
+
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "peer_connection_changed", peer_id: peerA, path_tier: "Tier0Direct", connected: false },
+    });
+    assert.equal(s.peers[peerA].tier, null);
+    assert.equal(conn.isChatAllowedForTier(s.peers[peerA].tier), false);
+
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "peer_connection_changed", peer_id: peerA, path_tier: null, connected: true },
+    });
+    assert.equal(s.peers[peerA].tier, null);
+    assert.equal(conn.isChatAllowedForTier(s.peers[peerA].tier), false);
+  });
+
+  it("tracks dual fingerprints and persist_failed on trust_mismatch_detected and clears on revoke (webui#18)", () => {
+    const peerA = "a".repeat(64);
+    const pinned = "1".repeat(64);
+    const received = `${"1".repeat(56)}${"f".repeat(8)}`;
+    let s = desktopState.createInitialDesktopState(false);
+
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: {
+        type: "trust_mismatch_detected",
+        peer_id: peerA,
+        pinned_fingerprint: pinned,
+        received_fingerprint: received,
+        persist_failed: false,
+      },
+    });
+    assert.equal(s.peers[peerA].trustState, "MismatchLocked");
+    assert.equal(s.peers[peerA].pinnedFingerprint, pinned);
+    assert.equal(s.peers[peerA].receivedFingerprint, received);
+    assert.equal(s.peers[peerA].mismatchPersistFailed, false);
+    assert.equal(s.trustStoreState, "healthy");
+    assert.equal(fp.diffFingerprints(received, pinned).diffCount, 2);
+
+    // Follow-up trust_changed("MismatchLocked") keeps the dual fingerprints intact.
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "trust_changed", peer_id: peerA, visual_state: "MismatchLocked" },
+    });
+    assert.equal(s.peers[peerA].pinnedFingerprint, pinned);
+    assert.equal(s.peers[peerA].receivedFingerprint, received);
+
+    // Revoke clears stale mismatch fingerprints.
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "trust_changed", peer_id: peerA, visual_state: "Revoked" },
+    });
+    assert.equal(s.peers[peerA].trustState, "Revoked");
+    assert.equal(s.peers[peerA].pinnedFingerprint, null);
+    assert.equal(s.peers[peerA].receivedFingerprint, null);
+    assert.equal(s.peers[peerA].mismatchPersistFailed, false);
+
+    // persist_failed=true locks trustStoreState and populates persistentError.
+    const failPersist = desktopState.reduceDesktopState(desktopState.createInitialDesktopState(false), {
+      type: "CORE_EVENT",
+      event: {
+        type: "trust_mismatch_detected",
+        peer_id: peerA,
+        pinned_fingerprint: pinned,
+        received_fingerprint: received,
+        persist_failed: true,
+      },
+    });
+    assert.equal(failPersist.peers[peerA].mismatchPersistFailed, true);
+    assert.equal(failPersist.trustStoreState, "corrupt_or_unreadable");
+    assert.equal(failPersist.persistentError.code, "TrustMismatchPersistFailed");
+  });
 });

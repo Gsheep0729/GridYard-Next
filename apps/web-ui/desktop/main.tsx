@@ -693,20 +693,26 @@ function DesktopApp(): JSX.Element {
       )}
 
       {/* MismatchLocked -> Revoked Secondary Confirmation Dialog */}
-      {state.mismatchRevokePeerId !== null && (
-        <MismatchRevokeDialog
-          peerId={state.mismatchRevokePeerId}
-          deviceName={getPeerDisplayName(state, state.mismatchRevokePeerId)}
-          onCancel={() => dispatch({ type: "SET_MISMATCH_REVOKE_PEER", peerId: null })}
-          onConfirmRevoke={(peerId) => {
-            dispatch({ type: "SET_MISMATCH_REVOKE_PEER", peerId: null });
-            void runCommand(
-              { type: "revoke_trust", peer_id: peerId },
-              "已解除锁定并转为 Revoked（须重新核验配对）",
-            );
-          }}
-        />
-      )}
+      {state.mismatchRevokePeerId !== null && (() => {
+        const mismatchPeer = state.peers[state.mismatchRevokePeerId];
+        return (
+          <MismatchRevokeDialog
+            peerId={state.mismatchRevokePeerId}
+            deviceName={getPeerDisplayName(state, state.mismatchRevokePeerId)}
+            pinnedFingerprint={mismatchPeer?.pinnedFingerprint ?? null}
+            receivedFingerprint={mismatchPeer?.receivedFingerprint ?? null}
+            persistFailed={mismatchPeer?.mismatchPersistFailed ?? false}
+            onCancel={() => dispatch({ type: "SET_MISMATCH_REVOKE_PEER", peerId: null })}
+            onConfirmRevoke={(peerId) => {
+              dispatch({ type: "SET_MISMATCH_REVOKE_PEER", peerId: null });
+              void runCommand(
+                { type: "revoke_trust", peer_id: peerId },
+                "已解除锁定并转为 Revoked（须重新核验配对）",
+              );
+            }}
+          />
+        );
+      })()}
 
       {/* Bounded Toast Queue */}
       <ToastStack

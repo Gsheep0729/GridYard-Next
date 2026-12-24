@@ -17,6 +17,8 @@ mod ipc;
 mod single_instance;
 mod tray;
 
+use std::fmt::Write as _;
+use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -29,6 +31,8 @@ use gridyard_net::config::ListenConfig;
 use gridyard_proto::error_code::ErrorCode;
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WindowEvent};
 use tokio::sync::Mutex;
+use tracing::field::{Field, Visit};
+use tracing::{span, Event, Level, Metadata, Subscriber};
 
 use crate::host::{
     default_material, detect_lan_addrs, is_dmabuf_disabled, resolve_app_data_dir,
@@ -40,6 +44,146 @@ use crate::tray::{setup_tray, show_main_window};
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(6);
 const HELPER_JOIN_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_LOG_LINE_BYTES: usize = 2_048;
+
+struct StderrSubscriber;
+
+struct EventVisitor(String);
+
+fn sensitive_field(name: &str) -> bool {
+    if gridyard_core::logging::is_sensitive_field(name) {
+        return true;
+    }
+    let name = name.to_ascii_lowercase();
+    name == "pin"
+        || name.contains("pin_")
+        || name.ends_with("_pin")
+        || name.contains("pin-")
+        || name.ends_with("-pin")
+        || name.contains("portalpin")
+        || name.contains("compatpin")
+        || name.contains("pincode")
+        || name.contains("onetimepin")
+        || name.contains("token")
+        || name.contains("secret")
+        || name.contains("private")
+        || name.contains("password")
+        || name.contains("passwd")
+        || name.contains("key_hex")
+        || name.contains("pkcs8")
+        || name.contains("sas")
+        || name.contains("exporter")
+        || name.contains("spake2")
+        || name.contains("mac")
+        || name.contains("ticket")
+        || name.contains("sig")
+        || name.contains("auth")
+        || name.contains("sec-websocket-protocol")
+        || name.contains("sec_websocket_protocol")
+        || name.contains("cookie")
+}
+
+fn sanitize_controls(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{{{:x}}}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn contains_sensitive_value(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("sec-websocket-protocol")
+        || lower.contains("authorization:")
+        || lower.contains("proxy-authorization:")
+        || lower.contains("cookie:")
+        || lower.contains("set-cookie:")
+        || lower.contains("bearer ")
+        || lower.contains("bearer\t")
+}
+
+fn truncate_log_line(mut line: String) -> String {
+    if !line.ends_with('\n') {
+        line.push('\n');
+    }
+    if line.len() > MAX_LOG_LINE_BYTES {
+        let mut cut = MAX_LOG_LINE_BYTES - 1;
+        while !line.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        line.truncate(cut);
+        line.push('\n');
+    }
+    line
+}
+
+fn format_event_line(level: Level, target: &str, fields: &str) -> String {
+    truncate_log_line(format!("{level}:{target}{fields}\n"))
+}
+
+impl Visit for EventVisitor {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if sensitive_field(field.name()) {
+            let _ = write!(self.0, " {}=[REDACTED]", field.name());
+            return;
+        }
+        let mut rendered = String::new();
+        let _ = write!(rendered, "{value:?}");
+        if contains_sensitive_value(&rendered) {
+            let _ = write!(self.0, " {}=[REDACTED]", field.name());
+        } else {
+            let safe = sanitize_controls(&gridyard_core::logging::redact(&rendered));
+            let _ = write!(self.0, " {}={safe}", field.name());
+        }
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if sensitive_field(field.name()) || contains_sensitive_value(value) {
+            let _ = write!(self.0, " {}=[REDACTED]", field.name());
+        } else {
+            let safe = sanitize_controls(&gridyard_core::logging::redact(value));
+            let _ = write!(self.0, " {}={safe}", field.name());
+        }
+    }
+}
+
+impl Subscriber for StderrSubscriber {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        let level = *metadata.level();
+        matches!(level, Level::ERROR | Level::WARN)
+            || (level == Level::INFO && metadata.target().starts_with("gridyard_"))
+    }
+
+    fn new_span(&self, _span: &span::Attributes<'_>) -> span::Id {
+        span::Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &span::Id, _values: &span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &span::Id, _follows: &span::Id) {}
+
+    fn event(&self, event: &Event<'_>) {
+        let mut visitor = EventVisitor(String::new());
+        event.record(&mut visitor);
+        let line = format_event_line(
+            *event.metadata().level(),
+            event.metadata().target(),
+            &visitor.0,
+        );
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    }
+
+    fn enter(&self, _span: &span::Id) {}
+    fn exit(&self, _span: &span::Id) {}
+}
 
 /// 桌面 WebView 导航白名单：仅放行桌面本地资产 origin，阻断任何外部 URL、非预期端口、
 /// userinfo 或非预期协议跳转。
@@ -203,6 +347,7 @@ fn handle_window_event(app: &AppHandle, tray_available: bool, event: &WindowEven
 
 fn main() -> ExitCode {
     configure_linux_rendering_defaults();
+    let _ = tracing::subscriber::set_global_default(StderrSubscriber);
 
     let dmabuf_disabled = is_dmabuf_disabled();
     let initial_material = default_material(dmabuf_disabled);
@@ -467,7 +612,77 @@ async fn core_handle_shutdown(slot: CoreRuntimeSlot, core: &gridyard_core::CoreH
 
 #[cfg(test)]
 mod tests {
-    use super::is_allowed_desktop_navigation;
+    use std::sync::{Arc, Mutex};
+
+    use tracing::{span, Event, Level, Metadata, Subscriber};
+
+    use super::{
+        format_event_line, is_allowed_desktop_navigation, sensitive_field, truncate_log_line,
+        EventVisitor, StderrSubscriber, MAX_LOG_LINE_BYTES,
+    };
+
+    struct CaptureVisitor(Arc<Mutex<Vec<String>>>);
+
+    impl Subscriber for CaptureVisitor {
+        fn enabled(&self, _metadata: &Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _span: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+
+        fn record(&self, _span: &span::Id, _values: &span::Record<'_>) {}
+
+        fn record_follows_from(&self, _span: &span::Id, _follows: &span::Id) {}
+
+        fn event(&self, event: &Event<'_>) {
+            let mut visitor = EventVisitor(String::new());
+            event.record(&mut visitor);
+            let line = format_event_line(
+                *event.metadata().level(),
+                event.metadata().target(),
+                &visitor.0,
+            );
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(line);
+        }
+
+        fn enter(&self, _span: &span::Id) {}
+        fn exit(&self, _span: &span::Id) {}
+    }
+
+    type EnabledRecord = (&'static str, Level, bool);
+
+    struct CaptureEnabled(Arc<Mutex<Vec<EnabledRecord>>>);
+
+    impl Subscriber for CaptureEnabled {
+        fn enabled(&self, _metadata: &Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _span: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+
+        fn record(&self, _span: &span::Id, _values: &span::Record<'_>) {}
+
+        fn record_follows_from(&self, _span: &span::Id, _follows: &span::Id) {}
+
+        fn event(&self, event: &Event<'_>) {
+            let meta = event.metadata();
+            let enabled = StderrSubscriber.enabled(meta);
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((meta.target(), *meta.level(), enabled));
+        }
+
+        fn enter(&self, _span: &span::Id) {}
+        fn exit(&self, _span: &span::Id) {}
+    }
 
     #[test]
     fn navigation_whitelist_allows_only_local_tauri_origins() {
@@ -521,5 +736,197 @@ mod tests {
                 "expected blocked: {blocked}"
             );
         }
+    }
+
+    #[test]
+    fn sensitive_field_matches_secrets_without_false_positives() {
+        for secret in [
+            "pin",
+            "PIN",
+            "portal_pin",
+            "compat_pin",
+            "pin_code",
+            "pin-code",
+            "portal-pin",
+            "token",
+            "session_token",
+            "ticket",
+            "sig",
+            "signature",
+            "auth",
+            "authorization",
+            "Sec-WebSocket-Protocol",
+            "sec_websocket_protocol",
+            "secret",
+            "private_key",
+            "password",
+            "mac",
+            "cookie",
+        ] {
+            assert!(sensitive_field(secret), "expected sensitive: {secret}");
+        }
+        for safe in [
+            "pinned_fingerprint",
+            "pinned",
+            "spinning",
+            "code",
+            "error",
+            "scheme",
+            "host",
+            "elapsed_ms",
+        ] {
+            assert!(!sensitive_field(safe), "expected non-sensitive: {safe}");
+        }
+    }
+
+    #[test]
+    fn event_visitor_redacts_sensitive_fields_and_values() {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = CaptureVisitor(Arc::clone(&lines));
+        let dbg_tok = "dbg-secret-tok";
+        let auth_hdr = "Authorization: Basic dXNlcjpwYXNz";
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(
+                target: "gridyard_desktop",
+                pin = 123_456_u32,
+                portal_pin = "654321",
+                portalPin = "999888",
+                token = "tok-str-secret",
+                session_token = ?dbg_tok,
+                ticket = "tkt-secret",
+                sig = "sig-secret",
+                auth = "auth-secret",
+                sec_websocket_protocol = "ws-proto-secret",
+                cookie = "sid=secret",
+                hdr_str = "Sec-WebSocket-Protocol: subproto-secret",
+                msg_str = "Bearer bearer-secret-123",
+                hdr_dbg = %auth_hdr,
+                ws_tok = "gridyard-portal-token.v1.wstok9999",
+                home_msg = "/home/alice/secret.txt",
+                injected = "ok\nERROR:gridyard_desktop forged=1",
+                code = "OK",
+                scheme = "https",
+                pinned_fingerprint = "abcd1234",
+                "portal started"
+            );
+        });
+        let captured = lines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        assert_eq!(captured.len(), 1);
+        let line = &captured[0];
+        assert!(line.starts_with("WARN:gridyard_desktop "));
+        assert!(line.ends_with('\n'));
+        assert_eq!(line.matches('\n').count(), 1);
+        for expected in [
+            "pin=[REDACTED]",
+            "portal_pin=[REDACTED]",
+            "portalPin=[REDACTED]",
+            "token=[REDACTED]",
+            "session_token=[REDACTED]",
+            "ticket=[REDACTED]",
+            "sig=[REDACTED]",
+            "auth=[REDACTED]",
+            "sec_websocket_protocol=[REDACTED]",
+            "cookie=[REDACTED]",
+            "hdr_str=[REDACTED]",
+            "msg_str=[REDACTED]",
+            "hdr_dbg=[REDACTED]",
+            "injected=ok\\nERROR:gridyard_desktop forged=1",
+            "code=OK",
+            "scheme=https",
+            "pinned_fingerprint=abcd1234",
+            "message=portal started",
+        ] {
+            assert!(line.contains(expected), "missing {expected:?} in {line:?}");
+        }
+        for leaked in [
+            "123456",
+            "654321",
+            "999888",
+            "tok-str-secret",
+            "dbg-secret-tok",
+            "tkt-secret",
+            "sig-secret",
+            "auth-secret",
+            "ws-proto-secret",
+            "sid=secret",
+            "subproto-secret",
+            "bearer-secret-123",
+            "dXNlcjpwYXNz",
+            "wstok9999",
+            "/home/alice",
+        ] {
+            assert!(!line.contains(leaked), "leaked {leaked:?} in {line:?}");
+        }
+    }
+
+    #[test]
+    fn truncate_log_line_preserves_utf8_boundaries_and_newline() {
+        assert_eq!(truncate_log_line("INFO:ok".to_owned()), "INFO:ok\n");
+        assert_eq!(truncate_log_line("INFO:ok\n".to_owned()), "INFO:ok\n");
+
+        let exact = format!("{}\n", "a".repeat(MAX_LOG_LINE_BYTES - 1));
+        assert_eq!(exact.len(), MAX_LOG_LINE_BYTES);
+        assert_eq!(truncate_log_line(exact.clone()), exact);
+
+        let long_ascii = "x".repeat(MAX_LOG_LINE_BYTES + 200);
+        let cut_ascii = truncate_log_line(long_ascii);
+        assert_eq!(cut_ascii.len(), MAX_LOG_LINE_BYTES);
+        assert!(cut_ascii.ends_with('\n'));
+
+        for prefix_len in 0..4 {
+            let zh = format!("{}{}", "a".repeat(prefix_len), "中".repeat(900));
+            let cut_zh = truncate_log_line(zh);
+            assert!(cut_zh.len() <= MAX_LOG_LINE_BYTES);
+            assert!(cut_zh.len() >= MAX_LOG_LINE_BYTES - 3);
+            assert!(cut_zh.ends_with('\n'));
+
+            let emoji = format!("{}{}", "b".repeat(prefix_len), "🚀".repeat(700));
+            let cut_emoji = truncate_log_line(emoji);
+            assert!(cut_emoji.len() <= MAX_LOG_LINE_BYTES);
+            assert!(cut_emoji.len() >= MAX_LOG_LINE_BYTES - 4);
+            assert!(cut_emoji.ends_with('\n'));
+        }
+    }
+
+    #[test]
+    fn stderr_subscriber_filters_by_level_and_target() {
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = CaptureEnabled(Arc::clone(&records));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::event!(target: "gridyard_desktop", Level::TRACE, "t");
+            tracing::event!(target: "gridyard_desktop", Level::DEBUG, "d");
+            tracing::event!(target: "gridyard_desktop", Level::INFO, "i");
+            tracing::event!(target: "gridyard_desktop", Level::WARN, "w");
+            tracing::event!(target: "gridyard_desktop", Level::ERROR, "e");
+            tracing::event!(target: "gridyard_core", Level::INFO, "ci");
+            tracing::event!(target: "hyper", Level::TRACE, "ht");
+            tracing::event!(target: "hyper", Level::DEBUG, "hd");
+            tracing::event!(target: "hyper", Level::INFO, "hi");
+            tracing::event!(target: "hyper", Level::WARN, "hw");
+            tracing::event!(target: "hyper", Level::ERROR, "he");
+        });
+        let got = records
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        assert_eq!(
+            got,
+            vec![
+                ("gridyard_desktop", Level::TRACE, false),
+                ("gridyard_desktop", Level::DEBUG, false),
+                ("gridyard_desktop", Level::INFO, true),
+                ("gridyard_desktop", Level::WARN, true),
+                ("gridyard_desktop", Level::ERROR, true),
+                ("gridyard_core", Level::INFO, true),
+                ("hyper", Level::TRACE, false),
+                ("hyper", Level::DEBUG, false),
+                ("hyper", Level::INFO, false),
+                ("hyper", Level::WARN, true),
+                ("hyper", Level::ERROR, true),
+            ]
+        );
     }
 }

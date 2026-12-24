@@ -785,7 +785,12 @@ export function TransfersView({
                       {phaseBadge(rec.phase)}
                     </div>
                     <span className="gy-muted-text gy-tabular">
-                      {rec.deviceName} · {formatBytes(rec.totalBytes)}
+                      {rec.direction === "send"
+                        ? "发送"
+                        : rec.direction === "web_recv"
+                          ? "Web 接收"
+                          : "接收"}{" "}
+                      · {rec.deviceName} · {formatBytes(rec.totalBytes)}
                     </span>
                   </div>
 
@@ -957,6 +962,7 @@ export function ChatView({
   readonly actions: ViewActions;
 }): JSX.Element {
   const imeRef = useRef<ImeGuardState>(createImeGuardState());
+  const nextCorrelationSeqRef = useRef(0);
   const peers: PeerEntry[] = state.peerOrder
     .map((id) => state.peers[id])
     .filter((p): p is PeerEntry => p !== undefined);
@@ -964,13 +970,11 @@ export function ChatView({
   const selectedPeer =
     state.selectedPeerForChat !== null ? state.peers[state.selectedPeerForChat] : undefined;
   const tierMeta = selectedPeer !== undefined ? getConnTierMeta(selectedPeer.tier) : null;
-  const hasPendingChatSend = Object.keys(state.lastPendingChatMsgByPeer).length > 0;
   const chatAllowed =
     selectedPeer !== undefined &&
     selectedPeer.trustState === "Trusted" &&
     selectedPeer.addresses.length > 0 &&
-    tierMeta?.chatAllowed === true &&
-    !hasPendingChatSend;
+    tierMeta?.chatAllowed === true;
 
   const draft =
     selectedPeer !== undefined ? (state.chatDraftsByPeer[selectedPeer.peerId] ?? "") : "";
@@ -978,21 +982,29 @@ export function ChatView({
     selectedPeer !== undefined ? (state.chatMessagesByPeer[selectedPeer.peerId] ?? []) : [];
 
   const sendCurrentDraft = (): void => {
-    if (selectedPeer === undefined || !chatAllowed || hasPendingChatSend) {
+    if (selectedPeer === undefined || !chatAllowed) {
       return;
     }
     const trimmed = draft.trim();
     if (trimmed.length === 0) {
       return;
     }
+    nextCorrelationSeqRef.current += 1;
+    const correlationId = `cid-${Date.now()}-${nextCorrelationSeqRef.current}-${Math.random().toString(16).slice(2, 8)}`;
     const target = peerToDtoTarget(selectedPeer);
     actions.dispatch({
       type: "ADD_LOCAL_CHAT_SENDING",
       peerId: selectedPeer.peerId,
       body: trimmed,
       tier: selectedPeer.tier,
+      correlationId,
     });
-    void actions.runCommand({ type: "send_chat", target, body: trimmed });
+    void actions.runCommand({
+      type: "send_chat",
+      target,
+      body: trimmed,
+      correlation_id: correlationId,
+    });
   };
 
   const handleTextareaKeyDown = (ev: KeyboardEvent<HTMLTextAreaElement>): void => {

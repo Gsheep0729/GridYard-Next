@@ -1,0 +1,135 @@
+# 构建与打包指南（Build & Packaging）
+
+本指南说明如何从源码生成前端产物、品牌图标、统一 SBOM、Linux `.deb` 安装包与独立 `gridyard-server` 可执行文件，并如实列出 Windows / macOS 目标当前的打包路径与待验状态。
+
+---
+
+## 1. 脚本总览
+
+| 脚本 | 作用 |
+| :--- | :--- |
+| [scripts/render_brand_icons.py](../../scripts/render_brand_icons.py) | 离线从 `docs/design/brand/gridyard-dark.svg` 光栅化 32/128/256 RGBA PNG 并拷贝矢量图标（强制 `0644`，支持 `--check`） |
+| [scripts/generate_sbom.py](../../scripts/generate_sbom.py) | 聚合根 7 crate、桌面壳独立 workspace 与 `apps/web-ui` npm 许可，生成统一 `sbom.json`（支持 `--check-licenses`、`--self-test`） |
+| [scripts/build_server_release.sh](../../scripts/build_server_release.sh) | 构建无头 `gridyard-server` release（零警告守卫），输出至 `target/dist/linux/` 并打印大小、`SHA-256`、`ldd` |
+| [scripts/package_linux.sh](../../scripts/package_linux.sh) | 一键串联前端检查 → 图标检查 → SBOM 与许可校验 → Tauri release（零警告）→ `.deb` 组装与自检 |
+| [apps/desktop-tauri/scripts/build_deb.py](../../apps/desktop-tauri/scripts/build_deb.py) | 底层 `.deb` 组装器与解压审计器（强制要求 `--sbom`，校验 `ldd`、图标尺寸/权限、合规文档哈希/权限） |
+
+---
+
+## 2. 前端构建与内嵌门户同步
+
+```bash
+cd apps/web-ui
+node scripts/typecheck.mjs   # 需预置 target/phase0/tool-installs/typescript（tsc 7.0.2）
+node scripts/build.mjs --check-portal
+node --test tests/*.test.mjs ../../crates/gridyard-web-portal/tests/panel_fingerprint.test.mjs
+```
+
+- `build.mjs` 会直接拼接 `docs/design/tokens.css`，避免设计 Token 手动拷贝漂移。
+- 桌面端输出至 `apps/web-ui/dist/desktop/`；手机门户输出至 `apps/web-ui/dist/portal/`，并与 `crates/gridyard-web-portal/src/{index.html,panel.js}` 做逐字节一致性核验。
+- 修改 `portal/` 源码或门户共享模块后，先运行 `node scripts/build.mjs --sync-portal` 更新内嵌文件，再运行 `--check-portal`。
+
+---
+
+## 3. 品牌图标光栅化与校验
+
+唯一权威图标源文件：`docs/design/brand/gridyard-dark.svg`（暗底官方图标）。
+
+```bash
+# 重新生成 32x32.png / 128x128.png / 128x128@2x.png / icon.png / gridyard-desktop.svg（mode 0644）
+python3 scripts/render_brand_icons.py
+
+# 仅校验存在性、0644 权限、8-bit RGBA 尺寸及 SVG SHA-256 一致性
+python3 scripts/render_brand_icons.py --check
+```
+
+---
+
+## 4. 统一 SBOM 生成与许可门禁
+
+```bash
+# 运行脚本内置自测（合成正负例，不修改仓库）
+python3 scripts/generate_sbom.py --self-test
+
+# 生成并严格校验全部三个工作区（自动识别离线 target/phase0/cargo-home 或常规 Cargo 环境）
+python3 scripts/generate_sbom.py \
+  --output target/dist/linux/sbom.json \
+  --check-licenses
+```
+
+`--check-licenses` 会执行以下硬门禁：
+
+- 根核心工作区（7 crate）：禁止 GUI crate（`tauri`/`wry`/`tao`/`webkit2gtk*`）、禁止任何 `MPL-2.0` 与强传染性 `GPL`/`AGPL`/`LGPL`。
+- 桌面壳独立工作区（`apps/desktop-tauri/src-tauri/`）：禁止强传染性许可，且仅允许 `DEC-014` 批准的 5 个未修改上游 `MPL-2.0` crate（`cssparser`、`cssparser-macros`、`dtoa-short`、`option-ext`、`selectors`）。
+- 前端（`apps/web-ui/`）：调用 `license-checker`（优先 `--license-checker`，其次 `PATH`，最后 `target/phase0/tools/bin/license-checker`）核验所有外部 npm 包均为 `MIT` 且覆盖 `package-lock.json` 全部非可选包。
+
+---
+
+## 5. Linux 一键打包（`.deb`）与安装验证
+
+```bash
+# 预览执行步骤（不写入构建产物）
+./scripts/package_linux.sh --dry-run
+
+# 完整构建与打包（默认输出到 target/dist/linux/）
+./scripts/package_linux.sh
+```
+
+常用参数与环境变量：
+
+- `--skip-tests`：跳过 `apps/web-ui` 的 `node --test`（仅调试用，正式出包请勿跳过）。
+- `--out-dir <path>`：自定义输出目录（默认 `target/dist/linux/`）。
+- `GY_OFFLINE=1` / `GY_ONLINE=1`：强制离线或联网模式。
+- `GY_TAURI_TARGET_DIR`：覆写桌面壳 Cargo 输出目录（默认 `target/p1-tauri`）。
+
+### 安装与合规内容核查
+
+```bash
+sudo apt install ./target/dist/linux/gridyard-desktop_0.1.0_amd64.deb
+
+# 核查随包二进制、桌面项、多尺寸图标与合规声明（均须 0644）
+dpkg -L gridyard-desktop
+ls -la /usr/share/doc/gridyard-desktop/
+# 应包含：sbom.json、THIRD_PARTY_NOTICES.md、LICENSE-MIT、LICENSE-APACHE
+```
+
+卸载：
+
+```bash
+sudo apt remove gridyard-desktop
+```
+
+> `.desktop` 启动项默认以 `env WEBKIT_DISABLE_DMABUF_RENDERER=1 /usr/bin/gridyard-desktop` 启动，符合 `DEC-003` 与 `OPEN-02` 的 Linux 渲染稳定性约定。
+
+---
+
+## 6. `gridyard-server` 独立无头打包
+
+```bash
+# 预览命令
+./scripts/build_server_release.sh --dry-run
+
+# 构建 release（默认输出到 target/dist/linux/gridyard-server）
+./scripts/build_server_release.sh
+```
+
+脚本会检查零编译警告，输出二进制字节数、`SHA-256` 以及 `ldd` 共享库清单（无 GUI 依赖）。部署与 systemd 配置见 [server-deployment.md](server-deployment.md)。
+
+---
+
+## 7. Windows 与 macOS 目标打包说明（当前状态诚实标注）
+
+| 平台 | 目标格式 | 当前状态 | 备注 |
+| :--- | :--- | :--- | :--- |
+| Linux (`x86_64`) | `.deb` + `gridyard-server` | `Pass`（试点就绪） | Wayland / KDE / Dolphin 拖拽 / 干净机与 `fcitx5` 候选窗人工核对仍待闭环（`P0-B1` 余项） |
+| Windows (`x86_64`) | NSIS / 便携 zip（WebView2） | **`NotRun` / `Blocked`（缺 Windows 实机）** | 跨平台后端代码已落盘（`gridyard-fs-atomic`、`single_instance.rs`、`host.rs`），需在 Windows 宿主完成交叉/实机构建与 `P0-B2` 实测 |
+| macOS (`arm64` / Universal) | `.dmg`（WKWebView，1.x） | **`NotRun` / `Blocked`（缺 macOS 实机，`1.x`）** | 按 `DEC-002` 不阻塞 Linux+Win GA；`macos.rs` `ENOTSUP` 分类（`BASE-005`）待 macOS 工具链验证 |
+
+Windows 宿主预备打包步骤（待实机验证，尚未在本机执行）：
+
+1. 安装 Rust MSVC 工具链、Visual Studio C++ Build Tools、Node.js 22 与 WebView2 运行时；
+2. 执行 `cd apps/web-ui && npm ci && node scripts/build.mjs --check-portal && node --test tests/*.test.mjs ../../crates/gridyard-web-portal/tests/panel_fingerprint.test.mjs`（若已单独准备 `tsc 7.0.2`，再跑 `node scripts/typecheck.mjs`）；
+3. 生成统一 `sbom.json` 并附带 `THIRD_PARTY_NOTICES.md`、`LICENSE-MIT`、`LICENSE-APACHE`；
+4. 在 `apps/desktop-tauri/src-tauri` 执行 `cargo build --release --locked`（或接入 Tauri CLI `tauri build` 生成 NSIS 安装包），并按 [field-kit](../phase0/field-kit/README.md) 完成 `P0-B2` 验收。
+
+相关阅读：[开发环境搭建](dev-setup.md) · [服务端部署](server-deployment.md) · [第三方许可声明](../../THIRD_PARTY_NOTICES.md)

@@ -14,6 +14,8 @@ use crate::msg_type::MsgType;
 pub const CONTENT_TYPE_TEXT_PLAIN: &str = "text/plain";
 /// 带 UUID（`msg_id`/`reply_to`）的字符数。
 pub const UUID_LEN: usize = 36;
+/// `ChatMsg.body` 最大 UTF-8 字节数（64 KiB）。
+pub const MAX_CHAT_BODY_BYTES: usize = 65_536;
 
 /// `ChatAck.status`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -81,6 +83,9 @@ impl ControlMessage for ChatMsg {
         {
             return Err(ProtoError::violation("chat_reply_to"));
         }
+        if self.body.len() > MAX_CHAT_BODY_BYTES || self.body.contains('\0') {
+            return Err(ProtoError::violation("chat_body"));
+        }
         Ok(())
     }
 }
@@ -147,6 +152,38 @@ mod tests {
                 .unwrap_err()
                 .code(),
             ErrorCode::CodecError
+        );
+    }
+
+    #[test]
+    fn chat_body_limits_and_content_rules() {
+        use crate::error_code::ErrorCode;
+        let msg = |body: String| ChatMsg {
+            msg_id: UUID.to_owned(),
+            utc_ms: 1,
+            content_type: CONTENT_TYPE_TEXT_PLAIN.to_owned(),
+            body,
+            reply_to: None,
+        };
+        assert!(msg(String::new()).validate().is_ok());
+        assert!(msg("line1\nline2\r\nline3".to_owned()).validate().is_ok());
+        assert!(msg("a".repeat(MAX_CHAT_BODY_BYTES)).validate().is_ok());
+        let utf8_exact = format!("{}a", "中".repeat(21_845));
+        assert_eq!(utf8_exact.len(), MAX_CHAT_BODY_BYTES);
+        assert!(msg(utf8_exact).validate().is_ok());
+        assert_eq!(
+            msg("a".repeat(MAX_CHAT_BODY_BYTES + 1))
+                .validate()
+                .unwrap_err()
+                .code(),
+            ErrorCode::ProtocolViolation
+        );
+        assert_eq!(
+            msg("hello\0world".to_owned())
+                .validate()
+                .unwrap_err()
+                .code(),
+            ErrorCode::ProtocolViolation
         );
     }
 }

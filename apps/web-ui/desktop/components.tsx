@@ -7,7 +7,11 @@ import type { CSSProperties, JSX, KeyboardEvent, RefObject } from "react";
 
 import { getConnTierMeta } from "../shared/conn_tier_badge.js";
 import type { ConnTier } from "../shared/conn_tier_badge.js";
-import { diffFingerprints, isValidFingerprintHex } from "../shared/fingerprint_grid.js";
+import {
+  diffFingerprints,
+  FINGERPRINT_GROUP_COUNT,
+  isValidFingerprintHex,
+} from "../shared/fingerprint_grid.js";
 import { formatFingerprintMatrix } from "../shared/format.js";
 import { HTTP_COMPAT_CONFIRM_PHRASE } from "../shared/schemas.js";
 import type { ToastItem } from "../shared/toast_queue.js";
@@ -576,6 +580,9 @@ export function SasPairingDialog({
 interface MismatchRevokeDialogProps {
   readonly peerId: string;
   readonly deviceName: string;
+  readonly pinnedFingerprint?: string | null;
+  readonly receivedFingerprint?: string | null;
+  readonly persistFailed?: boolean;
   readonly onCancel: () => void;
   readonly onConfirmRevoke: (peerId: string) => void;
 }
@@ -583,6 +590,9 @@ interface MismatchRevokeDialogProps {
 export function MismatchRevokeDialog({
   peerId,
   deviceName,
+  pinnedFingerprint = null,
+  receivedFingerprint = null,
+  persistFailed = false,
   onCancel,
   onConfirmRevoke,
 }: MismatchRevokeDialogProps): JSX.Element {
@@ -597,6 +607,18 @@ export function MismatchRevokeDialog({
     const timer = window.setTimeout(() => cancelRef.current?.focus(), 0);
     return () => window.clearTimeout(timer);
   }, [peerId]);
+
+  const normalizedPinned = pinnedFingerprint !== null ? pinnedFingerprint.toLowerCase() : null;
+  const normalizedReceived =
+    receivedFingerprint !== null ? receivedFingerprint.toLowerCase() : null;
+  const hasDualFingerprints =
+    normalizedPinned !== null &&
+    normalizedReceived !== null &&
+    isValidFingerprintHex(normalizedPinned) &&
+    isValidFingerprintHex(normalizedReceived);
+  const fpDiff = hasDualFingerprints
+    ? diffFingerprints(normalizedReceived, normalizedPinned)
+    : null;
 
   return (
     <div
@@ -617,7 +639,43 @@ export function MismatchRevokeDialog({
         <p className="gy-card-desc">
           约束：<strong>严禁从 MismatchLocked 直通 Trusted</strong>。确认后将先吊销该设备（转为 <code>Revoked</code>），如需继续互传，须在带外核实对方身份后重新发起配对并核对 64 位完整指纹。
         </p>
-        <FingerprintGrid hex={peerId} title="当前锁定设备 ID（64 位小写 hex）" />
+        {persistFailed && (
+          <div className="gy-banner gy-banner-danger" role="alert">
+            <span className="gy-banner-content">
+              <Icon name="alert" size={16} />
+              <span>
+                锁定记录持久化失败（TrustMismatchPersistFailed）：本地信任库写入异常，请勿继续与该设备互传并优先检查存储状态。
+              </span>
+            </span>
+          </div>
+        )}
+        {hasDualFingerprints && fpDiff?.valid === true ? (
+          <div className="gy-stack">
+            <div className="gy-row-between">
+              <span className="gy-label">双指纹差异核对</span>
+              <span className="gy-badge gy-badge-danger gy-tabular">
+                差异组数：{fpDiff.diffCount} / {FINGERPRINT_GROUP_COUNT} 组
+              </span>
+            </div>
+            <FingerprintGrid
+              hex={normalizedPinned}
+              title="已钉扎公钥指纹（64 位小写 hex）"
+            />
+            <FingerprintGrid
+              hex={normalizedReceived}
+              compareHex={normalizedPinned}
+              title="本次收到公钥指纹（与已钉扎对比，差异组标 [≠]）"
+            />
+            <span className="gy-muted-text gy-mono">设备 ID：{peerId}</span>
+          </div>
+        ) : (
+          <div className="gy-stack">
+            <span className="gy-muted-text">
+              后端尚未上报成对的已钉扎 / 本次收到公钥指纹，暂无法展示差异对比矩阵。
+            </span>
+            <div className="gy-phrase-box">设备 ID：{peerId}</div>
+          </div>
+        )}
         <label className="gy-checkbox-row">
           <input
             ref={checkRef}

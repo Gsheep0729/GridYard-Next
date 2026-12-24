@@ -24,6 +24,12 @@ const HEX32_RE = /^[0-9a-f]{32}$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const DECIMAL_U64_RE = /^(?:0|[1-9][0-9]{0,19})$/;
 const PIN6_RE = /^[0-9]{6}$/;
+const CORRELATION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const UTF8_ENCODER = new TextEncoder();
+
+function utf8ByteLength(value: string): number {
+  return UTF8_ENCODER.encode(value).byteLength;
+}
 
 export function isDecimalU64(value: string): boolean {
   if (!DECIMAL_U64_RE.test(value)) {
@@ -151,6 +157,9 @@ export const u64DecimalSchema = z.string().refine(isDecimalU64, {
 export const hex32Schema = z.string().regex(HEX32_RE, "expected 32 lowercase hex chars");
 export const hex64Schema = z.string().regex(HEX64_RE, "expected 64 lowercase hex chars");
 export const pin6Schema = z.string().regex(PIN6_RE, "expected 6 ASCII digits");
+export const correlationIdSchema = z
+  .string()
+  .regex(CORRELATION_ID_RE, "expected 1-128 ASCII [A-Za-z0-9_-] chars");
 export const ipLiteralSchema = z.string().refine(isIpLiteral, "expected IP literal without DNS");
 export const ipPortLiteralSchema = z.string().refine(isIpPortLiteral, "expected IP:port literal");
 export const safeAbsolutePathSchema = z
@@ -166,6 +175,12 @@ export const visualTrustStateSchema = z.enum([
   "Trusted",
   "Revoked",
   "MismatchLocked",
+]);
+export const linkTierSchema = z.enum([
+  "Tier0Direct",
+  "Tier1HolePunch",
+  "Tier2PeerRelay",
+  "Tier3ServerRelay",
 ]);
 export const connTierSchema = z.enum([
   "Tier0Direct",
@@ -244,7 +259,13 @@ export const coreCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("send_chat"),
     target: dtoTargetSchema,
-    body: z.string().min(1).max(MAX_CHAT_BODY_BYTES),
+    body: z
+      .string()
+      .min(1)
+      .refine((s) => !s.includes("\0") && utf8ByteLength(s) <= MAX_CHAT_BODY_BYTES, {
+        message: "chat body must be <= 65536 UTF-8 bytes and contain no NUL",
+      }),
+    correlation_id: correlationIdSchema.optional(),
   }),
   z.strictObject({ type: z.literal("probe"), target: dtoTargetSchema }),
   z.strictObject({ type: z.literal("start_relay_host") }),
@@ -319,6 +340,21 @@ export const coreEventSchema = z.discriminatedUnion("type", [
     visual_state: visualTrustStateSchema,
   }),
   z.strictObject({
+    type: z.literal("trust_mismatch_detected"),
+    peer_id: hex64Schema,
+    pinned_fingerprint: hex64Schema,
+    received_fingerprint: hex64Schema,
+    persist_failed: z.boolean(),
+  }),
+  z.strictObject({
+    type: z.literal("peer_connection_changed"),
+    peer_id: hex64Schema,
+    path_tier: linkTierSchema.nullable(),
+    connected: z.boolean(),
+  }).refine((ev) => ev.connected || ev.path_tier === null, {
+    message: "disconnected peer_connection_changed must have null path_tier",
+  }),
+  z.strictObject({
     type: z.literal("pairing_code"),
     peer_id: hex64Schema,
     code: z.string().min(6).max(64),
@@ -344,6 +380,18 @@ export const coreEventSchema = z.discriminatedUnion("type", [
     total_bytes: u64DecimalSchema,
     files: z.array(dtoFileSchema),
     decide_deadline_ms: u64DecimalSchema,
+  }),
+  z.strictObject({
+    type: z.literal("transfer_started"),
+    session_id: hex32Schema,
+    peer_id: hex64Schema,
+    device_name: z.string(),
+    root_name: z.string(),
+    is_directory: z.boolean(),
+    total_files: z.number().int().min(0),
+    total_bytes: u64DecimalSchema,
+    files: z.array(dtoFileSchema),
+    transfer_generation: u64DecimalSchema,
   }),
   z.strictObject({
     type: z.literal("transfer_progress"),
@@ -385,6 +433,8 @@ export const coreEventSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("chat_sent"),
     msg_id: z.string().min(1),
+    peer_id: hex64Schema.optional(),
+    correlation_id: correlationIdSchema.optional(),
   }),
   z.strictObject({
     type: z.literal("chat_delivered"),

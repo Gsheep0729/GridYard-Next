@@ -46,6 +46,7 @@ impl CoreRuntime {
             }
             if let Some(event) = self.pairing.pop_deferred_net_event() {
                 self.handle_net_event(event).await?;
+                self.sync_peer_connection_events().await?;
                 continue;
             }
             let pairing_remaining = self.pairing.timeout_remaining_ms();
@@ -111,7 +112,44 @@ impl CoreRuntime {
                     }
                 }
             }
+            self.sync_peer_connection_events().await?;
         }
+    }
+
+    pub(super) async fn sync_peer_connection_events(&mut self) -> Result<(), CoreError> {
+        let current: HashMap<Hex64, LinkTier> =
+            self.pairing.connection_tiers().into_iter().collect();
+        let mut closed: Vec<Hex64> = self
+            .last_reported_tiers
+            .keys()
+            .copied()
+            .filter(|peer_id| !current.contains_key(peer_id))
+            .collect();
+        closed.sort_by_key(Hex64::to_hex_string);
+        for peer_id in closed {
+            self.last_reported_tiers.remove(&peer_id);
+            self.publish_event(CoreEvent::PeerConnectionChanged {
+                peer_id: peer_id.to_hex_string(),
+                path_tier: None,
+                connected: false,
+            })
+            .await?;
+        }
+        let mut changed: Vec<(Hex64, LinkTier)> = current
+            .into_iter()
+            .filter(|(peer_id, tier)| self.last_reported_tiers.get(peer_id) != Some(tier))
+            .collect();
+        changed.sort_by_key(|(peer_id, _)| peer_id.to_hex_string());
+        for (peer_id, tier) in changed {
+            self.last_reported_tiers.insert(peer_id, tier);
+            self.publish_event(CoreEvent::PeerConnectionChanged {
+                peer_id: peer_id.to_hex_string(),
+                path_tier: Some(crate::pairing_actor::link_tier_name(tier).to_owned()),
+                connected: true,
+            })
+            .await?;
+        }
+        Ok(())
     }
 
     pub(super) async fn execute_request(&mut self, request: CoreRequest) {
@@ -228,7 +266,11 @@ impl CoreRuntime {
             CoreCommand::ResumeTransfer { session_id } => {
                 self.resume_transfer(parse_session(&session_id)?).await
             }
-            CoreCommand::SendChat { target, body } => self.send_chat(target, body).await,
+            CoreCommand::SendChat {
+                target,
+                body,
+                correlation_id,
+            } => self.send_chat(target, body, correlation_id).await,
             CoreCommand::StartRelayHost => {
                 let (reply, response) = oneshot::channel();
                 self.net_handle
@@ -297,7 +339,8 @@ impl CoreRuntime {
                     .send(NetCommand::JoinViaRelay { invite, reply })
                     .await
                     .map_err(|_| channel_closed())?;
-                self.await_net_reply(response).await?;
+                let info = self.await_net_reply(response).await?;
+                let _ = self.pairing.record_connection(info);
                 Ok(())
             }
             CoreCommand::SetReceiveDir { path } => {
@@ -454,7 +497,12 @@ impl CoreRuntime {
         Ok(())
     }
 
-    async fn send_chat(&mut self, target: DtoTarget, body: String) -> Result<(), CoreError> {
+    async fn send_chat(
+        &mut self,
+        target: DtoTarget,
+        body: String,
+        correlation_id: Option<String>,
+    ) -> Result<(), CoreError> {
         if self.pending_chats.len() >= CORE_CHANNEL_CAPACITY {
             return Err(CoreError::new(
                 ErrorCode::ProtocolViolation,
@@ -491,7 +539,12 @@ impl CoreRuntime {
                 utc_ms: now_ms(),
             },
         );
-        self.publish_event(CoreEvent::ChatSent { msg_id }).await
+        self.publish_event(CoreEvent::ChatSent {
+            msg_id,
+            peer_id: Some(peer_id.to_hex_string()),
+            correlation_id,
+        })
+        .await
     }
 
     async fn connect_command_target(
@@ -505,14 +558,14 @@ impl CoreRuntime {
             .await
             .map_err(|_| channel_closed())?;
         let info = self.await_net_reply(response).await?;
-        self.storage_ref()?
-            .trust()
-            .authorize(
-                info.peer_id.to_hex_string(),
-                info.peer_pubkey.to_hex_string(),
-            )
-            .await
-            .map_err(|error| storage_error(error.into()))?;
+        crate::pairing_actor::authorize_with_mismatch_event(
+            self.storage_ref()?.trust(),
+            info.peer_id,
+            info.peer_pubkey,
+            &self.events,
+        )
+        .await
+        .map_err(|error| storage_error(error.into()))?;
         Ok(info)
     }
 
@@ -781,12 +834,14 @@ impl CoreRuntime {
         let Some(info) = self.pairing.connection(&peer_id).cloned() else {
             return Ok(None);
         };
-        if self
-            .storage_ref()?
-            .trust()
-            .authorize(peer_id.to_hex_string(), info.peer_pubkey.to_hex_string())
-            .await
-            .is_err()
+        if crate::pairing_actor::authorize_with_mismatch_event(
+            self.storage_ref()?.trust(),
+            peer_id,
+            info.peer_pubkey,
+            &self.events,
+        )
+        .await
+        .is_err()
         {
             return Ok(None);
         }

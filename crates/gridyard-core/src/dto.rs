@@ -155,6 +155,9 @@ pub enum CoreCommand {
         target: DtoTarget,
         /// 正文。
         body: String,
+        /// 可选前端关联 ID（仅回显于 `ChatSent`，不上线协议）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        correlation_id: Option<String>,
     },
     /// 授权探测并产出 `R3` 诊断。
     Probe {
@@ -342,6 +345,26 @@ pub enum CoreEvent {
         /// 视觉态。
         visual_state: String,
     },
+    /// 已钉扎对端出示不同公钥，进入 `MismatchLocked` 阻断态。
+    TrustMismatchDetected {
+        /// 对端标识。
+        peer_id: String,
+        /// 本地已钉扎公钥指纹（64 位小写 hex）。
+        pinned_fingerprint: String,
+        /// 对端本次出示公钥指纹（64 位小写 hex）。
+        received_fingerprint: String,
+        /// 错配锁定标志落盘是否失败。
+        persist_failed: bool,
+    },
+    /// 对端连接建立 / 断开及路径层级变化。
+    PeerConnectionChanged {
+        /// 对端标识。
+        peer_id: String,
+        /// 路径层级：`Tier0Direct` | `Tier1HolePunch` | `Tier2PeerRelay` | `Tier3ServerRelay`，断开时为 `None`。
+        path_tier: Option<String>,
+        /// 是否已连接。
+        connected: bool,
+    },
     /// 需在本机屏幕显示的配对比对值。
     PairingCode {
         /// 对端标识。
@@ -390,6 +413,29 @@ pub enum CoreEvent {
         /// 确认时限（Unix 纪元毫秒，十进制字符串）。
         #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
         decide_deadline_ms: u64,
+    },
+    /// 本机发起的传输已登记。
+    TransferStarted {
+        /// 会话标识。
+        session_id: String,
+        /// 对端标识。
+        peer_id: String,
+        /// 对端设备名。
+        device_name: String,
+        /// 根名。
+        root_name: String,
+        /// 是否目录。
+        is_directory: bool,
+        /// 文件数。
+        total_files: u32,
+        /// 总字节（十进制字符串）。
+        #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+        total_bytes: u64,
+        /// 文件条目。
+        files: Vec<DtoFile>,
+        /// 传输代次（十进制字符串）。
+        #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+        transfer_generation: u64,
     },
     /// 传输进度。
     TransferProgress {
@@ -460,6 +506,12 @@ pub enum CoreEvent {
     ChatSent {
         /// 消息标识。
         msg_id: String,
+        /// 对端标识（64 位小写 hex；向后兼容旧夹具可缺省）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peer_id: Option<String>,
+        /// 回显发起命令的 `correlation_id`（向后兼容旧夹具可缺省）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        correlation_id: Option<String>,
     },
     /// 本机消息送达状态。
     ChatDelivered {
@@ -596,11 +648,14 @@ impl CoreEvent {
     pub const TAGS: &'static [&'static str] = &[
         "started",
         "peer_discovered",
+        "peer_connection_changed",
         "trust_changed",
+        "trust_mismatch_detected",
         "pairing_code",
         "pairing_completed",
         "pairing_failed",
         "transfer_offered",
+        "transfer_started",
         "transfer_progress",
         "transfer_item_saved",
         "transfer_finished",
@@ -631,11 +686,14 @@ impl CoreEvent {
         match self {
             Self::Started { .. } => "started",
             Self::PeerDiscovered { .. } => "peer_discovered",
+            Self::PeerConnectionChanged { .. } => "peer_connection_changed",
             Self::TrustChanged { .. } => "trust_changed",
+            Self::TrustMismatchDetected { .. } => "trust_mismatch_detected",
             Self::PairingCode { .. } => "pairing_code",
             Self::PairingCompleted { .. } => "pairing_completed",
             Self::PairingFailed { .. } => "pairing_failed",
             Self::TransferOffered { .. } => "transfer_offered",
+            Self::TransferStarted { .. } => "transfer_started",
             Self::TransferProgress { .. } => "transfer_progress",
             Self::TransferItemSaved { .. } => "transfer_item_saved",
             Self::TransferFinished { .. } => "transfer_finished",
@@ -675,9 +733,17 @@ impl CoreCommand {
                 validate_target(target)?;
                 validate_sources(sources)
             }
-            Self::SendChat { target, body } => {
+            Self::SendChat {
+                target,
+                body,
+                correlation_id,
+            } => {
                 validate_target(target)?;
-                validate_body(body)
+                validate_body(body)?;
+                if let Some(cid) = correlation_id {
+                    validate_correlation_id(cid)?;
+                }
+                Ok(())
             }
             Self::BroadcastFiles { targets, sources } => {
                 if targets.is_empty() {
@@ -780,6 +846,21 @@ fn validate_body(body: &str) -> Result<(), CoreError> {
         return Err(CoreError::new(
             ErrorCode::ProtocolViolation,
             "chat body length or nul byte",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_correlation_id(cid: &str) -> Result<(), CoreError> {
+    if cid.is_empty()
+        || cid.len() > 128
+        || !cid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(CoreError::new(
+            ErrorCode::ProtocolViolation,
+            "chat correlation_id",
         ));
     }
     Ok(())
@@ -916,6 +997,11 @@ mod tests {
     #[test]
     fn every_variant_has_at_least_one_fixture_sample() {
         const V1_2_INCREMENTAL: &[&str] = &["set_compat_publish_mode", "export_backup_summary"];
+        const V1_2_EVENT_INCREMENTAL: &[&str] = &[
+            "transfer_started",
+            "peer_connection_changed",
+            "trust_mismatch_detected",
+        ];
         for tag in CoreCommand::TAGS {
             if V1_2_INCREMENTAL.contains(tag) {
                 continue;
@@ -928,6 +1014,9 @@ mod tests {
             );
         }
         for tag in CoreEvent::TAGS {
+            if V1_2_EVENT_INCREMENTAL.contains(tag) {
+                continue;
+            }
             assert!(
                 samples("events")
                     .iter()
@@ -937,7 +1026,7 @@ mod tests {
         }
         let listed = |tags: &'static [&'static str]| -> usize { tags.len() };
         assert_eq!(listed(CoreCommand::TAGS), 23);
-        assert_eq!(listed(CoreEvent::TAGS), 29);
+        assert_eq!(listed(CoreEvent::TAGS), 32);
     }
 
     #[test]
@@ -1095,6 +1184,7 @@ mod tests {
                 tcp_port: 35100,
             },
             body: "hi".to_owned(),
+            correlation_id: None,
         };
         assert_eq!(
             bad.validate().unwrap_err().code,
@@ -1118,6 +1208,7 @@ mod tests {
                 tcp_port: 35100,
             },
             body: String::new(),
+            correlation_id: None,
         };
         assert_eq!(
             empty_body.validate().unwrap_err().code,
@@ -1132,6 +1223,7 @@ mod tests {
                 tcp_port: 35100,
             },
             body: oversized_body,
+            correlation_id: None,
         };
         assert_eq!(
             oversized.validate().unwrap_err().code,
@@ -1144,6 +1236,7 @@ mod tests {
                 tcp_port: 35100,
             },
             body: "hello\0world".to_owned(),
+            correlation_id: None,
         };
         assert_eq!(
             nul_body.validate().unwrap_err().code,
@@ -1156,8 +1249,29 @@ mod tests {
                 tcp_port: 35100,
             },
             body: "line\nfeed".to_owned(),
+            correlation_id: Some("cid-1_ok".to_owned()),
         };
         assert!(multiline_body.validate().is_ok());
+        for bad_cid in [
+            String::new(),
+            "a".repeat(129),
+            "bad id".to_owned(),
+            "a/b".to_owned(),
+        ] {
+            let cmd = CoreCommand::SendChat {
+                target: DtoTarget {
+                    peer_id: "b".repeat(64),
+                    addresses: vec![],
+                    tcp_port: 35100,
+                },
+                body: "ok".to_owned(),
+                correlation_id: Some(bad_cid),
+            };
+            assert_eq!(
+                cmd.validate().unwrap_err().code,
+                ErrorCode::ProtocolViolation
+            );
+        }
         #[cfg(not(windows))]
         {
             assert!(!is_safe_absolute_source(Path::new(r"C:\folder\file.txt")));
