@@ -103,3 +103,11 @@
 1. `docs/handoffs/T-016-handoff.md`（≤160 行）：三波次矩阵、`.ico`/`.icns` 结构核验、多平台 SBOM 自测、脚本与 workflow 摘要、Linux 兼容性验证、两维度审查结论、首次推送触发 GitHub Actions 的操作步骤、诚实 `NotRun` 清单。
 2. 仅更新 `docs/STATUS.md` 顶部写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。
+
+---
+
+## 总架构师验收评语（2026-12-25）
+
+- **结论**：`Accept & Merge`（Linux 侧可验证项全部 `Pass`，零编译警告、零锁文件变更、`P0-SETUP` 6/6 SHA-256 零变动）。
+- **关键加值**：除原定 `.ico`/`.icns`、Win/macOS 打包脚本与 `.github/workflows/{ci,release}.yml` 外，提前审计并修复了 5 处跨平台切换隐患（`plan.rs` Windows `CON`/symlink 测试、`macos.rs` `BASE-005` `ENOTSUP` 回退顺序、`desktop-tauri` 显式 `tokio/io-util`、`typecheck.mjs` 跨平台探测、`generate_sbom.py` `license-checker-rseidelsohn` 探测），并修复了 `package_windows.ps1` 的 `exit 0` 提前终止与 PowerShell 5.1 BOM 问题。
+- **诚实边界**：Windows / macOS 原生构建、签名与 `P0-B2`/`P0-B3`/`P0-M2` 实机验收诚实保持 `NotRun`，将在 `platform/windows` 与 `platform/macos` 专属分支及 GitHub Actions 矩阵首跑闭环。
