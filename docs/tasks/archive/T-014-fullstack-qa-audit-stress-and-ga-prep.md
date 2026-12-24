@@ -95,3 +95,12 @@
 1. `docs/handoffs/T-014-handoff.md`（≤180 行）：四波次矩阵、审计台账统计与已修/遗留项、Wave 3 全部量化实测表（含 RSS/耗时/清理）、`server` release 与 `.deb` SHA/指标、跨平台可移植性盘点、人工 `.deb` 体验核对单、待总架构师裁决/同步清单、诚实未覆盖项。
 2. 仅更新 `docs/STATUS.md` 顶部写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。
+
+
+---
+
+## 总架构师验收与归档评语（2026-12-25）
+
+- **验收结论**：`Pass`（`0 BLOCKING`，`0` 编译警告，合并提交 `98f8fa7`，分支 `feat/t014-fullstack-qa-audit-stress-and-ga-prep` → `main`）。
+- **独立复验摘要**：只读禁区 `READONLY_CLEAN`、`P0-SETUP` 6/6 SHA-256 `mismatch=0`、`replace_owned_state_file()` 严格保持 3 处生产调用点、`ZERO_ADDED_UNSAFE`、`ZERO_UI_SAFETY`、`ZERO_STRAY`、磁盘 `130G`；重跑 `build.mjs --check-portal`（字节级零漂移）与 `node --test 35/35`（`187.43 ms`）；实核 `03-root-test.log` `suites=71 raw_passed=568 failed=0 ignored=0`（去重 `566`）、6 份 clippy/release 日志 `0` 警告、双端 `cargo-deny licenses ok`、`10-tauri-test-final.log 9/9`、`07b-browser-e2e-direct-final.log` Chrome 142 & Firefox 143 全过；实核磁盘 SHA-256 与交接一致（`.deb` `61b0c724...1f40`、`gridyard-server` `0493d80b...849ad`、`sbom.json` `8eda55ce...9397`）；实核 `stress-report.json`（3 GiB 流式 `+0.80 MiB`、取消 `6.51 ms`、`512 MiB` 续传、`64 MiB` 同 `mtime_ns` 篡改拒收、12 选 10 零泄漏、第 6 项注错 `saved=5/failed=1/incomplete=4`、220 MiB `server` `+0.16 MiB` 零落盘、`SIGTERM 2.51 ms`、6 视图双浏览器）、`deb-report.json`（`ldd 127/0`、4 图标 + 4 合规文档全 `0o644`）与 `smoke-report.json`（`PSS 95.168 MiB`、`portalProbe 200 OK`、`hasInlineDarkFavicon=true`、`SIGTERM 31.54 ms`）。
+- **已拍板并转交 `T-015`（`DEC-023`）**：增量扩展 `CoreEvent` DTO（闭合 `webui#1/#2/#4/#18`）、`proto/control/chat.rs` 三层统一 `≤65,536 B`/无 `NUL`、`desktop-tauri` 轻量脱敏 stderr `tracing` 订阅者；并纳入可复现 `scripts/` 打包/SBOM、`agent-desktop` 真窗口点击 E2E 与主流 `README.md` + `docs/guides/` 全量翻新。
