@@ -592,6 +592,7 @@ fn journaled_compat_publish_runtime_error_clears_its_intent_and_keeps_the_part()
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn journal_is_created_owner_only_and_a_loosened_journal_is_tightened() {
     fn mode(path: &Path) -> u32 {

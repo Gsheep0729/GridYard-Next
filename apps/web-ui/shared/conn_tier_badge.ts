@@ -4,7 +4,7 @@
 export type ConnTier = 0 | 1 | 2 | 3 | 4;
 
 export interface ConnTierMeta {
-  readonly tier: ConnTier;
+  readonly tier: ConnTier | null;
   readonly shortCode: string;
   readonly label: string;
   readonly isDirect: boolean;
@@ -18,9 +18,17 @@ export interface R3DiagnosticModel {
   readonly guessesAllowed: false;
 }
 
-const RELAY_CHAT_DISABLED_REASON = "当前为中继路径，按开发期安全策略在线聊天仅限直连";
+const RELAY_CHAT_DISABLED_REASON = "当前为中继路径，按开发期路径策略在线聊天仅限直连";
 const UNREACHABLE_CHAT_DISABLED_REASON =
   "当前尚未建立直连路径，在线聊天已停用；可查看历史记录或打开 R3 诊断卡片。";
+const UNKNOWN_TIER_META: ConnTierMeta = {
+  tier: null,
+  shortCode: "未知",
+  label: "路径未知",
+  isDirect: false,
+  chatAllowed: false,
+  disabledReason: "尚未取得真实连接路径，在线聊天已停用；请等待后端路径事实。",
+};
 
 const CONN_TIER_MAP: Readonly<Record<ConnTier, ConnTierMeta>> = {
   0: {
@@ -65,12 +73,12 @@ const CONN_TIER_MAP: Readonly<Record<ConnTier, ConnTierMeta>> = {
   },
 };
 
-export function getConnTierMeta(tier: ConnTier): ConnTierMeta {
-  return CONN_TIER_MAP[tier];
+export function getConnTierMeta(tier: ConnTier | null): ConnTierMeta {
+  return tier === null ? UNKNOWN_TIER_META : CONN_TIER_MAP[tier];
 }
 
-export function isChatAllowedForTier(tier: ConnTier): boolean {
-  return CONN_TIER_MAP[tier].chatAllowed;
+export function isChatAllowedForTier(tier: ConnTier | null): boolean {
+  return getConnTierMeta(tier).chatAllowed;
 }
 
 function sanitizeDistinctLines(lines: readonly string[]): readonly string[] {

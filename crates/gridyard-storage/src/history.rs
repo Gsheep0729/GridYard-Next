@@ -785,7 +785,8 @@ fn list_sessions(
         connection,
         &format!(
             "SELECT {SESSION_COLUMNS} FROM transfer_sessions WHERE (?1 IS NULL OR peer_id = ?1) \
-             AND (?2 IS NULL OR created_at_ms < ?2) ORDER BY created_at_ms DESC, session_id DESC LIMIT ?3"
+             AND (?2 IS NULL OR created_at_ms < ?2 OR (?3 IS NOT NULL AND created_at_ms = ?2 AND session_id < ?3)) \
+             ORDER BY created_at_ms DESC, session_id DESC LIMIT ?4"
         ),
         rusqlite::params![
             filter.peer_id,
@@ -794,6 +795,7 @@ fn list_sessions(
                 .map(i64::try_from)
                 .transpose()
                 .map_err(|_| invalid_argument("before_created_ms"))?,
+            filter.before_session_id,
             i64::from(filter.limit),
         ],
         TransferSession::from_row,
@@ -836,7 +838,8 @@ fn list_chat_messages(
         connection,
         &format!(
             "SELECT {CHAT_COLUMNS} FROM chat_messages WHERE (?1 IS NULL OR peer_id = ?1) \
-             AND (?2 IS NULL OR utc_ms < ?2) ORDER BY utc_ms DESC, msg_id DESC LIMIT ?3"
+             AND (?2 IS NULL OR utc_ms < ?2 OR (?3 IS NOT NULL AND utc_ms = ?2 AND msg_id < ?3)) \
+             ORDER BY utc_ms DESC, msg_id DESC LIMIT ?4"
         ),
         rusqlite::params![
             filter.peer_id,
@@ -845,6 +848,7 @@ fn list_chat_messages(
                 .map(i64::try_from)
                 .transpose()
                 .map_err(|_| invalid_argument("before_utc_ms"))?,
+            filter.before_msg_id,
             i64::from(filter.limit),
         ],
         ChatMessage::from_row,

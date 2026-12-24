@@ -8,9 +8,13 @@ import * as z from "zod/mini";
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const HEX16_RE = /^[0-9a-f]{16}$/;
 const U64_DEC_RE = /^(?:0|[1-9][0-9]{0,19})$/;
+const U64_MAX = 18_446_744_073_709_551_615n;
 const PIN6_RE = /^[0-9]{6}$/;
 
-const u64Dec = z.string().check(z.regex(U64_DEC_RE));
+const u64Dec = z.string().check(
+  z.regex(U64_DEC_RE),
+  z.refine((value) => BigInt(value) <= U64_MAX, "expected u64 decimal string"),
+);
 const hex64 = z.string().check(z.regex(HEX64_RE));
 const hex16 = z.string().check(z.regex(HEX16_RE));
 

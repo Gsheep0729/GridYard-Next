@@ -1077,6 +1077,7 @@ mod tests {
         assert_eq!(doc.generation, 4);
         persist_secrets(dir.path(), &doc).expect("persist");
         let path = dir.path().join(SECRETS_FILE);
+        #[cfg(unix)]
         assert_eq!(crate::testutil::mode_of(&path), 0o600);
         let SecretsLoaded::Parsed(loaded) = load_secrets(dir.path()).expect("load") else {
             panic!("expected parsed secrets");

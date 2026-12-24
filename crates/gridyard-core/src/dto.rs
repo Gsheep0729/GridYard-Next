@@ -15,6 +15,8 @@
 //! 做双向断言（夹具 → `Rust` → 与夹具结构相等），供 `Phase 1-β` 的 `zod` 契约做同一夹具的对向校验。
 
 use std::net::SocketAddr;
+#[cfg(windows)]
+use std::path::Prefix;
 use std::path::{Component, Path};
 
 use gridyard_proto::error_code::ErrorCode;
@@ -771,14 +773,13 @@ fn validate_portal_action(action: &WebPortalAction) -> Result<(), CoreError> {
     }
 }
 
+pub(crate) const MAX_CHAT_BODY_BYTES: usize = 65_536;
+
 fn validate_body(body: &str) -> Result<(), CoreError> {
-    if body.is_empty()
-        || body.len()
-            > usize::try_from(gridyard_proto::msg_type::MAX_CONTROL_PAYLOAD).unwrap_or(usize::MAX)
-    {
+    if body.is_empty() || body.len() > MAX_CHAT_BODY_BYTES || body.contains('\0') {
         return Err(CoreError::new(
             ErrorCode::ProtocolViolation,
-            "chat body length",
+            "chat body length or nul byte",
         ));
     }
     Ok(())
@@ -839,10 +840,19 @@ fn validate_sources(sources: &[String]) -> Result<(), CoreError> {
 
 /// 绝对路径、不含 `..`、无空前缀（符号链接在真正读取时由传输层拒绝）。
 fn is_safe_absolute_source(path: &Path) -> bool {
-    path.is_absolute()
-        && path
-            .components()
-            .all(|component| matches!(component, Component::RootDir | Component::Normal(_)))
+    if !path.is_absolute() {
+        return false;
+    }
+    path.components().all(|component| match component {
+        Component::RootDir | Component::Normal(_) => true,
+        #[cfg(windows)]
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => drive.is_ascii_alphabetic(),
+            Prefix::UNC(server, share) => !server.is_empty() && !share.is_empty(),
+            _ => false,
+        },
+        _ => false,
+    })
 }
 
 #[cfg(test)]
@@ -1113,6 +1123,66 @@ mod tests {
             empty_body.validate().unwrap_err().code,
             ErrorCode::ProtocolViolation
         );
+        let mut oversized_body = "x".repeat(65_536);
+        oversized_body.push('x');
+        let oversized = CoreCommand::SendChat {
+            target: DtoTarget {
+                peer_id: "b".repeat(64),
+                addresses: vec![],
+                tcp_port: 35100,
+            },
+            body: oversized_body,
+        };
+        assert_eq!(
+            oversized.validate().unwrap_err().code,
+            ErrorCode::ProtocolViolation
+        );
+        let nul_body = CoreCommand::SendChat {
+            target: DtoTarget {
+                peer_id: "b".repeat(64),
+                addresses: vec![],
+                tcp_port: 35100,
+            },
+            body: "hello\0world".to_owned(),
+        };
+        assert_eq!(
+            nul_body.validate().unwrap_err().code,
+            ErrorCode::ProtocolViolation
+        );
+        let multiline_body = CoreCommand::SendChat {
+            target: DtoTarget {
+                peer_id: "b".repeat(64),
+                addresses: vec![],
+                tcp_port: 35100,
+            },
+            body: "line\nfeed".to_owned(),
+        };
+        assert!(multiline_body.validate().is_ok());
+        #[cfg(not(windows))]
+        {
+            assert!(!is_safe_absolute_source(Path::new(r"C:\folder\file.txt")));
+            assert!(!is_safe_absolute_source(Path::new(
+                r"\\server\share\file.txt"
+            )));
+            assert!(is_safe_absolute_source(Path::new("/tmp/safe/file.txt")));
+            assert!(!is_safe_absolute_source(Path::new("/tmp/../escape")));
+        }
+        #[cfg(windows)]
+        {
+            assert!(is_safe_absolute_source(Path::new(r"C:\folder\file.txt")));
+            assert!(is_safe_absolute_source(Path::new(
+                r"\\?\C:\folder\file.txt"
+            )));
+            assert!(is_safe_absolute_source(Path::new(
+                r"\\server\share\file.txt"
+            )));
+            assert!(!is_safe_absolute_source(Path::new(r"C:relative.txt")));
+            assert!(!is_safe_absolute_source(Path::new(r"C:\folder\..\escape")));
+            assert!(!is_safe_absolute_source(Path::new(r"\\.\C:\folder")));
+            assert!(!is_safe_absolute_source(Path::new(
+                r"\\?\GLOBALROOT\Device\Harddisk0"
+            )));
+        }
         let zero_port = CoreCommand::Probe {
             target: DtoTarget {
                 peer_id: "b".repeat(64),

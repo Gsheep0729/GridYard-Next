@@ -18,6 +18,7 @@ enum Input {
     Network(Option<NetEvent>),
     Portal(Result<PortalEvent, broadcast::error::RecvError>),
     PairingTimeout,
+    TrustRefresh(Result<(), NetError>),
 }
 
 impl CoreRuntime {
@@ -51,6 +52,7 @@ impl CoreRuntime {
             let input = tokio::select! {
                 biased;
                 _ = sleep(Duration::from_millis(pairing_remaining.unwrap_or(0))), if pairing_remaining.is_some() => Input::PairingTimeout,
+                refresh = self.pairing.next_trust_refresh() => Input::TrustRefresh(refresh),
                 command = self.commands.recv() => Input::Command(command),
                 event = self.net_events.recv(), if network_open => Input::Network(event),
                 event = async {
@@ -84,6 +86,29 @@ impl CoreRuntime {
                     self.pairing
                         .expire_active_timeout(trust, self.net_handle.command_tx(), &self.events)
                         .await?;
+                }
+                Input::TrustRefresh(refresh) => {
+                    let trust = self
+                        .storage
+                        .as_ref()
+                        .ok_or_else(|| CoreError::new(ErrorCode::IoError, "storage is shut down"))?
+                        .trust();
+                    if let Err(error) = self
+                        .pairing
+                        .finish_trust_refresh(
+                            refresh,
+                            trust,
+                            self.net_handle.command_tx(),
+                            &self.events,
+                        )
+                        .await
+                    {
+                        tracing::warn!(
+                            target: "gridyard_core::pairing",
+                            code = error.code.code(),
+                            "pairing trust refresh failed; connection rolled back and Core stays alive"
+                        );
+                    }
                 }
             }
         }
@@ -600,7 +625,18 @@ impl CoreRuntime {
                     drop(reply);
                     return Ok(None);
                 }
-                let inserted = self
+                if message.body.len() > crate::dto::MAX_CHAT_BODY_BYTES
+                    || message.body.contains('\0')
+                {
+                    drop(reply);
+                    self.publish_event(CoreEvent::ChatFailed {
+                        msg_id: Some(message.msg_id),
+                        code: ErrorCode::ProtocolViolation.code().to_owned(),
+                    })
+                    .await?;
+                    return Ok(None);
+                }
+                let persisted = self
                     .storage_ref()?
                     .history()
                     .insert_chat_message(ChatMessage {
@@ -617,7 +653,26 @@ impl CoreRuntime {
                         utc_ms: message.utc_ms,
                     })
                     .await
-                    .map_err(storage_error)?;
+                    .map_err(storage_error);
+                let inserted = match persisted {
+                    Ok(inserted) => inserted,
+                    Err(error) => {
+                        drop(reply);
+                        tracing::warn!(
+                            target: "gridyard_core::history",
+                            code = error.code.code(),
+                            "inbound chat was not persisted; history degraded"
+                        );
+                        self.publish_event(CoreEvent::Error {
+                            code: error.code.code().to_owned(),
+                            detail: "history unavailable; inbound chat was not persisted"
+                                .to_owned(),
+                            session_id: None,
+                        })
+                        .await?;
+                        return Ok(None);
+                    }
+                };
                 let _ = reply.send(if inserted {
                     ChatAckStatus::Delivered
                 } else {
@@ -638,12 +693,26 @@ impl CoreRuntime {
                 let pending = self.pending_chats.remove(&msg_id);
                 match status {
                     Ok(status) => {
-                        if let Some(row) = pending {
-                            self.storage_ref()?
+                        if let Some(row) = pending
+                            && let Err(error) = self
+                                .storage_ref()?
                                 .history()
                                 .insert_chat_message(row)
                                 .await
-                                .map_err(storage_error)?;
+                                .map_err(storage_error)
+                        {
+                            tracing::warn!(
+                                target: "gridyard_core::history",
+                                code = error.code.code(),
+                                "outbound chat archive failed; history degraded"
+                            );
+                            self.publish_event(CoreEvent::Error {
+                                code: error.code.code().to_owned(),
+                                detail: "history unavailable; outbound chat was not archived"
+                                    .to_owned(),
+                                session_id: None,
+                            })
+                            .await?;
                         }
                         self.publish_event(CoreEvent::ChatDelivered {
                             msg_id,

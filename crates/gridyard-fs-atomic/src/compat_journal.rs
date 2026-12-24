@@ -12,8 +12,8 @@
 //! - 读取是**容错**的：空行与无法解析的行（崩溃时撕裂的半行）一律跳过——这是崩溃恢复日志，
 //!   恰恰需要在写入方崩溃之后仍能被读出；`clear` 只移除指定记录，其余行原样保留。
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -71,13 +71,43 @@ fn invalid_data(err: serde_json::Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, err)
 }
 
+fn non_regular_journal() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "compat publish journal must be a regular file",
+    )
+}
+
+fn existing_regular_journal(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() => Ok(true),
+        Ok(_) => Err(non_regular_journal()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+fn read_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    options
+}
+
 /// 读取全部非空行；文件不存在视作空日志。
 ///
 /// 先限读再判超限：超限的日志最多读入 `MAX_JOURNAL_READ_BYTES` 字节，内存占用不随文件大小增长。
 fn read_lines(path: &Path) -> io::Result<Vec<Vec<u8>>> {
     let mut bytes = Vec::new();
-    match File::open(path) {
+    match read_options().open(path) {
         Ok(file) => {
+            if !file.metadata()?.file_type().is_file() {
+                return Err(non_regular_journal());
+            }
             file.take(MAX_JOURNAL_READ_BYTES).read_to_end(&mut bytes)?;
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -99,11 +129,13 @@ fn read_lines(path: &Path) -> io::Result<Vec<Vec<u8>>> {
 /// 进程 umask）。
 fn journal_options() -> OpenOptions {
     let mut options = OpenOptions::new();
-    options.append(true).create(true);
+    options.read(true).append(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     options
 }
@@ -139,7 +171,7 @@ impl CompatJournal {
     /// `app_data_dir` 必须已存在；本方法不创建目录。首次创建日志文件后对目录做一次 `fsync`。
     pub fn open(app_data_dir: &Path) -> Result<Self, PublishError> {
         let path = app_data_dir.join(JOURNAL_FILE_NAME);
-        let existed = fs::symlink_metadata(&path).is_ok();
+        let existed = existing_regular_journal(&path).map_err(PublishError::Io)?;
         journal_options().open(&path).map_err(PublishError::Io)?;
         if !existed {
             let _ = crate::platform::sync_directory(app_data_dir);
@@ -162,11 +194,33 @@ impl CompatJournal {
         let line_len = u64::try_from(line.len()).unwrap_or(u64::MAX);
         let _guard = lock_mutation_guard()?;
         let mut file = journal_options().open(&self.path)?;
+        if !file.metadata()?.file_type().is_file() {
+            return Err(PublishError::Io(non_regular_journal()));
+        }
         let current_len = file.metadata()?.len();
-        if current_len.saturating_add(line_len) > MAX_JOURNAL_BYTES as u64 {
+        let needs_separator = if current_len > 0 {
+            file.seek(SeekFrom::End(-1))?;
+            let mut last = [0_u8; 1];
+            file.read_exact(&mut last)?;
+            last[0] != b'\n'
+        } else {
+            false
+        };
+        let separator_len = u64::from(needs_separator);
+        if current_len
+            .saturating_add(separator_len)
+            .saturating_add(line_len)
+            > MAX_JOURNAL_BYTES as u64
+        {
             return Err(PublishError::Io(io::Error::other(
                 "compat publish journal exceeds the size limit",
             )));
+        }
+        if needs_separator {
+            // 崩溃可能在写入换行前留下撕裂尾行。补充分隔边界后，后续完整意图
+            // 保持为独立记录，扫描器仍可跳过损坏尾行并恢复新记录。
+            file.seek(SeekFrom::End(0))?;
+            file.write_all(b"\n")?;
         }
         file.write_all(&line)?;
         file.sync_all()?;

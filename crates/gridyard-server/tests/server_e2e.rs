@@ -18,12 +18,15 @@ use gridyard_proto::error_code::ErrorCode;
 use gridyard_proto::frame::{FRAME_HEADER_LEN, Frame, FrameHeader, PROTO_VER_1_0, RawFrameHeader};
 use gridyard_proto::json_scalar::{Hex64, SessionId};
 use gridyard_proto::msg_type::MsgType;
-use gridyard_server::directory::{CoordRequest, CoordResponse};
+use gridyard_server::directory::{
+    CoordRequest, CoordResponse, DirectoryPop, directory_pop_message, verify_directory_pop,
+};
 use gridyard_server::ws::WsByteStream;
 use gridyard_server::{RelayServer, ServerConfig, ServerError};
 use rcgen::{
     CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose, SanType,
 };
+use ring::signature::KeyPair as RingKeyPair;
 use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -973,5 +976,233 @@ fn config_validation_and_cli_parsing() {
         partition: "p".into(),
         auth_token: None,
         peer_id: peer(1),
+        pop: None,
     };
+}
+
+fn make_directory_pop(
+    key: &ring::signature::Ed25519KeyPair,
+    operation: &str,
+    partition: &str,
+    peer_id: Hex64,
+    details: &[u8],
+    timestamp_ms: u64,
+) -> DirectoryPop {
+    let message = directory_pop_message(operation, partition, peer_id, details, timestamp_ms);
+    let signature = key.sign(&message);
+    let public_key: [u8; 32] = RingKeyPair::public_key(key).as_ref().try_into().unwrap();
+    DirectoryPop {
+        public_key: Hex64::from_bytes(public_key),
+        signature: signature
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        timestamp_ms,
+    }
+}
+
+#[test]
+fn directory_pop_accepts_valid_signature_and_rejects_forged_and_stale() {
+    let document =
+        ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+    let key = ring::signature::Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap();
+    let public_key: [u8; 32] = RingKeyPair::public_key(&key).as_ref().try_into().unwrap();
+    let peer_id = gridyard_proto::control::hello::peer_id_from_pubkey(&public_key);
+    let timestamp_ms = 10_000;
+    let message = directory_pop_message("list", "p", peer_id, &[], timestamp_ms);
+    let pop = make_directory_pop(&key, "list", "p", peer_id, &[], timestamp_ms);
+    assert!(verify_directory_pop(peer_id, &pop, &message, timestamp_ms, 100).is_ok());
+
+    let mut forged = pop.clone();
+    forged.signature = "a5".repeat(64);
+    assert!(verify_directory_pop(peer_id, &forged, &message, timestamp_ms, 100).is_err());
+    assert!(verify_directory_pop(peer_id, &pop, &message, timestamp_ms + 101, 100).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn directory_pop_config_rejects_missing_forged_and_stale_coord_requests() {
+    let document =
+        ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+    let key = ring::signature::Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap();
+    let public_key: [u8; 32] = RingKeyPair::public_key(&key).as_ref().try_into().unwrap();
+    let peer_id = gridyard_proto::control::hello::peer_id_from_pubkey(&public_key);
+    let partition = "pop-partition";
+    let device_name = "pop-node";
+    let addrs = vec!["127.0.0.1:41001"];
+    let context = serde_json::to_vec(&(device_name, &addrs)).unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let config = ServerConfig {
+        require_directory_pop: true,
+        directory_pop_max_skew_ms: 500,
+        ..ServerConfig::default()
+    };
+    assert!(config.validate().is_ok());
+    let server = RelayServer::start(config).await.unwrap();
+    let addr = server.local_addr();
+
+    let base_register = serde_json::json!({
+        "op": "register",
+        "partition": partition,
+        "peer_id": peer_id.to_hex_string(),
+        "device_name": device_name,
+        "addrs": addrs,
+    });
+    let missing = send_coord_tcp(addr, &coord_from_json(base_register.clone()))
+        .await
+        .unwrap_err();
+    assert_eq!(missing, ErrorCode::PermissionDenied);
+
+    let valid_pop = make_directory_pop(&key, "register", partition, peer_id, &context, now);
+    let mut forged_value = serde_json::to_value(&valid_pop).unwrap();
+    forged_value["signature"] = serde_json::Value::String("a5".repeat(64));
+    let mut forged_register = base_register.clone();
+    forged_register["pop"] = forged_value;
+    let forged = send_coord_tcp(addr, &coord_from_json(forged_register))
+        .await
+        .unwrap_err();
+    assert_eq!(forged, ErrorCode::PermissionDenied);
+
+    let stale_pop = make_directory_pop(
+        &key,
+        "register",
+        partition,
+        peer_id,
+        &context,
+        now.saturating_sub(501),
+    );
+    let mut stale_register = base_register.clone();
+    stale_register["pop"] = serde_json::to_value(stale_pop).unwrap();
+    let stale = send_coord_tcp(addr, &coord_from_json(stale_register))
+        .await
+        .unwrap_err();
+    assert_eq!(stale, ErrorCode::PermissionDenied);
+
+    let mut valid_register = base_register;
+    valid_register["pop"] = serde_json::to_value(&valid_pop).unwrap();
+    let registered = send_coord_tcp(addr, &coord_from_json(valid_register.clone()))
+        .await
+        .unwrap();
+    assert_eq!(registered.op, "register_ok");
+
+    // 同一 register PoP 跨请求重放必须被拒绝。
+    let replayed_register = send_coord_tcp(addr, &coord_from_json(valid_register))
+        .await
+        .unwrap_err();
+    assert_eq!(replayed_register, ErrorCode::PermissionDenied);
+
+    let missing_list = send_coord_tcp(
+        addr,
+        &coord_from_json(serde_json::json!({
+            "op": "list",
+            "partition": partition,
+            "peer_id": peer_id.to_hex_string()
+        })),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(missing_list, ErrorCode::PermissionDenied);
+
+    let list_pop = make_directory_pop(&key, "list", partition, peer_id, &[], now);
+    let list_req = serde_json::json!({
+        "op": "list",
+        "partition": partition,
+        "peer_id": peer_id.to_hex_string(),
+        "pop": serde_json::to_value(&list_pop).unwrap()
+    });
+    let listed = send_coord_tcp(addr, &coord_from_json(list_req.clone()))
+        .await
+        .unwrap();
+    let mut listed_payload = listed.payload;
+    listed_payload.insert("op".into(), serde_json::Value::String(listed.op));
+    let CoordResponse::Peers { peers, .. } =
+        serde_json::from_value(serde_json::Value::Object(listed_payload)).unwrap()
+    else {
+        panic!("expected peers response");
+    };
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].peer_id, peer_id);
+
+    // 同一 list PoP 重放及跨操作挪用到 unregister 均须被拒绝。
+    let replayed_list = send_coord_tcp(addr, &coord_from_json(list_req))
+        .await
+        .unwrap_err();
+    assert_eq!(replayed_list, ErrorCode::PermissionDenied);
+    let cross_op = send_coord_tcp(
+        addr,
+        &coord_from_json(serde_json::json!({
+            "op": "unregister",
+            "partition": partition,
+            "peer_id": peer_id.to_hex_string(),
+            "pop": serde_json::to_value(&list_pop).unwrap()
+        })),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(cross_op, ErrorCode::PermissionDenied);
+
+    // 第二个节点注册并验证 issue_relay 与 unregister 的 PoP + 防重放。
+    let doc2 =
+        ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+    let key2 = ring::signature::Ed25519KeyPair::from_pkcs8(doc2.as_ref()).unwrap();
+    let pk2: [u8; 32] = RingKeyPair::public_key(&key2).as_ref().try_into().unwrap();
+    let peer2 = gridyard_proto::control::hello::peer_id_from_pubkey(&pk2);
+    let addrs2 = vec!["127.0.0.1:41002"];
+    let ctx2 = serde_json::to_vec(&("pop-node-2", &addrs2)).unwrap();
+    let reg2_pop = make_directory_pop(&key2, "register", partition, peer2, &ctx2, now);
+    let reg2 = send_coord_tcp(
+        addr,
+        &coord_from_json(serde_json::json!({
+            "op": "register",
+            "partition": partition,
+            "peer_id": peer2.to_hex_string(),
+            "device_name": "pop-node-2",
+            "addrs": addrs2,
+            "pop": serde_json::to_value(reg2_pop).unwrap(),
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reg2.op, "register_ok");
+
+    let relay_session = SessionId::from_bytes([0x42; 16]);
+    let relay_ctx = serde_json::to_vec(&(peer2, Some(relay_session))).unwrap();
+    let relay_pop = make_directory_pop(&key, "issue_relay", partition, peer_id, &relay_ctx, now);
+    let relay_req = serde_json::json!({
+        "op": "issue_relay",
+        "partition": partition,
+        "peer_id": peer_id.to_hex_string(),
+        "target_peer_id": peer2.to_hex_string(),
+        "session_id": relay_session.to_hex_string(),
+        "pop": serde_json::to_value(relay_pop).unwrap(),
+    });
+    let issued = send_coord_tcp(addr, &coord_from_json(relay_req.clone()))
+        .await
+        .unwrap();
+    assert_eq!(issued.op, "relay_pair");
+    let replayed_relay = send_coord_tcp(addr, &coord_from_json(relay_req))
+        .await
+        .unwrap_err();
+    assert_eq!(replayed_relay, ErrorCode::PermissionDenied);
+
+    let unreg_pop = make_directory_pop(&key, "unregister", partition, peer_id, &[], now);
+    let unreg_req = serde_json::json!({
+        "op": "unregister",
+        "partition": partition,
+        "peer_id": peer_id.to_hex_string(),
+        "pop": serde_json::to_value(unreg_pop).unwrap(),
+    });
+    let unreg_ok = send_coord_tcp(addr, &coord_from_json(unreg_req.clone()))
+        .await
+        .unwrap();
+    assert_eq!(unreg_ok.op, "unregister_ok");
+    let replayed_unreg = send_coord_tcp(addr, &coord_from_json(unreg_req))
+        .await
+        .unwrap_err();
+    assert_eq!(replayed_unreg, ErrorCode::PermissionDenied);
+
+    server.shutdown().await.unwrap();
 }

@@ -21,7 +21,9 @@
 //! - 签名算法固定 `ECDSA P-256 + SHA-256`；`rustls` 一律显式 `ring` provider，绝不调用
 //!   `CryptoProvider::install_default()`。
 
-use std::fs::{self, File, OpenOptions};
+#[cfg(unix)]
+use std::fs::File;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -452,11 +454,17 @@ fn tighten_dir_mode(_dir: &Path) -> Result<(), PortalError> {
     Ok(())
 }
 
-/// 目录 `fsync`（打开目录并 `sync_all`）。
+/// 目录 `fsync`：Unix 打开目录并同步；Windows 保持与 fs-atomic 平台层一致的明确空操作。
+#[cfg(unix)]
 pub(crate) fn sync_dir(dir: &Path) -> Result<(), PortalError> {
     File::open(dir)
         .and_then(|dir| dir.sync_all())
         .map_err(|_| PortalError::io("directory fsync failed"))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn sync_dir(_dir: &Path) -> Result<(), PortalError> {
+    Ok(())
 }
 
 /// `PKCS#8 DER → PEM`（`-----BEGIN PRIVATE KEY-----`，`base64` 每行 64 字符）。
@@ -566,11 +574,14 @@ mod tests {
             .expect("first identity");
         assert!(!first.reused);
         let key_path = dir.path().join(WEB_PORTAL_DIR).join(TLS_KEY_FILE);
-        assert_eq!(crate::testutil::mode_of(&key_path), KEY_FILE_MODE);
-        assert_eq!(
-            crate::testutil::mode_of(&dir.path().join(WEB_PORTAL_DIR)),
-            WEB_PORTAL_DIR_MODE
-        );
+        #[cfg(unix)]
+        {
+            assert_eq!(crate::testutil::mode_of(&key_path), KEY_FILE_MODE);
+            assert_eq!(
+                crate::testutil::mode_of(&dir.path().join(WEB_PORTAL_DIR)),
+                WEB_PORTAL_DIR_MODE
+            );
+        }
 
         let second = load_or_create_identity(dir.path(), Some(&first.record), &ips(), Some("Desk"))
             .expect("second identity");
@@ -688,6 +699,7 @@ mod tests {
         let second = load_or_create_identity(dir.path(), Some(&first.record), &ips(), None)
             .expect("identity");
         assert_eq!(second.key_pkcs8_der, first.key_pkcs8_der);
+        #[cfg(unix)]
         assert_eq!(crate::testutil::mode_of(&key_path), KEY_FILE_MODE);
         // 损坏的私钥文件 → 报错且不被替换。
         fs::write(&key_path, b"not a pem").expect("corrupt");

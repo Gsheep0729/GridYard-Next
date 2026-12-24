@@ -77,6 +77,7 @@ fn einval_with_failing_hard_link_fails_closed_100_percent() {
                 rename: Some(Injected::Os(libc::EINVAL)),
                 hard_link: Some(Injected::Os(errno)),
                 unlink: None,
+                owned_state_replace: None,
             };
             let result = with_fault_plan(plan, || avoid(&scene, &mut trace));
             expect_unsupported(result, errno);
@@ -98,12 +99,14 @@ fn unsupported_error_kind_fails_closed() {
             rename: Some(Injected::Unsupported),
             hard_link: None,
             unlink: None,
+            owned_state_replace: None,
         },
         // 改名原语报 EINVAL，回退硬链时报 ErrorKind::Unsupported。
         FaultPlan {
             rename: Some(Injected::Os(libc::EINVAL)),
             hard_link: Some(Injected::Unsupported),
             unlink: None,
+            owned_state_replace: None,
         },
     ];
     for plan in plans {
@@ -140,7 +143,9 @@ fn collisions_in_fallback_path_report_collision_without_overwrite() {
             rename: Some(Injected::Os(libc::EINVAL)),
             hard_link: Some(Injected::Os(libc::EEXIST)),
             unlink: None,
+            owned_state_replace: None,
         };
+
         let result = with_fault_plan(plan, || {
             publish_once(&scene.part, &scene.dest.join(scene.name), &mut trace)
         });

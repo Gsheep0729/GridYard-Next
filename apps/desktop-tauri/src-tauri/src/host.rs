@@ -132,35 +132,195 @@ fn is_allowed_lan_or_loopback(ip: &IpAddr) -> bool {
     }
 }
 
+fn push_unique_lan_addr(addrs: &mut Vec<IpAddr>, ip: IpAddr) {
+    if is_allowed_lan_or_loopback(&ip) && !addrs.contains(&ip) {
+        addrs.push(ip);
+    }
+}
+
+fn parse_lan_addr_text(text: &str) -> Vec<IpAddr> {
+    let mut addrs = Vec::new();
+    for token in text.split_whitespace() {
+        let token = token.trim_matches(|character: char| {
+            matches!(
+                character,
+                ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\''
+            )
+        });
+        let token = token.split('%').next().unwrap_or(token);
+        if let Ok(ip) = token.parse::<IpAddr>() {
+            push_unique_lan_addr(&mut addrs, ip);
+        }
+    }
+    addrs
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn parse_windows_ipconfig_addrs(text: &str) -> Vec<IpAddr> {
+    let mut addrs = Vec::new();
+    for line in text.lines() {
+        let Some((label, value)) = line.split_once(':') else {
+            continue;
+        };
+        let label_lower = label.to_ascii_lowercase();
+        let is_ip_field = label_lower.contains("ipv4") || label_lower.contains("ipv6");
+        let is_excluded = label_lower.contains("gateway")
+            || label_lower.contains("dns")
+            || label_lower.contains("dhcp")
+            || label_lower.contains("wins")
+            || label_lower.contains("mask")
+            || label_lower.contains("prefix")
+            || label.contains("网关")
+            || label.contains("掩码")
+            || label.contains("前缀");
+        if !is_ip_field || is_excluded {
+            continue;
+        }
+        let candidate = value
+            .split('(')
+            .next()
+            .unwrap_or(value)
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        let candidate = candidate.split('%').next().unwrap_or(candidate);
+        if let Ok(ip) = candidate.parse::<IpAddr>() {
+            push_unique_lan_addr(&mut addrs, ip);
+        }
+    }
+    addrs
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_macos_ifconfig_addrs(text: &str) -> Vec<IpAddr> {
+    let mut addrs = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed
+            .strip_prefix("inet ")
+            .or_else(|| trimmed.strip_prefix("inet6 "))
+        else {
+            continue;
+        };
+        let Some(token) = rest.split_whitespace().next() else {
+            continue;
+        };
+        let token = token.split('%').next().unwrap_or(token);
+        if let Ok(ip) = token.parse::<IpAddr>() {
+            push_unique_lan_addr(&mut addrs, ip);
+        }
+    }
+    addrs
+}
+
+fn collect_lan_addrs_from_command(
+    program: &str,
+    args: &[&str],
+    parser: fn(&str) -> Vec<IpAddr>,
+) -> Vec<IpAddr> {
+    let Ok(output) = Command::new(program).args(args).output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    parser(&String::from_utf8_lossy(&output.stdout))
+}
+
 /// 收集本机局域网候选 IP（仅本地枚举，零公网探测/零 DNS，过滤公网与非 LAN 虚拟段）。
 #[must_use]
 pub fn detect_lan_addrs() -> Vec<IpAddr> {
     if let Ok(env_addrs) = std::env::var("GY_LAN_ADDRS") {
-        let parsed: Vec<IpAddr> = env_addrs
-            .split(',')
-            .filter_map(|part| part.trim().parse::<IpAddr>().ok())
-            .filter(is_allowed_lan_or_loopback)
-            .collect();
+        let parsed = parse_lan_addr_text(&env_addrs);
         if !parsed.is_empty() {
             return parsed;
         }
     }
     let mut addrs = Vec::new();
     #[cfg(target_os = "linux")]
-    if let Ok(output) = Command::new("hostname").arg("-I").output() {
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            for token in stdout.split_whitespace() {
-                if let Ok(ip) = token.parse::<IpAddr>() {
-                    if is_allowed_lan_or_loopback(&ip) && !addrs.contains(&ip) {
-                        addrs.push(ip);
-                    }
-                }
-            }
-        }
-    }
+    addrs.extend(collect_lan_addrs_from_command(
+        "hostname",
+        &["-I"],
+        parse_lan_addr_text,
+    ));
+    #[cfg(target_os = "windows")]
+    addrs.extend(collect_lan_addrs_from_command(
+        "ipconfig",
+        &[],
+        parse_windows_ipconfig_addrs,
+    ));
+    #[cfg(target_os = "macos")]
+    addrs.extend(collect_lan_addrs_from_command(
+        "ifconfig",
+        &[],
+        parse_macos_ifconfig_addrs,
+    ));
+    addrs.sort_unstable();
+    addrs.dedup();
     if !addrs.iter().any(IpAddr::is_loopback) {
         addrs.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
     }
     addrs
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use super::{parse_lan_addr_text, parse_macos_ifconfig_addrs, parse_windows_ipconfig_addrs};
+
+    #[test]
+    fn parses_platform_interface_output_and_filters_public_addresses() {
+        let parsed = parse_lan_addr_text(
+            "IPv4 Address. . . : 192.168.10.8\ninet6 fe80::1234%en0\ninet 8.8.8.8\ninet 192.168.10.8",
+        );
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed.contains(&IpAddr::V4(Ipv4Addr::new(192, 168, 10, 8))));
+        assert!(parsed.contains(&IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0x1234))));
+        assert!(!parsed.contains(&IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
+    }
+
+    #[test]
+    fn parses_windows_ipconfig_and_excludes_gateway_dns_and_public() {
+        let sample = "\
+Wireless LAN adapter Wi-Fi:\n\
+   Link-local IPv6 Address . . . . . : fe80::abcd%12(Preferred)\n\
+   IPv4 Address. . . . . . . . . . . : 192.168.10.8(Preferred)\n\
+   IPv4 地址 . . . . . . . . . . . . : 10.0.0.42(首选)\n\
+   Subnet Mask . . . . . . . . . . . : 255.255.255.0\n\
+   Default Gateway . . . . . . . . . : fe80::1%12\n\
+                                       192.168.10.1\n\
+   默认网关. . . . . . . . . . . . . : 10.0.0.1\n\
+   DNS Servers . . . . . . . . . . . : 192.168.10.2\n\
+   DHCP Server . . . . . . . . . . . : 192.168.10.3\n\
+   IPv4 Address. . . . . . . . . . . : 8.8.8.8\n";
+        let parsed = parse_windows_ipconfig_addrs(sample);
+        assert_eq!(
+            parsed,
+            vec![
+                IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0xabcd)),
+                IpAddr::V4(Ipv4Addr::new(192, 168, 10, 8)),
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 42)),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_macos_ifconfig_and_excludes_broadcast_and_public() {
+        let sample = "\
+en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n\
+\tinet6 fe80::1234%en0 prefixlen 64 scopeid 0x6\n\
+\tinet 192.168.10.8 netmask 0xffffff00 broadcast 192.168.10.255\n\
+\tinet 10.1.2.3 --> 10.1.2.1 netmask 0xffffffff\n\
+\tinet 8.8.8.8 netmask 0xffffff00 broadcast 8.8.8.255\n";
+        let parsed = parse_macos_ifconfig_addrs(sample);
+        assert_eq!(
+            parsed,
+            vec![
+                IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0x1234)),
+                IpAddr::V4(Ipv4Addr::new(192, 168, 10, 8)),
+                IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3)),
+            ]
+        );
+    }
 }

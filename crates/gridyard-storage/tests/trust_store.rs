@@ -470,6 +470,7 @@ async fn corrupted_trust_store_fails_closed_is_never_overwritten_and_only_explic
         );
         assert_eq!(fs::read(dir.path().join(&quarantined)).unwrap(), *bytes);
         assert_eq!(fs::read(&path).unwrap(), EMPTY_FILE);
+        #[cfg(unix)]
         assert_eq!(mode_of(&path), 0o600);
         assert!(handle.inspect().await.unwrap().is_empty());
         assert_eq!(handle.repair_after_backup().await.unwrap(), None);
@@ -587,6 +588,7 @@ async fn trust_store_rejects_symlink_without_following_or_modifying_target() {
         "symlink trust_pins.json must fail-closed, got {report:?}"
     );
     assert_eq!(storage.trust().inspect().await, Err(TrustError::Corrupted));
+    #[cfg(unix)]
     assert_eq!(
         mode_of(&target),
         0o644,

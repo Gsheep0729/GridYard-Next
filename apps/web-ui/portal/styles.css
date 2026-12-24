@@ -219,7 +219,7 @@ code {
 
 .gy-card-desc {
   margin: 0;
-  font-size: var(--gy-text-sm);
+  font-size: var(--gy-text-md);
   color: var(--gy-text-secondary);
 }
 

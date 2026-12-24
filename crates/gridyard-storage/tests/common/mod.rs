@@ -283,6 +283,7 @@ pub fn all_chat() -> ChatFilter {
     ChatFilter {
         peer_id: None,
         before_utc_ms: None,
+        before_msg_id: None,
         limit: 10_000,
     }
 }

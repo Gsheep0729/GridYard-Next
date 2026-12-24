@@ -62,9 +62,10 @@ async fn seed(tag: &str) -> Seeded {
     assert_eq!(drain.committed, 18);
     assert_eq!(drain.failed, 0);
     assert_eq!(drain.trust_pins, Some(3));
-    // 干净停机后没有副文件，信任库为 0600
+    // 干净停机后没有副文件；Unix 信任库为 0600，Windows 的 ACL 由平台负责。
     assert!(!dir.path().join(WAL).exists());
     assert!(!dir.path().join(SHM).exists());
+    #[cfg(unix)]
     assert_eq!(mode_of(&dir.path().join(PINS)), 0o600);
     let pins_sha = sha256_hex(&fs::read(dir.path().join(PINS)).unwrap());
     Seeded { dir, pins_sha }
@@ -113,6 +114,7 @@ fn assert_trust_untouched(dir: &Path, pins_sha: &str) {
         pins_sha,
         "trust_pins.json bytes changed"
     );
+    #[cfg(unix)]
     assert_eq!(mode_of(&path), 0o600);
     assert!(
         corrupt_files(dir)
@@ -540,6 +542,7 @@ async fn sidecars_left_by_an_interrupted_quarantine_are_isolated_before_the_rebu
     storage.shutdown();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn leftover_sidecars_that_cannot_be_isolated_fail_closed_and_are_never_deleted() {
     if is_root() {
@@ -613,10 +616,13 @@ async fn wal_and_shm_sidecars_are_owner_only_while_the_actor_is_alive() {
         .insert_chat_message(chat(0))
         .await
         .unwrap();
-    // WAL 里是尚未 checkpoint 的聊天记录：与主库同为 0600，不随进程 umask 放宽
-    assert_eq!(mode_of(&dir.path().join(DB)), 0o600);
-    assert_eq!(mode_of(&dir.path().join(WAL)), 0o600, "gridyard.db-wal");
-    assert_eq!(mode_of(&dir.path().join(SHM)), 0o600, "gridyard.db-shm");
+    // WAL 里是尚未 checkpoint 的聊天记录：Unix 与主库同为 0600，不随进程 umask 放宽。
+    #[cfg(unix)]
+    {
+        assert_eq!(mode_of(&dir.path().join(DB)), 0o600);
+        assert_eq!(mode_of(&dir.path().join(WAL)), 0o600, "gridyard.db-wal");
+        assert_eq!(mode_of(&dir.path().join(SHM)), 0o600, "gridyard.db-shm");
+    }
     storage.shutdown();
 }
 
@@ -776,5 +782,6 @@ async fn failed_isolation_is_fail_closed_while_trust_keeps_working() {
         sha256_hex(&fs::read(dir.join(PINS)).unwrap()),
         seeded.pins_sha
     );
+    #[cfg(unix)]
     assert_eq!(mode_of(&dir.join(PINS)), 0o600);
 }

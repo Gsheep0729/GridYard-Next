@@ -51,15 +51,17 @@ pub(crate) fn random_hex32() -> io::Result<String> {
 /// Unix 上目录 `fsync` 受支持，失败原样传播；Windows 不支持对目录句柄刷新缓冲区，视为尽力而为
 /// （[`gridyard_fs_atomic::publish_once`] 在每次改名后已自行做过目录落盘）。
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
-    let directory = File::open(dir)?;
     #[cfg(windows)]
     {
-        let _ = directory.sync_all();
+        // Windows does not support flushing a directory handle through the standard
+        // `File` API. Keep the documented best-effort boundary without attempting
+        // to open a directory as a regular file.
+        let _ = dir;
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        directory.sync_all()
+        File::open(dir)?.sync_all()
     }
 }
 

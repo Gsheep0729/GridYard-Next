@@ -14,7 +14,9 @@ mod ws_limits;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use common::{Lab, TestResult, address, connect_tls, mode, record_metric, request};
+#[cfg(unix)]
+use common::mode;
+use common::{Lab, TestResult, address, connect_tls, record_metric, request};
 use futures::StreamExt;
 use gridyard_web_portal::PortalEvent;
 use serde_json::json;
@@ -119,8 +121,11 @@ async fn certificate_sans_and_grouped_fingerprint_match_the_live_tls_identity() 
         assert_eq!(boot["fingerprint"], expected_fingerprint);
         assert_eq!(boot["first16"], &expected_fingerprint[..16]);
         assert_eq!(boot["last16"], &expected_fingerprint[48..]);
-        assert_eq!(mode(&lab.key_path())?, 0o600);
-        assert_eq!(mode(lab.key_path().parent().expect("key parent"))?, 0o700);
+        #[cfg(unix)]
+        {
+            assert_eq!(mode(&lab.key_path())?, 0o600);
+            assert_eq!(mode(lab.key_path().parent().expect("key parent"))?, 0o700);
+        }
         Ok(())
     }
     .await;
@@ -325,6 +330,7 @@ async fn private_key_is_exclusive_and_corrupt_key_or_directory_is_never_replaced
         fs::set_permissions(lab.key_path(), fs::Permissions::from_mode(0o644))?;
     }
     let reused = lab.start().await?;
+    #[cfg(unix)]
     assert_eq!(mode(&lab.key_path())?, 0o600);
     assert_eq!(fs::read(lab.key_path())?, original);
     reused.shutdown().await?;

@@ -33,7 +33,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, extract::State};
 use futures::StreamExt;
 use gridyard_fs_atomic::{
-    CompatJournal, PublishError, Trace, create_staging, publish_compat_journaled,
+    CompatJournal, PublishError, Trace, create_staging, publish_compat_journaled_cancellable,
     publish_with_avoidance,
 };
 use serde_json::json;
@@ -214,13 +214,38 @@ fn publish_error_code(error: &PublishError) -> &'static str {
 /// 仅当上传开始时捕获的代次仍当前时执行最终发布。
 ///
 /// - 默认 `compat_publish_mode == false`：严格走 [`publish_with_avoidance`]（fail-closed）；
-/// - 显式开启 `compat_publish_mode == true`：走 [`publish_compat_journaled`]（意图日志在
-///   `app_data_dir/compat-publish.journal`；非原子可见，崩溃遗留须告警）。
-///
-/// 发布调用与 Actor 的代次更新由 [`GenerationWatch`] 的同一闸门串行化；吊销先取得闸门时，
-/// 本函数不调用文件发布原语，未发布的 `.part` 由 `Part::drop` 清理。
+/// - 显式开启 `compat_publish_mode == true`：走 [`publish_compat_journaled_cancellable`]（意图日志在
+///   `app_data_dir/compat-publish.journal`；非原子可见，崩溃遗留须告警）。长文件分块复制在
+///   [`GenerationWatch`] 闸门之外执行，仅最终 `(4)` 删除 `.part`、`(5)` `sync_dir` 与清除意图
+///   记录持短闸门，避免大文件/慢盘阻塞吊销、PIN 锁定、HTTP 到期与停机。
 #[allow(clippy::too_many_arguments)]
 fn publish_part_if_current(
+    generation_watch: &GenerationWatch,
+    domain: crate::auth::SessionDomain,
+    expected_generation: u64,
+    part: Part,
+    receive_dir: &std::path::Path,
+    app_data_dir: &std::path::Path,
+    compat_publish_mode: bool,
+    name: &str,
+    check_cancelled: impl FnMut() -> Result<(), PublishError>,
+) -> Result<Option<(PathBuf, bool)>, PublishError> {
+    publish_part_if_current_with_hook(
+        generation_watch,
+        domain,
+        expected_generation,
+        part,
+        receive_dir,
+        app_data_dir,
+        compat_publish_mode,
+        name,
+        check_cancelled,
+        || {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_part_if_current_with_hook(
     generation_watch: &GenerationWatch,
     domain: crate::auth::SessionDomain,
     expected_generation: u64,
@@ -229,35 +254,94 @@ fn publish_part_if_current(
     app_data_dir: &std::path::Path,
     compat_publish_mode: bool,
     name: &str,
-    check_cancelled: impl FnOnce() -> Result<(), PublishError>,
+    mut check_cancelled: impl FnMut() -> Result<(), PublishError>,
+    mut on_compat_poll: impl FnMut(),
 ) -> Result<Option<(PathBuf, bool)>, PublishError> {
-    let update = generation_watch.synchronize_blocking();
-    let result = update
-        .publish_if_current(domain, expected_generation, || {
-            // 取锁可能等待正在进行的吊销；停机/监听关闭须在取得闸门后再次复核。
-            check_cancelled()?;
-            if !compat_publish_mode {
+    if !compat_publish_mode {
+        let update = generation_watch.synchronize_blocking();
+        let result = update
+            .publish_if_current(domain, expected_generation, || {
+                // 取锁可能等待正在进行的吊销；停机/监听关闭须在取得闸门后再次复核。
+                check_cancelled()?;
                 let path =
                     publish_with_avoidance(&part.path, receive_dir, name, &mut Trace::default())?;
-                return Ok((path, false));
+                Ok((path, false))
+            })
+            .transpose();
+        return match result {
+            Ok(Some(outcome)) => {
+                part.published();
+                Ok(Some(outcome))
             }
-            let journal = CompatJournal::open(app_data_dir)?;
-            let path = publish_compat_journaled(&journal, &part.path, receive_dir, name)?;
-            Ok((path, true))
-        })
-        .transpose();
+            Ok(None) => Ok(None),
+            Err(error @ PublishError::PublishedButSourceRetained(_)) => {
+                part.owned = false;
+                Err(error)
+            }
+            Err(error) => Err(error),
+        };
+    }
+
+    // 兼容发布长复制在全局代次闸门外执行，让吊销 / PIN 锁定 / 到期 / 停机立即推进代次。
+    check_cancelled()?;
+    if !generation_watch.is_current(domain, expected_generation) {
+        return Ok(None);
+    }
+    let journal = CompatJournal::open(app_data_dir)?;
+    let check_cancelled = std::cell::RefCell::new(check_cancelled);
+    let cancel_error: std::cell::RefCell<Option<PublishError>> = std::cell::RefCell::new(None);
+    let mut entered_commit = false;
+    let result = publish_compat_journaled_cancellable(
+        &journal,
+        &part.path,
+        receive_dir,
+        name,
+        || {
+            on_compat_poll();
+            if let Err(error) = (check_cancelled.borrow_mut())() {
+                *cancel_error.borrow_mut() = Some(error);
+                return true;
+            }
+            !generation_watch.is_current(domain, expected_generation)
+        },
+        |commit| {
+            let update = generation_watch.synchronize_blocking();
+            update
+                .publish_if_current(domain, expected_generation, || {
+                    if let Err(error) = (check_cancelled.borrow_mut())() {
+                        *cancel_error.borrow_mut() = Some(error);
+                        return None;
+                    }
+                    entered_commit = true;
+                    Some(commit())
+                })
+                .flatten()
+        },
+    );
     match result {
-        Ok(Some((path, used_compat))) => {
+        Ok(Some(path)) => {
             part.published();
-            Ok(Some((path, used_compat)))
+            Ok(Some((path, true)))
         }
-        Ok(None) => Ok(None),
+        Ok(None) => {
+            if let Some(error) = cancel_error.into_inner() {
+                Err(error)
+            } else {
+                Ok(None)
+            }
+        }
         Err(error @ PublishError::PublishedButSourceRetained(_)) => {
             // 目标已完整发布但源 .part 保留，按契约不删除源 .part，交由上层显式上报。
             part.owned = false;
             Err(error)
         }
-        Err(error) => Err(error),
+        Err(error) => {
+            if entered_commit {
+                // 已进入不可回退的提交阶段（源 .part 可能已删除或刻意保留待核查），不在 Drop 再次 unlink。
+                part.owned = false;
+            }
+            Err(error)
+        }
     }
 }
 
@@ -419,7 +503,6 @@ async fn stream_to_disk(
             header::CONNECTION,
             header::HeaderValue::from_static("close"),
         );
-        part.remove();
         return Err(UploadFailure {
             response,
             event_code: Some("PortalSessionExpired"),
@@ -744,6 +827,7 @@ mod tests {
         let watch = Arc::new(GenerationWatch::new(3, 9));
         let tracker = TaskTracker::new();
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let mut entered_tx = Some(entered_tx);
         let (continue_tx, continue_rx) = std::sync::mpsc::channel();
         let publishing_watch = Arc::clone(&watch);
         let receive_dir = dir.path().to_owned();
@@ -758,7 +842,9 @@ mod tests {
                 false,
                 "final.bin",
                 move || {
-                    entered_tx.send(()).expect("enter final publish window");
+                    if let Some(tx) = entered_tx.take() {
+                        tx.send(()).expect("enter final publish window");
+                    }
                     continue_rx
                         .recv_timeout(Duration::from_secs(2))
                         .expect("release final publish window");
@@ -918,5 +1004,183 @@ mod tests {
                 .join(gridyard_fs_atomic::compat_journal::JOURNAL_FILE_NAME)
                 .exists()
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn compat_copy_does_not_hold_generation_gate_and_cancels_on_revocation_or_expiry() {
+        for domain in [SessionDomain::Secure, SessionDomain::Compat] {
+            let dir = crate::testutil::TempDir::new("compat-gate-free");
+            let app_dir = dir.path().join("app");
+            let recv_dir = dir.path().join("recv");
+            std::fs::create_dir_all(&app_dir).expect("app");
+            std::fs::create_dir_all(&recv_dir).expect("recv");
+
+            let (path, mut file) = create_staging(&recv_dir, "slow.bin").expect("staging");
+            file.write_all(&vec![
+                0x5a_u8;
+                gridyard_fs_atomic::COMPAT_COPY_CHUNK_BYTES * 2 + 64
+            ])
+            .expect("write");
+            file.sync_all().expect("sync");
+            drop(file);
+            let part = Part {
+                file: None,
+                path: path.clone(),
+                owned: true,
+            };
+            let watch = Arc::new(GenerationWatch::new(3, 9));
+            let expected = match domain {
+                SessionDomain::Secure => 3,
+                SessionDomain::Compat => 9,
+            };
+            let tracker = TaskTracker::new();
+            let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+            let mut entered_tx = Some(entered_tx);
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let mut polls = 0_usize;
+            let publishing_watch = Arc::clone(&watch);
+            let publish_recv = recv_dir.clone();
+            let publish_app = app_dir.clone();
+            let publisher = tracker.spawn_blocking(move || {
+                publish_part_if_current_with_hook(
+                    &publishing_watch,
+                    domain,
+                    expected,
+                    part,
+                    &publish_recv,
+                    &publish_app,
+                    true,
+                    "slow.bin",
+                    || Ok(()),
+                    move || {
+                        polls += 1;
+                        if polls == 4 {
+                            if let Some(tx) = entered_tx.take() {
+                                tx.send(()).expect("signal mid-copy");
+                            }
+                            release_rx
+                                .recv_timeout(Duration::from_secs(2))
+                                .expect("release mid-copy");
+                        }
+                    },
+                )
+            });
+
+            tokio::time::timeout(Duration::from_secs(1), entered_rx)
+                .await
+                .expect("copy reached chunk boundary")
+                .expect("signal received");
+
+            // 模拟吊销 / PIN 锁定（Secure）或 HTTP 兼容档到期（Compat）：必须立即拿到闸门。
+            let started = Instant::now();
+            let update = tokio::time::timeout(Duration::from_millis(200), watch.synchronize())
+                .await
+                .expect("compat copy must NOT block generation gate");
+            update.push(domain, expected + 1);
+            drop(update);
+            assert!(started.elapsed() < Duration::from_millis(200));
+
+            release_tx.send(()).expect("resume copy");
+            let outcome = tokio::time::timeout(Duration::from_secs(1), publisher)
+                .await
+                .expect("publisher cancels promptly")
+                .expect("join publish task")
+                .expect("stale generation returns Ok(None)");
+            assert!(outcome.is_none());
+            assert!(!recv_dir.join("slow.bin").exists());
+            assert!(!path.exists(), "Part::drop must clean up .part");
+            let journal = CompatJournal::open(&app_dir).expect("journal");
+            assert!(journal.scan_interrupted().expect("scan").is_empty());
+            tracker.close();
+            tracker.wait().await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn compat_copy_cancels_promptly_on_shutdown_without_publishing() {
+        let dir = crate::testutil::TempDir::new("compat-shutdown");
+        let app_dir = dir.path().join("app");
+        let recv_dir = dir.path().join("recv");
+        std::fs::create_dir_all(&app_dir).expect("app");
+        std::fs::create_dir_all(&recv_dir).expect("recv");
+
+        let (path, mut file) = create_staging(&recv_dir, "stop.bin").expect("staging");
+        file.write_all(&vec![
+            0x33_u8;
+            gridyard_fs_atomic::COMPAT_COPY_CHUNK_BYTES * 2 + 16
+        ])
+        .expect("write");
+        file.sync_all().expect("sync");
+        drop(file);
+        let part = Part {
+            file: None,
+            path: path.clone(),
+            owned: true,
+        };
+        let watch = Arc::new(GenerationWatch::new(1, 1));
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let copy_shutdown = shutdown.clone();
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let mut entered_tx = Some(entered_tx);
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let mut polls = 0_usize;
+        let tracker = TaskTracker::new();
+        let publishing_watch = Arc::clone(&watch);
+        let publish_recv = recv_dir.clone();
+        let publish_app = app_dir.clone();
+        let publisher = tracker.spawn_blocking(move || {
+            publish_part_if_current_with_hook(
+                &publishing_watch,
+                SessionDomain::Secure,
+                1,
+                part,
+                &publish_recv,
+                &publish_app,
+                true,
+                "stop.bin",
+                || {
+                    if copy_shutdown.is_cancelled() {
+                        Err(PublishError::Io(io::Error::other("shutdown")))
+                    } else {
+                        Ok(())
+                    }
+                },
+                move || {
+                    polls += 1;
+                    if polls == 4 {
+                        if let Some(tx) = entered_tx.take() {
+                            tx.send(()).expect("signal mid-copy");
+                        }
+                        release_rx
+                            .recv_timeout(Duration::from_secs(2))
+                            .expect("release mid-copy");
+                    }
+                },
+            )
+        });
+
+        tokio::time::timeout(Duration::from_secs(1), entered_rx)
+            .await
+            .expect("copy reached chunk boundary")
+            .expect("signal received");
+        let started = Instant::now();
+        shutdown.cancel();
+        let update = tokio::time::timeout(Duration::from_millis(200), watch.synchronize())
+            .await
+            .expect("shutdown path must acquire gate promptly");
+        drop(update);
+        release_tx.send(()).expect("resume copy");
+        let result = tokio::time::timeout(Duration::from_secs(1), publisher)
+            .await
+            .expect("publisher stops promptly")
+            .expect("join publish task");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(matches!(result, Err(PublishError::Io(_))));
+        assert!(!recv_dir.join("stop.bin").exists());
+        assert!(!path.exists());
+        let journal = CompatJournal::open(&app_dir).expect("journal");
+        assert!(journal.scan_interrupted().expect("scan").is_empty());
+        tracker.close();
+        tracker.wait().await;
     }
 }

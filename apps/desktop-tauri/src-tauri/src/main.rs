@@ -22,7 +22,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gridyard_core::{CoreCommand, CoreConfig, CoreRuntime, WebPortalSettings};
 use gridyard_net::config::ListenConfig;
@@ -101,14 +101,57 @@ fn initiate_graceful_shutdown(app: &AppHandle, exit_code: i32) {
     let app_handle = app.clone();
     let rt_handle = state.rt_handle.clone();
     rt_handle.spawn(async move {
-        let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
-            let _ = core.command(CoreCommand::Shutdown).await;
-            let mut slot = runtime_task.lock().await;
-            if let Some(handle) = slot.take() {
-                let _ = handle.await;
+        let shutdown_started = Instant::now();
+        let shutdown_deadline = shutdown_started + SHUTDOWN_TIMEOUT;
+        let mut shutdown_ok = false;
+        let mut runtime_joined = false;
+        let mut runtime_handle = runtime_task.lock().await.take();
+        let remaining = shutdown_deadline.saturating_duration_since(Instant::now());
+        let shutdown_result = tokio::time::timeout(remaining, async {
+            core.command(CoreCommand::Shutdown)
+                .await
+                .map_err(|error| error.to_string())?;
+            let Some(handle) = runtime_handle.as_mut() else {
+                return Err("core runtime task missing".to_owned());
+            };
+            let result = handle.await;
+            runtime_joined = true;
+            match result {
+                Ok(Ok(_report)) => Ok(()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(format!("core runtime join failed: {error}")),
             }
         })
         .await;
+        match shutdown_result {
+            Ok(Ok(())) => shutdown_ok = true,
+            Ok(Err(error)) => {
+                tracing::error!(target: "gridyard_desktop", error = %error, "core shutdown failed");
+            }
+            Err(_) => {
+                tracing::error!(
+                    target: "gridyard_desktop",
+                    elapsed_ms = shutdown_started.elapsed().as_millis() as u64,
+                    "core shutdown exceeded its deadline"
+                );
+            }
+        }
+        if !runtime_joined {
+            if let Some(handle) = runtime_handle.as_mut() {
+                handle.abort();
+            }
+            if let Some(handle) = runtime_handle {
+                match handle.await {
+                    Ok(Ok(_report)) => {}
+                    Ok(Err(error)) => {
+                        tracing::error!(target: "gridyard_desktop", error = %error, "core runtime exited with error");
+                    }
+                    Err(error) => {
+                        tracing::warn!(target: "gridyard_desktop", error = %error, "core runtime aborted during shutdown");
+                    }
+                }
+            }
+        }
         let listener = activate_listener
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -130,7 +173,7 @@ fn initiate_graceful_shutdown(app: &AppHandle, exit_code: i32) {
                 let _ = handle.await;
             }
         }
-        app_handle.exit(exit_code);
+        app_handle.exit(if shutdown_ok { exit_code } else { 1 });
     });
 }
 
@@ -167,6 +210,12 @@ fn main() -> ExitCode {
     let receive_dir = resolve_receive_dir(&app_data_dir);
     let device_name = resolve_device_name();
     let lan_addrs = detect_lan_addrs();
+    if lan_addrs.iter().all(std::net::IpAddr::is_loopback) {
+        tracing::warn!(
+            target: "gridyard_desktop",
+            "no non-loopback LAN address detected; web portal is loopback-only unless GY_LAN_ADDRS is set"
+        );
+    }
 
     let portal_port: u16 = std::env::var("GY_PORTAL_PORT")
         .ok()
@@ -219,7 +268,12 @@ fn main() -> ExitCode {
     let (runtime, core_handle, mut core_events) = match started {
         Ok(tuple) => tuple,
         Err(err) if err.code == ErrorCode::AnotherInstanceRunning => {
-            let _ = notify_existing_instance(&app_data_dir);
+            if !notify_existing_instance(&app_data_dir) {
+                tracing::warn!(
+                    target: "gridyard_desktop",
+                    "another instance is running, but activation notification failed"
+                );
+            }
             return ExitCode::SUCCESS;
         }
         Err(err) => {
@@ -236,9 +290,9 @@ fn main() -> ExitCode {
     let locked_until_ms = Arc::new(Mutex::new(None::<u64>));
     let event_lock_state = Arc::clone(&locked_until_ms);
 
-    let runtime_task = Arc::new(Mutex::new(Some(rt.spawn(async move {
-        let _ = runtime.run().await;
-    }))));
+    let runtime_task = Arc::new(Mutex::new(Some(
+        rt.spawn(async move { runtime.run().await }),
+    )));
 
     let rt_handle = rt.handle().clone();
     let activate_slot = Arc::new(std::sync::Mutex::new(None::<ActivateListener>));
@@ -273,7 +327,6 @@ fn main() -> ExitCode {
             ipc::core_command,
             ipc::host_env,
             ipc::portal_snapshot,
-            ipc::set_compat_publish_mode,
             ipc::export_backup_summary,
             ipc::pick_files,
             ipc::pick_directory,
@@ -374,13 +427,7 @@ fn main() -> ExitCode {
         Ok(app) => app,
         Err(err) => {
             tracing::error!(target: "gridyard_desktop", error = %err, "failed to build Tauri app");
-            rt.block_on(async {
-                let _ = tokio::time::timeout(
-                    SHUTDOWN_TIMEOUT,
-                    core_handle_shutdown(runtime_task, &core_for_signals),
-                )
-                .await;
-            });
+            rt.block_on(core_handle_shutdown(runtime_task, &core_for_signals));
             return ExitCode::FAILURE;
         }
     };
@@ -400,9 +447,20 @@ fn main() -> ExitCode {
 }
 
 async fn core_handle_shutdown(slot: CoreRuntimeSlot, core: &gridyard_core::CoreHandle) {
-    let _ = core.command(CoreCommand::Shutdown).await;
-    let mut guard = slot.lock().await;
-    if let Some(handle) = guard.take() {
+    let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if tokio::time::timeout(remaining, core.command(CoreCommand::Shutdown))
+        .await
+        .is_err()
+    {
+        tracing::error!(target: "gridyard_desktop", "core shutdown command exceeded its deadline");
+    }
+    let Some(mut handle) = slot.lock().await.take() else {
+        return;
+    };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if tokio::time::timeout(remaining, &mut handle).await.is_err() {
+        handle.abort();
         let _ = handle.await;
     }
 }

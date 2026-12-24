@@ -61,11 +61,12 @@ pub(crate) fn spawn_sender(ctx: Arc<NodeCtx>, mut args: SenderArgs) {
             }
         }
         args.port.detach().await;
-        let _ = ctx.hub_tx.try_send(HubMsg::TransferClosed {
+        ctx.hub(HubMsg::TransferClosed {
             session_id,
             generation,
             terminal,
-        });
+        })
+        .await;
     });
 }
 

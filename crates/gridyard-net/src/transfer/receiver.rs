@@ -31,7 +31,7 @@ use crate::error::NetError;
 use crate::node::NodeCtx;
 use crate::session::{TransferInbound, TransferPort};
 use crate::transfer::meta::{
-    self, DEFAULT_TTL_MS, MetaKey, PartMeta, StagedEntry, create_empty_dir,
+    self, DEFAULT_TTL_MS, MetaKey, PartMeta, StagedEntry, StagingLease, create_empty_dir,
     publish_entry_with_mode, random_hex32, reopen_part, sync_dir, verify_prefix, write_snapshot,
 };
 use crate::transfer::{OFFER_TIMEOUT, SNAPSHOT_EVERY_CHUNKS};
@@ -95,6 +95,7 @@ struct Receiver {
     dest_dir: Option<PathBuf>,
     plan: HashMap<u32, Planned>,
     current: Option<ActiveFile>,
+    lease: Option<StagingLease>,
     queued: VecDeque<TransferInbound>,
 }
 
@@ -114,9 +115,11 @@ pub(crate) fn spawn_receiver(
             dest_dir: None,
             plan: HashMap::new(),
             current: None,
+            lease: None,
             queued: VecDeque::new(),
         };
         receiver.run(saved).await;
+        receiver.lease = None;
         receiver.port.detach().await;
     });
 }
@@ -230,7 +233,19 @@ impl Receiver {
                 return;
             }
         };
-        self.reserve_quota(&plan).await;
+        if let Err(error) = self.reserve_quota(&plan).await {
+            let _ = self
+                .send(ControlFrame::TransferRsp(TransferRsp {
+                    session_id: self.session_id(),
+                    transfer_generation: self.generation(),
+                    accepted: false,
+                    error_code: Some(error.code),
+                    reason: Some(error.detail),
+                    resume_offsets: Vec::new(),
+                }))
+                .await;
+            return;
+        }
         // 本地接收确认：未回执前接收目录零 .part。
         let (reply_tx, reply_rx) = oneshot::channel();
         self.ctx
@@ -505,28 +520,23 @@ impl Receiver {
         self.ctx.staging.delete_entries(vec![victim]).await;
     }
 
-    async fn reserve_quota(&self, plan: &HashMap<u32, Planned>) {
-        let incoming: u64 = self
-            .request
-            .files
-            .iter()
-            .map(|file| {
-                let done = match plan.get(&file.index) {
-                    Some(Planned::Saved) => file.size,
-                    Some(Planned::Resume { offset }) => (*offset).min(file.size),
-                    _ => 0,
-                };
-                file.size - done
-            })
-            .sum();
-        let keep: Vec<MetaKey> = self
-            .request
-            .files
-            .iter()
-            .map(|file| self.key_of(file.index))
-            .collect();
-        let victims = self.ctx.staging.reserve(&keep, incoming, now_ms()).await;
+    async fn reserve_quota(&mut self, plan: &HashMap<u32, Planned>) -> Result<(), NetError> {
+        let mut ceilings: HashMap<MetaKey, u64> = HashMap::new();
+        let mut keep: Vec<MetaKey> = Vec::with_capacity(self.request.files.len());
+        for file in &self.request.files {
+            let key = self.key_of(file.index);
+            keep.push(key);
+            if !matches!(plan.get(&file.index), Some(Planned::Saved)) {
+                ceilings.insert(key, file.size);
+            }
+        }
+        let (lease, victims) =
+            self.ctx
+                .staging
+                .reserve_lease(self.session_id(), &keep, ceilings, now_ms())?;
+        self.lease = Some(lease);
         self.ctx.staging.delete_entries(victims).await;
+        Ok(())
     }
 
     async fn entry_loop(&mut self) {
@@ -653,45 +663,20 @@ impl Receiver {
                     .ctx
                     .tracker
                     .blocking(move || -> Result<(ActiveFile, PathBuf), NetError> {
-                        let parent = ensure_safe_parent(&dest_dir, &relative_parent)?;
-                        let (part_path, handle) =
-                            gridyard_fs_atomic::create_staging(&parent, &desired)
-                                .map_err(|_| NetError::io("staging_create_failed"))?;
-                        let meta_id =
-                            random_hex32().map_err(|_| NetError::io("rng_unavailable"))?;
-                        let meta = PartMeta {
-                            version: 1,
+                        prepare_fresh_entry(
+                            &dest_dir,
+                            &relative_parent,
+                            &desired,
+                            &meta_dir,
                             session_id,
                             manifest_id,
-                            file_index: index,
-                            file_size: size,
-                            chunk_size,
-                            blake3_root,
-                            meta_id: meta_id.clone(),
-                            part_path: part_path.to_string_lossy().into_owned(),
-                            verified_offset: 0,
-                            chunk_hashes: Vec::new(),
-                            created_at_ms: now_ms(),
-                            updated_at_ms: now_ms(),
-                        };
-                        let meta_path = write_snapshot(&meta_dir, &meta, 1, None)
-                            .map_err(|_| NetError::io("meta_snapshot_failed"))?;
-                        let active = ActiveFile {
                             index,
-                            rel_path: requested_rel_path,
+                            requested_rel_path,
                             size,
                             chunk_size,
                             blake3_root,
-                            part_path,
-                            file: Some(handle),
-                            written: 0,
-                            hashes: Vec::new(),
-                            meta_id,
-                            seq: 1,
-                            meta_path: Some(meta_path),
                             key,
-                        };
-                        Ok((active, parent.clone()))
+                        )
                     })
                     .await;
                 match prepared {
@@ -837,6 +822,16 @@ impl Receiver {
     }
 
     async fn on_chunk(&mut self, header: DataChunkHeader, plaintext: Vec<u8>) -> Flow {
+        let len = u64::try_from(plaintext.len()).unwrap_or(u64::MAX);
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|active| active.written.saturating_add(len) > active.size)
+        {
+            return self
+                .fail(ErrorCode::ProtocolViolation, "chunk_exceeds_file_size")
+                .await;
+        }
         let handle = match self.current.as_mut().and_then(|active| active.file.take()) {
             Some(handle) => handle,
             None if self.current.is_some() => {
@@ -844,7 +839,6 @@ impl Receiver {
             }
             None => return Flow::Continue,
         };
-        let len = u64::try_from(plaintext.len()).unwrap_or(u64::MAX);
         let written = self
             .ctx
             .tracker
@@ -1027,6 +1021,9 @@ impl Receiver {
                     })
                     .await;
                 self.ctx.staging.remove(&key).await;
+                if let Some(lease) = &self.lease {
+                    lease.release_key(&key);
+                }
                 self.emit(TransferUpdate::ItemSaved {
                     session_id: self.session_id(),
                     file_index: index,
@@ -1047,6 +1044,9 @@ impl Receiver {
             Err(code) => {
                 let source_retained = code.code == ErrorCode::PublishedButSourceRetained;
                 self.ctx.staging.remove(&key).await;
+                if let Some(lease) = &self.lease {
+                    lease.release_key(&key);
+                }
                 if !source_retained {
                     // 发布失败：仅清当前条目，已发布条目保留。
                     // PublishedButSourceRetained 表示目标已写入成功但源 .part 未能移除，按契约不删源 .part。
@@ -1208,6 +1208,9 @@ impl Receiver {
 
     async fn discard_active(&self, active: ActiveFile) {
         self.ctx.staging.remove(&active.key).await;
+        if let Some(lease) = &self.lease {
+            lease.release_key(&active.key);
+        }
         self.ctx
             .staging
             .delete_entries(vec![StagedEntry {
@@ -1290,12 +1293,108 @@ impl Receiver {
     }
 }
 
+/// 保护尚未登记进 `StagingStore` 的新建 `.part` 与首份快照：任一步失败或被取消时立即清理。
+struct UnregisteredPartGuard {
+    file: Option<File>,
+    part_path: Option<PathBuf>,
+    meta_path: Option<PathBuf>,
+}
+
+impl UnregisteredPartGuard {
+    fn take_file(&mut self) -> Option<File> {
+        self.file.take()
+    }
+
+    fn disarm(&mut self) {
+        self.part_path = None;
+        self.meta_path = None;
+    }
+}
+
+impl Drop for UnregisteredPartGuard {
+    fn drop(&mut self) {
+        drop(self.file.take());
+        if let Some(part_path) = self.part_path.take() {
+            let _ = fs::remove_file(part_path);
+        }
+        if let Some(meta_path) = self.meta_path.take() {
+            let _ = fs::remove_file(meta_path);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_fresh_entry(
+    dest_dir: &Path,
+    relative_parent: &Path,
+    desired: &str,
+    meta_dir: &Path,
+    session_id: SessionId,
+    manifest_id: Hex64,
+    index: u32,
+    requested_rel_path: String,
+    size: u64,
+    chunk_size: u32,
+    blake3_root: Hex64,
+    key: MetaKey,
+) -> Result<(ActiveFile, PathBuf), NetError> {
+    let parent = ensure_safe_parent(dest_dir, relative_parent)?;
+    let (part_path, handle) = gridyard_fs_atomic::create_staging(&parent, desired)
+        .map_err(|_| NetError::io("staging_create_failed"))?;
+    let mut guard = UnregisteredPartGuard {
+        file: Some(handle),
+        part_path: Some(part_path.clone()),
+        meta_path: None,
+    };
+    let meta_id = random_hex32().map_err(|_| NetError::io("rng_unavailable"))?;
+    let meta = PartMeta {
+        version: 1,
+        session_id,
+        manifest_id,
+        file_index: index,
+        file_size: size,
+        chunk_size,
+        blake3_root,
+        meta_id: meta_id.clone(),
+        part_path: part_path.to_string_lossy().into_owned(),
+        verified_offset: 0,
+        chunk_hashes: Vec::new(),
+        created_at_ms: now_ms(),
+        updated_at_ms: now_ms(),
+    };
+    let meta_path = write_snapshot(meta_dir, &meta, 1, None)
+        .map_err(|_| NetError::io("meta_snapshot_failed"))?;
+    guard.meta_path = Some(meta_path.clone());
+    let file = guard.take_file();
+    guard.disarm();
+    let active = ActiveFile {
+        index,
+        rel_path: requested_rel_path,
+        size,
+        chunk_size,
+        blake3_root,
+        part_path,
+        file,
+        written: 0,
+        hashes: Vec::new(),
+        meta_id,
+        seq: 1,
+        meta_path: Some(meta_path),
+        key,
+    };
+    Ok((active, parent))
+}
+
 #[cfg(test)]
 mod write_error_tests {
     use std::collections::{HashMap, HashSet};
+    use std::fs;
+    use std::path::Path;
 
-    use super::{Planned, io_code, plan_empty_dirs};
+    use super::{Planned, io_code, plan_empty_dirs, prepare_fresh_entry};
+    use crate::transfer::meta::random_hex32;
     use gridyard_proto::error_code::ErrorCode;
+    use gridyard_proto::json_scalar::{Hex64, SessionId};
 
     #[test]
     fn saved_empty_directories_remain_saved_in_resume_plan() {
@@ -1317,5 +1416,44 @@ mod write_error_tests {
             io_code(&std::io::Error::from(std::io::ErrorKind::WriteZero)),
             ErrorCode::DiskFull
         );
+    }
+
+    #[test]
+    fn fresh_part_cleanup_guard_removes_part_when_snapshot_fails() {
+        let root = std::env::temp_dir().join(format!(
+            "gridyard-receiver-fresh-cleanup-{}-{}",
+            std::process::id(),
+            random_hex32().unwrap()
+        ));
+        let dest = root.join("dest");
+        fs::create_dir_all(&dest).unwrap();
+        // 把 meta_dir 做成普通文件，使 write_snapshot 确定性失败。
+        let bad_meta_dir = root.join("not-a-dir");
+        fs::write(&bad_meta_dir, b"blocker").unwrap();
+        let sid = SessionId::from_bytes([9; 16]);
+        let mid = Hex64::from_bytes([8; 32]);
+        let err = prepare_fresh_entry(
+            &dest,
+            Path::new(""),
+            "payload.bin",
+            &bad_meta_dir,
+            sid,
+            mid,
+            0,
+            "payload.bin".to_owned(),
+            1024,
+            4096,
+            Hex64::from_bytes([7; 32]),
+            (sid, mid, 0),
+        )
+        .err()
+        .expect("snapshot write failure must fail preparation");
+        assert_eq!(err.detail, "meta_snapshot_failed");
+        let dest_entries: Vec<_> = fs::read_dir(&dest).unwrap().collect();
+        assert!(
+            dest_entries.is_empty(),
+            "failed initial snapshot must leave zero unregistered .part files"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

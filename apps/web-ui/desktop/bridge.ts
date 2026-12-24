@@ -225,7 +225,7 @@ export async function subscribeEvents(
     if (parsed.success) {
       onEvent(parsed.data);
     } else {
-      onInvalidPayload?.("后端事件未通过契约校验，已安全丢弃");
+      onInvalidPayload?.("后端事件未通过契约校验，已丢弃");
     }
   });
 }

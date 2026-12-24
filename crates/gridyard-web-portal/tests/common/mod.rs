@@ -288,17 +288,10 @@ pub async fn raw_request(
     .await?
 }
 
+#[cfg(unix)]
 pub fn mode(path: &Path) -> io::Result<u32> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        Ok(fs::metadata(path)?.permissions().mode() & 0o777)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Err(io::Error::other("Unix permission bits unavailable"))
-    }
+    use std::os::unix::fs::PermissionsExt;
+    Ok(fs::metadata(path)?.permissions().mode() & 0o777)
 }
 
 pub fn record_metric(name: &str, value: &Value) -> TestResult {

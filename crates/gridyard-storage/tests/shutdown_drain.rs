@@ -28,6 +28,7 @@ fn peer_id(index: u32) -> String {
     format!("{index:064x}")
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn five_hundred_fifo_commands_are_fully_drained_on_immediate_shutdown_without_orphan_threads()
 {

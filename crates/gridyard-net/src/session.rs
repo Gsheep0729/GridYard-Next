@@ -874,11 +874,13 @@ impl Link {
         self.expecting_data.clear();
         // 未决聊天回执：丢弃 oneshot 发送端 → 等待方得到 Err → ChatStatus(Err)。
         self.chat_pending.clear();
-        let _ = self.ctx.hub_tx.try_send(HubMsg::LinkClosed {
-            link_id: self.link_id,
-            peer_id: self.peer_id,
-            error: self.close_error.clone(),
-        });
+        self.ctx
+            .hub(HubMsg::LinkClosed {
+                link_id: self.link_id,
+                peer_id: self.peer_id,
+                error: self.close_error.clone(),
+            })
+            .await;
     }
 }
 
@@ -1758,7 +1760,8 @@ impl Link {
     ) -> Result<(), NetError> {
         let session_id = request.session_id;
         let generation = request.transfer_generation;
-        let manifest = request.validate_manifest().ok().map(|()| request.core());
+        let manifest_validation = request.validate_manifest();
+        let manifest = manifest_validation.as_ref().ok().map(|()| request.core());
         {
             let mut peers = self.ctx.transfer_peers.lock().await;
             if peers
@@ -1795,8 +1798,30 @@ impl Link {
                 return Ok(());
             }
         };
-        self.emit_transition(&session_id, &applied, None).await;
+        let manifest_error = manifest_validation
+            .err()
+            .map(|err| NetError::from_proto(&err));
+        self.emit_transition(&session_id, &applied, manifest_error.clone())
+            .await;
         self.apply_gating(&session_id, applied.to);
+        if applied.to == gridyard_proto::state_machine::TransferState::Rejected
+            || manifest_error.is_some()
+        {
+            let net = manifest_error.unwrap_or_else(|| NetError::violation("transfer_rejected"));
+            let _ = self
+                .write_control(&ControlFrame::TransferRsp(
+                    gridyard_proto::control::TransferRsp {
+                        session_id,
+                        transfer_generation: generation,
+                        accepted: false,
+                        error_code: Some(net.code),
+                        reason: Some(net.detail),
+                        resume_offsets: Vec::new(),
+                    },
+                ))
+                .await;
+            return Ok(());
+        }
         let (sink, inbound) = mpsc::channel(TRANSFER_QUEUE);
         self.transfers
             .insert(session_id, TransferRoute { sink, generation });

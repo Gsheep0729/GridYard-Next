@@ -320,7 +320,15 @@ fn registry_drops_stale_and_terminal_frames_without_revival() {
     assert_eq!(reg.active_generation(&s), Some(5));
     assert_eq!(reg.state(&s), active);
     assert_eq!(reg.rejected_non_monotonic_opens(), 3);
-    // 更高代次重开（续传）被接受。
+    // 在途会话不允许以更高代次重建：必须先进入 Interrupted，保留原状态与进度。
+    assert_eq!(
+        code_of(&reg.open_transfer(&s, 6, Some(&m)).unwrap_err()),
+        "InvalidTransition"
+    );
+    assert_eq!(reg.highest_generation(&s), Some(5));
+    assert_eq!(reg.active_generation(&s), Some(5));
+    assert_eq!(reg.interrupt(&s, 5).unwrap().to, TransferState::Interrupted);
+    // 只有 Interrupted 才可用严格更高代次续传。
     assert_eq!(
         reg.open_transfer(&s, 6, Some(&m)).unwrap().to,
         TransferState::Accepted

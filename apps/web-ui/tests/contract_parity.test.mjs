@@ -253,6 +253,20 @@ describe("Portal wire schemas (zod v4 & zod/mini)", () => {
       false,
     );
     assert.equal(
+      mini.portalMiniWsEventSchema.safeParse({
+        type: "pin_locked",
+        locked_until_ms: "18446744073709551615",
+      }).success,
+      true,
+    );
+    assert.equal(
+      mini.portalMiniWsEventSchema.safeParse({
+        type: "pin_locked",
+        locked_until_ms: "18446744073709551616",
+      }).success,
+      false,
+    );
+    assert.equal(
       mini.portalBootSchema.safeParse({
         mode: "https",
         fingerprint: hex64,

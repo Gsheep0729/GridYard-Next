@@ -77,15 +77,11 @@ interface IconDef {
 
 const ICONS: Readonly<Record<IconName, IconDef>> = {
   brand: {
-    rects: [{ x: "3", y: "3", width: "18", height: "18", rx: "5" }],
-    paths: [{ d: "M8 12h8M12 8v8" }],
-    circles: [
-      { cx: "8", cy: "12", r: "1.3", fill: "currentColor" },
-      { cx: "16", cy: "12", r: "1.3", fill: "currentColor" },
-      { cx: "12", cy: "8", r: "1.3", fill: "currentColor" },
-      { cx: "12", cy: "16", r: "1.3", fill: "currentColor" },
+    paths: [
+      { d: "M167.9 89.4C165.2 82.6 158.2 79.5 150.9 80.3C135.8 83.3 137.0 102.8 130.1 113.9L71.8 174.0C92.8 171.5 117.0 168.7 135.8 158.9C146.5 153.0 151.5 139.6 147.3 128.4C156.1 135.6 154.5 151.3 147.3 160.1C135.1 174.2 111.2 178.2 83.9 182.6L54.5 212.0H78.7L104.9 185.8C107.8 185.8 110.6 185.6 113.1 185.4L120.7 199.9H127.8L120.2 184.7C125.1 184.1 129.7 183.1 133.9 181.9L141.4 199.9H148.6L141.0 179.7C157.8 172.9 170.6 157.8 170.4 139.3C171.1 126.5 162.2 117.3 164.3 105.3C165.0 102.4 166.6 100.9 169.2 100.5L176.9 99.0L167.9 89.4Z", fill: "currentColor" },
+      { d: "M52.1 199.7 A34.50 34.50 0 0 1 47.8 193.2 C44.0 185.8 44.0 176.1 44.0 156.8 L44.0 99.2 C44.0 79.9 44.0 70.2 47.8 62.8 A34.50 34.50 0 0 1 62.8 47.8 C70.2 44.0 79.9 44.0 99.2 44.0 L156.8 44.0 C176.1 44.0 185.8 44.0 193.2 47.8 A34.50 34.50 0 0 1 208.2 62.8 C212.0 70.2 212.0 79.9 212.0 99.2 L212.0 156.8 C212.0 176.1 212.0 185.8 208.2 193.2 A34.50 34.50 0 0 1 193.2 208.2 C185.8 212.0 176.1 212.0 156.8 212.0 L99.2 212.0 C97.1 212.0 95.2 212.0 93.4 212.0 L105.8 199.5 L164.3 199.5 C176.6 199.5 182.8 199.5 187.5 197.1 A22.00 22.00 0 0 0 197.1 187.5 C199.5 182.8 199.5 176.6 199.5 164.3 L199.5 91.7 C199.5 79.4 199.5 73.2 197.1 68.5 A22.00 22.00 0 0 0 187.5 58.9 C182.8 56.5 176.6 56.5 164.3 56.5 L91.7 56.5 C79.4 56.5 73.2 56.5 68.5 58.9 A22.00 22.00 0 0 0 58.9 68.5 C56.5 73.2 56.5 79.4 56.5 91.7 L56.5 164.3 C56.5 176.6 56.5 182.8 58.9 187.5 A22.00 22.00 0 0 0 61.0 190.8 Z", fill: "currentColor" },
     ],
-    strokeWidth: 1.6,
+    strokeWidth: 0,
   },
   radar: {
     circles: [
@@ -312,10 +308,10 @@ const ICONS: Readonly<Record<IconName, IconDef>> = {
 export function createIcon(name: IconName, size = 18, className = ""): Element {
   const def = ICONS[name];
   const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("viewBox", name === "brand" ? "0 0 256 256" : "0 0 24 24");
   svg.setAttribute("width", String(size));
   svg.setAttribute("height", String(size));
-  svg.setAttribute("fill", "none");
+  svg.setAttribute("fill", name === "brand" ? "currentColor" : "none");
   svg.setAttribute("stroke", "currentColor");
   svg.setAttribute("stroke-width", String(def.strokeWidth ?? (size <= 16 ? 1.75 : 1.6)));
   svg.setAttribute("stroke-linecap", "round");

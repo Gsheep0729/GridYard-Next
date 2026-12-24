@@ -48,7 +48,7 @@ export interface PeerEntry {
   readonly addresses: readonly string[];
   readonly tcpPort: number;
   readonly trustState: Exclude<TrustBackendState, "StoreCorruptOrUnreadable">;
-  readonly tier: ConnTier;
+  readonly tier: ConnTier | null;
   readonly lastSeenMs: number;
   readonly pairingCode: string | null;
 }
@@ -99,7 +99,7 @@ export interface ChatMessageEntry {
   readonly direction: "in" | "out";
   readonly body: string;
   readonly utcMs: string;
-  readonly tier: ConnTier;
+  readonly tier: ConnTier | null;
   readonly status: "sending" | "sent" | "delivered" | "duplicate" | "failed" | "received";
   readonly errorCode: string | null;
 }
@@ -173,6 +173,7 @@ export interface DesktopState {
   readonly shuttingDown: boolean;
   readonly shutdownMetrics: ShutdownMetrics | null;
   readonly lastError: CoreErrorNotice | null;
+  readonly persistentError: CoreErrorNotice | null;
   readonly toasts: ToastQueueState;
   readonly unreadChatCount: number;
   readonly nowMs: number;
@@ -217,6 +218,7 @@ export function createInitialDesktopState(isPreview: boolean): DesktopState {
     shuttingDown: false,
     shutdownMetrics: null,
     lastError: null,
+    persistentError: null,
     toasts: createToastQueue("peers"),
     unreadChatCount: 0,
     nowMs,
@@ -235,7 +237,7 @@ export type DesktopAction =
   | { readonly type: "SET_BACKUP_MANIFEST"; readonly manifest: BackupManifest }
   | { readonly type: "SELECT_CHAT_PEER"; readonly peerId: string | null }
   | { readonly type: "SET_CHAT_DRAFT"; readonly peerId: string; readonly draft: string }
-  | { readonly type: "ADD_LOCAL_CHAT_SENDING"; readonly peerId: string; readonly body: string; readonly tier: ConnTier }
+  | { readonly type: "ADD_LOCAL_CHAT_SENDING"; readonly peerId: string; readonly body: string; readonly tier: ConnTier | null }
   | { readonly type: "TOGGLE_FANOUT_PEER"; readonly peerId: string }
   | { readonly type: "SELECT_FIRST_TEN_FANOUT" }
   | { readonly type: "CLEAR_FANOUT" }
@@ -333,7 +335,7 @@ function makeDefaultPeer(peerId: string, nowMs: number): PeerEntry {
     addresses: [],
     tcpPort: 0,
     trustState: "Untrusted",
-    tier: 0,
+    tier: null,
     lastSeenMs: nowMs,
     pairingCode: null,
   };
@@ -343,7 +345,15 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
   const nowMs = state.nowMs;
 
   switch (event.type) {
-    case "started":
+    case "started": {
+      const persistentError = event.trust_store_state === "corrupt_or_unreadable"
+        ? {
+            code: "StoreCorruptOrUnreadable",
+            detail: formatErrorCopy("StoreCorruptOrUnreadable"),
+            sessionId: null,
+            timestampMs: nowMs,
+          }
+        : state.persistentError;
       return {
         ...state,
         started: true,
@@ -352,7 +362,9 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         historyAvailable: event.history_available,
         trustStoreState: event.trust_store_state,
         receiveDirSet: event.receive_dir_set,
+        persistentError,
       };
+    }
 
     case "peer_discovered": {
       const updated = upsertPeer(state, event.peer_id, (existing) => {
@@ -567,6 +579,14 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       if (existing === undefined) {
         return state;
       }
+      if (
+        existing.phase === "PeerSaved" ||
+        existing.phase === "Cancelled" ||
+        existing.phase === "Rejected" ||
+        existing.phase === "Failed"
+      ) {
+        return state;
+      }
       const nextFiles = existing.files.map((f) =>
         f.index === event.file_index
           ? { ...f, savedFinalName: event.final_name, progressRatio: 1, bytesDone: f.size }
@@ -580,7 +600,7 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           ...state.transfers,
           [event.session_id]: {
             ...existing,
-            phase: existing.phase === "PeerSaved" ? "PeerSaved" : "Verifying",
+            phase: "Verifying",
             savedCount: String(savedTotal),
             incompleteCount: String(incompleteTotal),
             files: nextFiles,
@@ -592,6 +612,15 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
 
     case "transfer_finished": {
       const existing = state.transfers[event.session_id];
+      if (
+        existing !== undefined &&
+        (existing.phase === "PeerSaved" ||
+          existing.phase === "Cancelled" ||
+          existing.phase === "Rejected" ||
+          existing.phase === "Failed")
+      ) {
+        return state;
+      }
       const base: TransferRecord = existing ?? {
         sessionId: event.session_id,
         peerId: event.peer_id,
@@ -639,7 +668,12 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       if (existing === undefined) {
         return state;
       }
-      if (existing.phase === "PeerSaved" || existing.phase === "Cancelled") {
+      if (
+        existing.phase === "PeerSaved" ||
+        existing.phase === "Cancelled" ||
+        existing.phase === "Rejected" ||
+        existing.phase === "Failed"
+      ) {
         return state;
       }
       return {
@@ -660,7 +694,7 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       if (list.some((m) => m.msgId === event.msg_id)) {
         return state;
       }
-      const peerTier: ConnTier = state.peers[event.peer_id]?.tier ?? 0;
+      const peerTier: ConnTier | null = state.peers[event.peer_id]?.tier ?? null;
       const entry: ChatMessageEntry = {
         msgId: event.msg_id,
         peerId: event.peer_id,
@@ -684,22 +718,34 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
     }
 
     case "chat_sent": {
+      const pendingEntries = Object.entries(state.lastPendingChatMsgByPeer).filter(
+        ([peerId, pendingId]) =>
+          state.chatMessagesByPeer[peerId]?.some((message) => message.msgId === pendingId) === true,
+      );
+      // The frozen ChatSent event has no peer_id. Resolve only a globally unique pending send;
+      // with multiple peers, keep every pending message unchanged instead of guessing.
+      if (pendingEntries.length !== 1) {
+        return state;
+      }
+      const pendingPeer = pendingEntries[0];
+      if (pendingPeer === undefined) {
+        return state;
+      }
+      const [peerId, pendingId] = pendingPeer;
       const nextByPeer: Record<string, readonly ChatMessageEntry[]> = {
         ...state.chatMessagesByPeer,
       };
-      for (const [peerId, pendingId] of Object.entries(state.lastPendingChatMsgByPeer)) {
-        const list = nextByPeer[peerId];
-        if (list === undefined) {
-          continue;
-        }
-        nextByPeer[peerId] = list.map((m) =>
-          m.msgId === pendingId ? { ...m, msgId: event.msg_id, status: "sent" } : m,
+      const list = nextByPeer[peerId];
+      if (list !== undefined) {
+        nextByPeer[peerId] = list.map((message) =>
+          message.msgId === pendingId ? { ...message, msgId: event.msg_id, status: "sent" } : message,
         );
       }
+      const { [peerId]: _consumed, ...remainingPending } = state.lastPendingChatMsgByPeer;
       return {
         ...state,
         chatMessagesByPeer: nextByPeer,
-        lastPendingChatMsgByPeer: {},
+        lastPendingChatMsgByPeer: remainingPending,
       };
     }
 
@@ -918,27 +964,37 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       };
 
     case "error": {
-      const isTrustCorrupt = event.code === "StoreCorruptOrUnreadable";
+      const isFatalTrustError =
+        event.code === "StoreCorruptOrUnreadable" ||
+        event.code === "TrustPinsCorrupted" ||
+        event.code === "TrustMismatchPersistFailed";
+      const isPersistentPublishError =
+        event.code === "CompatPublishIncomplete" ||
+        event.code === "DiskPublishUnsupportedFs" ||
+        event.code === "PublishedButSourceRetained";
+      const notice: CoreErrorNotice = {
+        code: event.code,
+        detail: event.detail || formatErrorCopy(event.code),
+        sessionId: event.session_id,
+        timestampMs: nowMs,
+      };
       return {
         ...state,
-        trustStoreState: isTrustCorrupt ? "corrupt_or_unreadable" : state.trustStoreState,
-        lastError: {
-          code: event.code,
-          detail: event.detail || formatErrorCopy(event.code),
-          sessionId: event.session_id,
-          timestampMs: nowMs,
-        },
-        toasts: isTrustCorrupt
-          ? state.toasts
-          : pushToast(
-              state.toasts,
-              {
-                id: `err-${event.code}`,
-                message: formatErrorCopy(event.code),
-                tone: event.code === "DiskPublishUnsupportedFs" ? "danger" : "warning",
-              },
-              nowMs,
-            ),
+        trustStoreState: isFatalTrustError ? "corrupt_or_unreadable" : state.trustStoreState,
+        lastError: notice,
+        persistentError: isFatalTrustError || isPersistentPublishError ? notice : state.persistentError,
+        toasts:
+          isFatalTrustError || isPersistentPublishError
+            ? state.toasts
+            : pushToast(
+                state.toasts,
+                {
+                  id: `err-${event.code}`,
+                  message: formatErrorCopy(event.code),
+                  tone: event.code === "DiskPublishUnsupportedFs" ? "danger" : "warning",
+                },
+                nowMs,
+              ),
       };
     }
 

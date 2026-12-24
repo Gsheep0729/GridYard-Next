@@ -99,6 +99,10 @@ pub struct ServerConfig {
     pub partition_tokens: BTreeMap<String, String>,
     /// 是否仅接受回环 / 私网 / 链路本地 / ULA 的来源地址与候选地址（默认 `true`）。
     pub require_lan_or_loopback: bool,
+    /// 是否要求目录请求附带节点公钥持有证明（默认 `false`，兼容局域网 MVP）。
+    pub require_directory_pop: bool,
+    /// 目录 PoP 时间戳允许的绝对偏差（毫秒）。
+    pub directory_pop_max_skew_ms: u64,
 }
 
 impl Default for ServerConfig {
@@ -125,6 +129,8 @@ impl Default for ServerConfig {
             coord_rate_per_sec: DEFAULT_COORD_RATE_PER_SEC,
             partition_tokens: BTreeMap::new(),
             require_lan_or_loopback: true,
+            require_directory_pop: false,
+            directory_pop_max_skew_ms: 30_000,
         }
     }
 }
@@ -198,6 +204,12 @@ impl ServerConfig {
         if self.coord_rate_burst == 0 || self.coord_rate_per_sec == 0 {
             return Err(ServerError::Config(
                 "coord_rate_burst and coord_rate_per_sec must be > 0".into(),
+            ));
+        }
+        if self.require_directory_pop && self.directory_pop_max_skew_ms == 0 {
+            return Err(ServerError::Config(
+                "directory_pop_max_skew_ms must be > 0 when require_directory_pop is enabled"
+                    .into(),
             ));
         }
         if self.tls_cert_path.is_some() != self.tls_key_path.is_some() {
@@ -317,6 +329,13 @@ impl ServerConfig {
                 "--drain-timeout-ms" => {
                     let val = next_value(&items, &mut idx, "--drain-timeout-ms")?;
                     cfg.drain_timeout_ms = parse_val(&val, "--drain-timeout-ms")?;
+                }
+                "--require-directory-pop" => {
+                    cfg.require_directory_pop = true;
+                }
+                "--directory-pop-max-skew-ms" => {
+                    let val = next_value(&items, &mut idx, "--directory-pop-max-skew-ms")?;
+                    cfg.directory_pop_max_skew_ms = parse_val(&val, "--directory-pop-max-skew-ms")?;
                 }
                 "--tls-cert-der" => {
                     let val = next_value(&items, &mut idx, "--tls-cert-der")?;
