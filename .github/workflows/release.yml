@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: Cross-Platform Release Matrix
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  package-linux:
+    name: Package Linux (amd64 .deb + server)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            python3-gi \
+            gir1.2-gdkpixbuf-2.0 \
+            librsvg2-common
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install packaging tools
+        run: npm install -g typescript@5 license-checker-rseidelsohn
+      - name: Build web-ui, gridyard-server, and .deb
+        env:
+          GY_ONLINE: "1"
+        run: |
+          (cd apps/web-ui && npm ci)
+          bash scripts/build_server_release.sh
+          bash scripts/package_linux.sh
+          (cd target/dist/linux && sha256sum gridyard-server gridyard-desktop_*.deb sbom.json > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gridyard-linux-amd64
+          path: target/dist/linux/*
+
+  package-windows:
+    name: Package Windows (x64 portable zip + installer + server)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install packaging tools
+        shell: pwsh
+        run: |
+          npm install -g typescript@5 license-checker-rseidelsohn
+          cargo install tauri-cli --version "^2" --locked
+      - name: Build Windows artifacts
+        shell: pwsh
+        run: pwsh ./scripts/package_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gridyard-windows-x64
+          path: target/dist/windows/*
+
+  package-macos:
+    name: Package macOS (arm64 unsigned pilot dmg + server)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install packaging tools
+        run: npm install -g typescript@5 license-checker-rseidelsohn
+      - name: Build macOS artifacts (unsigned pilot unless secret configured)
+        run: bash scripts/package_macos.sh --arch arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gridyard-macos-arm64
+          path: target/dist/macos/*
+
+  draft-release:
+    name: Create Draft GitHub Release (tags only)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package-linux, package-windows, package-macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Upload all artifacts to Draft Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            artifacts/**/*

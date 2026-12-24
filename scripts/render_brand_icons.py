@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Offline rasterizer and verifier for GridYard desktop brand icons.
+"""Offline rasterizer and verifier for GridYard desktop brand icons (Linux/Win/macOS).
 
 Reads docs/design/brand/gridyard-dark.svg and generates:
   - 32x32.png (32x32 RGBA)
   - 128x128.png (128x128 RGBA)
   - 128x128@2x.png (256x256 RGBA)
   - icon.png (256x256 RGBA)
+  - icon.ico (Windows ICO containing 16/32/48/64/128/256 RGBA PNG frames)
+  - icon.icns (macOS ICNS containing icp4/icp5/icp6/ic07/ic08/ic09 PNG chunks)
   - gridyard-desktop.svg (exact copy of source SVG)
 
 All generated files are set to mode 0o644 (required by build_deb.py).
@@ -17,7 +19,7 @@ import hashlib
 import json
 import shutil
 import stat
-import sys
+import struct
 from pathlib import Path
 
 ICON_TARGETS: tuple[tuple[str, int], ...] = (
@@ -26,6 +28,17 @@ ICON_TARGETS: tuple[tuple[str, int], ...] = (
     ("128x128@2x.png", 256),
     ("icon.png", 256),
 )
+ICO_SIZES: tuple[int, ...] = (16, 32, 48, 64, 128, 256)
+ICNS_CHUNKS: tuple[tuple[bytes, int], ...] = (
+    (b"icp4", 16),
+    (b"icp5", 32),
+    (b"icp6", 64),
+    (b"ic07", 128),
+    (b"ic08", 256),
+    (b"ic09", 512),
+)
+ICO_NAME = "icon.ico"
+ICNS_NAME = "icon.icns"
 SVG_TARGET_NAME = "gridyard-desktop.svg"
 
 
@@ -37,10 +50,9 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def parse_png_ihdr(path: Path) -> dict[str, int]:
-    data = path.read_bytes()
+def parse_png_ihdr_bytes(data: bytes, label: str) -> dict[str, int]:
     if len(data) < 29 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
-        raise ValueError(f"invalid PNG IHDR header: {path}")
+        raise ValueError(f"invalid PNG IHDR header: {label}")
     return {
         "width": int.from_bytes(data[16:20], "big"),
         "height": int.from_bytes(data[20:24], "big"),
@@ -49,8 +61,126 @@ def parse_png_ihdr(path: Path) -> dict[str, int]:
     }
 
 
+def parse_png_ihdr(path: Path) -> dict[str, int]:
+    return parse_png_ihdr_bytes(path.read_bytes(), str(path))
+
+
 def file_mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
+
+
+def encode_ico(frames: list[tuple[int, bytes]]) -> bytes:
+    header = struct.pack("<HHH", 0, 1, len(frames))
+    dir_entries: list[bytes] = []
+    payloads: list[bytes] = []
+    offset = 6 + 16 * len(frames)
+    for size, png_bytes in frames:
+        dim = 0 if size >= 256 else size
+        dir_entries.append(
+            struct.pack(
+                "<BBBBHHII",
+                dim,
+                dim,
+                0,
+                0,
+                1,
+                32,
+                len(png_bytes),
+                offset,
+            )
+        )
+        payloads.append(png_bytes)
+        offset += len(png_bytes)
+    return header + b"".join(dir_entries) + b"".join(payloads)
+
+
+def verify_ico(path: Path) -> dict[str, object]:
+    data = path.read_bytes()
+    mode = file_mode(path)
+    if len(data) < 6:
+        raise ValueError(f"ICO file truncated: {path}")
+    reserved, img_type, count = struct.unpack_from("<HHH", data, 0)
+    if reserved != 0 or img_type != 1:
+        raise ValueError(f"invalid ICO header: {path}")
+    if len(data) < 6 + 16 * count:
+        raise ValueError(f"ICO directory truncated: {path}")
+    sizes: list[int] = []
+    for idx in range(count):
+        width, height, _colors, _res, _planes, _bpp, length, offset = struct.unpack_from(
+            "<BBBBHHII", data, 6 + idx * 16
+        )
+        expected_size = 256 if width == 0 else width
+        if width != height or offset + length > len(data):
+            raise ValueError(f"invalid ICO frame #{idx} in {path}")
+        ihdr = parse_png_ihdr_bytes(data[offset : offset + length], f"{path}#frame{idx}")
+        if ihdr["width"] != expected_size or ihdr["height"] != expected_size:
+            raise ValueError(f"ICO frame #{idx} PNG mismatch in {path}")
+        sizes.append(expected_size)
+    ok = sizes == list(ICO_SIZES) and mode == 0o644
+    return {
+        "present": True,
+        "mode": f"0o{mode:03o}",
+        "sizeBytes": len(data),
+        "frameCount": count,
+        "sizes": sizes,
+        "sha256": sha256_file(path),
+        "status": "Pass" if ok else "Fail",
+    }
+
+
+def encode_icns(chunks: list[tuple[bytes, bytes]]) -> bytes:
+    body = b"".join(
+        ctype + struct.pack(">I", 8 + len(png_bytes)) + png_bytes for ctype, png_bytes in chunks
+    )
+    return b"icns" + struct.pack(">I", 8 + len(body)) + body
+
+
+def verify_icns(path: Path) -> dict[str, object]:
+    data = path.read_bytes()
+    mode = file_mode(path)
+    if len(data) < 8 or data[:4] != b"icns":
+        raise ValueError(f"invalid ICNS magic: {path}")
+    total_len = struct.unpack_from(">I", data, 4)[0]
+    if total_len != len(data):
+        raise ValueError(f"ICNS length mismatch: header={total_len}, actual={len(data)}")
+    pos = 8
+    found: list[str] = []
+    expected_map = {ctype: size for ctype, size in ICNS_CHUNKS}
+    while pos < len(data):
+        if pos + 8 > len(data):
+            raise ValueError(f"ICNS chunk header truncated at {pos}")
+        ctype = data[pos : pos + 4]
+        clen = struct.unpack_from(">I", data, pos + 4)[0]
+        if clen < 8 or pos + clen > len(data):
+            raise ValueError(f"invalid ICNS chunk {ctype!r} length {clen}")
+        payload = data[pos + 8 : pos + clen]
+        if ctype in expected_map:
+            ihdr = parse_png_ihdr_bytes(payload, f"{path}#{ctype.decode('ascii', 'replace')}")
+            want = expected_map[ctype]
+            if ihdr["width"] != want or ihdr["height"] != want:
+                raise ValueError(f"ICNS chunk {ctype!r} dimension mismatch")
+        found.append(ctype.decode("ascii", "replace"))
+        pos += clen
+    expected_names = [ctype.decode("ascii") for ctype, _ in ICNS_CHUNKS]
+    ok = found == expected_names and mode == 0o644
+    return {
+        "present": True,
+        "mode": f"0o{mode:03o}",
+        "sizeBytes": len(data),
+        "chunks": found,
+        "sha256": sha256_file(path),
+        "status": "Pass" if ok else "Fail",
+    }
+
+
+def _raster_png_bytes(GdkPixbuf: object, source: Path, size: int) -> bytes:
+    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(source), size, size, True)  # type: ignore[attr-defined]
+    if pixbuf is None or pixbuf.get_width() != size or pixbuf.get_height() != size:
+        raise RuntimeError(f"unexpected raster dimensions for {size}x{size}")
+    ok, buf = pixbuf.save_to_bufferv("png", [], [])
+    if not ok:
+        raise RuntimeError(f"failed to encode PNG buffer for {size}x{size}")
+    return bytes(buf)
 
 
 def render_icons(source: Path, out_dir: Path) -> dict[str, object]:
@@ -73,13 +203,25 @@ def render_icons(source: Path, out_dir: Path) -> dict[str, object]:
     shutil.copyfile(source, svg_target)
     svg_target.chmod(0o644)
 
+    cache: dict[int, bytes] = {}
+    needed_sizes = sorted(
+        {s for _, s in ICON_TARGETS} | set(ICO_SIZES) | {s for _, s in ICNS_CHUNKS}
+    )
+    for size in needed_sizes:
+        cache[size] = _raster_png_bytes(GdkPixbuf, source, size)
+
     for filename, size in ICON_TARGETS:
-        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(source), size, size, True)
-        if pixbuf is None or pixbuf.get_width() != size or pixbuf.get_height() != size:
-            raise RuntimeError(f"unexpected raster dimensions for {filename}")
         output = out_dir / filename
-        pixbuf.savev(str(output), "png", [], [])
+        output.write_bytes(cache[size])
         output.chmod(0o644)
+
+    ico_path = out_dir / ICO_NAME
+    ico_path.write_bytes(encode_ico([(size, cache[size]) for size in ICO_SIZES]))
+    ico_path.chmod(0o644)
+
+    icns_path = out_dir / ICNS_NAME
+    icns_path.write_bytes(encode_icns([(ctype, cache[size]) for ctype, size in ICNS_CHUNKS]))
+    icns_path.chmod(0o644)
 
     return check_icons(source, out_dir)
 
@@ -146,6 +288,21 @@ def check_icons(source: Path, out_dir: Path) -> dict[str, object]:
             "status": "Pass" if (dims_ok and rgba_ok and mode_ok) else "Fail",
         }
 
+    for name, verifier in ((ICO_NAME, verify_ico), (ICNS_NAME, verify_icns)):
+        path = out_dir / name
+        if not path.is_file():
+            errors.append(f"missing {path}")
+            entries[name] = {"present": False, "status": "Fail"}
+            continue
+        try:
+            info = verifier(path)
+            entries[name] = info
+            if info["status"] != "Pass":
+                errors.append(f"{name} failed verification: {info}")
+        except ValueError as exc:
+            errors.append(str(exc))
+            entries[name] = {"present": True, "error": str(exc), "status": "Fail"}
+
     return {
         "sourceSvg": str(source),
         "sourceSha256": source_sha,
@@ -159,7 +316,7 @@ def check_icons(source: Path, out_dir: Path) -> dict[str, object]:
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[1]
     ap = argparse.ArgumentParser(
-        description="Render or verify GridYard desktop brand icons from gridyard-dark.svg."
+        description="Render or verify GridYard desktop brand icons (PNG/SVG/ICO/ICNS)."
     )
     ap.add_argument(
         "--source",
@@ -176,7 +333,7 @@ def main() -> int:
     ap.add_argument(
         "--check",
         action="store_true",
-        help="Verify existing icons (presence, mode 0o644, RGBA dimensions, SVG SHA-256) without overwriting.",
+        help="Verify existing icons (presence, mode 0o644, RGBA dimensions, ICO/ICNS, SVG SHA-256).",
     )
     args = ap.parse_args()
 

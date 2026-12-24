@@ -72,13 +72,16 @@ pub(crate) fn rename_error_allows_fallback(err: &io::Error) -> bool {
     )
 }
 
-/// `ENOSYS` / `EPERM` / `EXDEV` 或 `ErrorKind::Unsupported`：不降级。
+/// `ENOSYS` / `EPERM` / `EXDEV` 或非回退类的 `ErrorKind::Unsupported`：不降级。
+/// 先排除 [`rename_error_allows_fallback`]，避免 macOS 把 `ENOTSUP`/`EOPNOTSUPP` 归类为
+/// `ErrorKind::Unsupported` 时抢先截断硬链回退（闭合 `BASE-005`）。
 pub(crate) fn rename_error_is_unsupported(err: &io::Error) -> bool {
-    err.kind() == io::ErrorKind::Unsupported
-        || matches!(
-            err.raw_os_error(),
-            Some(libc::ENOSYS | libc::EPERM | libc::EXDEV)
-        )
+    !rename_error_allows_fallback(err)
+        && (err.kind() == io::ErrorKind::Unsupported
+            || matches!(
+                err.raw_os_error(),
+                Some(libc::ENOSYS | libc::EPERM | libc::EXDEV)
+            ))
 }
 
 /// 硬链失败且属于 `EPERM` / `EXDEV` / `EINVAL` / `ENOSYS` / `EOPNOTSUPP` / `ENOTSUP` 或

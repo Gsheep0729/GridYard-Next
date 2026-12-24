@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: CI Matrix
+
+on:
+  push:
+    branches: [main, "platform/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  core-and-desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (ubuntu-24.04)
+            os: ubuntu-24.04
+          - name: Windows (windows-latest)
+            os: windows-latest
+          - name: macOS (macos-latest)
+            os: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux GTK / WebKitGTK dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            python3-gi \
+            gir1.2-gdkpixbuf-2.0 \
+            librsvg2-common
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install cargo-deny and license-checker
+        shell: bash
+        run: |
+          cargo install cargo-deny --locked
+          npm install -g typescript@5 license-checker-rseidelsohn
+
+      - name: Verify cross-platform brand icons and script self-tests
+        shell: bash
+        run: |
+          python3 -I scripts/render_brand_icons.py --check
+          python3 -I scripts/generate_sbom.py --self-test
+          bash -n scripts/package_linux.sh scripts/build_server_release.sh scripts/package_macos.sh
+
+      - name: Frontend typecheck, build parity, and tests
+        shell: bash
+        working-directory: apps/web-ui
+        run: |
+          npm ci
+          node scripts/typecheck.mjs
+          node scripts/build.mjs --check-portal
+          node --test tests/*.test.mjs ../../crates/gridyard-web-portal/tests/panel_fingerprint.test.mjs
+
+      - name: Root core workspace fmt, clippy, test, and license gate
+        shell: bash
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy -p gridyard-fs-atomic --features audit-guard --all-targets -- -D warnings
+          cargo clippy -p gridyard-net --features audit-guard --all-targets -- -D warnings
+          cargo clippy -p gridyard-web-portal --features test-util --all-targets -- -D warnings
+          cargo test --workspace
+          cargo deny --locked check licenses
+
+      - name: Desktop Tauri shell fmt, clippy, test, and license gate
+        shell: bash
+        working-directory: apps/desktop-tauri/src-tauri
+        run: |
+          cargo fmt -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+          cargo deny --locked check licenses
