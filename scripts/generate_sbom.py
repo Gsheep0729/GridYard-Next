@@ -90,15 +90,16 @@ def resolve_license_checker(repo: Path, explicit: Path | None) -> Path:
         if not resolved.is_file():
             raise FileNotFoundError(f"license-checker not found at {resolved}")
         return resolved
-    on_path = shutil.which("license-checker")
-    if on_path:
-        return Path(on_path).resolve()
+    for bin_name in ("license-checker", "license-checker-rseidelsohn"):
+        on_path = shutil.which(bin_name)
+        if on_path:
+            return Path(on_path).resolve()
     bundled = repo / "target/phase0/tools/bin/license-checker"
     if bundled.is_file():
         return bundled.resolve()
     raise FileNotFoundError(
-        "license-checker not found on PATH or target/phase0/tools/bin/license-checker; "
-        "install license-checker or pass --license-checker <path>"
+        "license-checker(-rseidelsohn) not found on PATH or target/phase0/tools/bin/license-checker; "
+        "install license-checker-rseidelsohn or pass --license-checker <path>"
     )
 
 
@@ -445,6 +446,19 @@ class _SelfTest(unittest.TestCase):
         )
         self.assertFalse(summary_bad["externalAllMit"])
         self.assertEqual(len(errs_bad), 2)
+
+    def test_npm_optional_platform_packages_cross_os(self) -> None:
+        summary, errs = check_npm_packages(
+            {
+                "gridyard-web-ui@0.1.0": {"licenses": "MIT OR Apache-2.0"},
+                "@esbuild/win32-x64@0.25.12": {"licenses": "MIT"},
+                "react@19.3.1": {"licenses": "MIT"},
+            },
+            {"react@19.3.1"},
+        )
+        self.assertEqual(errs, [])
+        self.assertTrue(summary["externalAllMit"])
+        self.assertEqual(summary["installedLicenseChecked"], 3)
 
     def test_build_sbom_document_in_tempdir(self) -> None:
         with tempfile.TemporaryDirectory(prefix="gy-sbom-selftest-") as td:

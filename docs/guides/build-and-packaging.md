@@ -8,10 +8,12 @@
 
 | 脚本 | 作用 |
 | :--- | :--- |
-| [scripts/render_brand_icons.py](../../scripts/render_brand_icons.py) | 离线从 `docs/design/brand/gridyard-dark.svg` 光栅化 32/128/256 RGBA PNG 并拷贝矢量图标（强制 `0644`，支持 `--check`） |
-| [scripts/generate_sbom.py](../../scripts/generate_sbom.py) | 聚合根 7 crate、桌面壳独立 workspace 与 `apps/web-ui` npm 许可，生成统一 `sbom.json`（支持 `--check-licenses`、`--self-test`） |
+| [scripts/render_brand_icons.py](../../scripts/render_brand_icons.py) | 离线从 `docs/design/brand/gridyard-dark.svg` 生成 32/128/256 RGBA PNG、Windows `icon.ico`（6 帧）、macOS `icon.icns`（6 chunk）并拷贝 SVG（强制 `0644`，支持 `--check`） |
+| [scripts/generate_sbom.py](../../scripts/generate_sbom.py) | 聚合根 7 crate、桌面壳独立 workspace 与 `apps/web-ui` npm 许可（兼容跨平台可选包与在线 `--online`），生成统一 `sbom.json`（支持 `--check-licenses`、`--self-test`） |
 | [scripts/build_server_release.sh](../../scripts/build_server_release.sh) | 构建无头 `gridyard-server` release（零警告守卫），输出至 `target/dist/linux/` 并打印大小、`SHA-256`、`ldd` |
 | [scripts/package_linux.sh](../../scripts/package_linux.sh) | 一键串联前端检查 → 图标检查 → SBOM 与许可校验 → Tauri release（零警告）→ `.deb` 组装与自检 |
+| [scripts/package_windows.ps1](../../scripts/package_windows.ps1) | Windows 原生打包（PowerShell 5.1/7+）：产出 `gridyard-server.exe`、便携 `.zip` 与可选 NSIS/MSI（附合规声明与 `SHA256SUMS.txt`） |
+| [scripts/package_macos.sh](../../scripts/package_macos.sh) | macOS 原生打包（bash 3.2+，`--arch arm64|x64|universal`）：产出 `gridyard-server`、未签名试跑或签名 `.dmg`（附合规声明与 `SHA256SUMS.txt`） |
 | [apps/desktop-tauri/scripts/build_deb.py](../../apps/desktop-tauri/scripts/build_deb.py) | 底层 `.deb` 组装器与解压审计器（强制要求 `--sbom`，校验 `ldd`、图标尺寸/权限、合规文档哈希/权限） |
 
 ---
@@ -117,19 +119,24 @@ sudo apt remove gridyard-desktop
 
 ---
 
-## 7. Windows 与 macOS 目标打包说明（当前状态诚实标注）
+## 7. Windows 与 macOS 原生打包及 GitHub Actions 三端矩阵
+
+> **为何不在 Linux 本机硬交叉打包 Windows / macOS 安装包**：本机仅安装 `x86_64-unknown-linux-gnu`。Windows 的 `libsqlite3-sys` C 编译、WebView2、NSIS/MSI 与签名，以及 macOS 的 SDK 许可、`DMG`、`codesign`/`notarytool` 与 `WKWebView`/`F_FULLFSYNC` 必须经由**对应操作系统原生宿主或 GitHub Actions 原生 Runner**构建与验收。
 
 | 平台 | 目标格式 | 当前状态 | 备注 |
 | :--- | :--- | :--- | :--- |
 | Linux (`x86_64`) | `.deb` + `gridyard-server` | `Pass`（试点就绪） | Wayland / KDE / Dolphin 拖拽 / 干净机与 `fcitx5` 候选窗人工核对仍待闭环（`P0-B1` 余项） |
-| Windows (`x86_64`) | NSIS / 便携 zip（WebView2） | **`NotRun` / `Blocked`（缺 Windows 实机）** | 跨平台后端代码已落盘（`gridyard-fs-atomic`、`single_instance.rs`、`host.rs`），需在 Windows 宿主完成交叉/实机构建与 `P0-B2` 实测 |
-| macOS (`arm64` / Universal) | `.dmg`（WKWebView，1.x） | **`NotRun` / `Blocked`（缺 macOS 实机，`1.x`）** | 按 `DEC-002` 不阻塞 Linux+Win GA；`macos.rs` `ENOTSUP` 分类（`BASE-005`）待 macOS 工具链验证 |
+| Windows (`x86_64`) | 便携 `.zip` + NSIS/MSI + `gridyard-server.exe` | **`NotRun`（待 Windows 实机 / CI 首跑）** | `tauri.conf.json` 已配 `webviewInstallMode: { "type": "skip" }`（遵守零公网离线友好）；`scripts/package_windows.ps1` 与 `platform/windows` 专属分支已备好 |
+| macOS (`arm64` / `x64` / `universal`) | `.dmg`（WKWebView，`1.x`）+ `gridyard-server` | **`NotRun`（待 macOS 实机 / CI 首跑，`1.x`）** | 按 `DEC-002` 不阻塞 Linux+Win GA；`macos.rs` `BASE-005`（`ENOTSUP` 回退顺序）已修待 macOS 实测；`scripts/package_macos.sh` 与 `platform/macos` 专属分支已备好 |
 
-Windows 宿主预备打包步骤（待实机验证，尚未在本机执行）：
+### 7.1 云端 CI / Release 矩阵（推荐）
 
-1. 安装 Rust MSVC 工具链、Visual Studio C++ Build Tools、Node.js 22 与 WebView2 运行时；
-2. 执行 `cd apps/web-ui && npm ci && node scripts/build.mjs --check-portal && node --test tests/*.test.mjs ../../crates/gridyard-web-portal/tests/panel_fingerprint.test.mjs`（若已单独准备 `tsc 7.0.2`，再跑 `node scripts/typecheck.mjs`）；
-3. 生成统一 `sbom.json` 并附带 `THIRD_PARTY_NOTICES.md`、`LICENSE-MIT`、`LICENSE-APACHE`；
-4. 在 `apps/desktop-tauri/src-tauri` 执行 `cargo build --release --locked`（或接入 Tauri CLI `tauri build` 生成 NSIS 安装包），并按 [field-kit](../phase0/field-kit/README.md) 完成 `P0-B2` 验收。
+- **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**：`push` 至 `main` 或 `platform/**`、以及面向 `main` 的 PR 自动触发 `ubuntu-24.04` / `windows-latest` / `macos-latest` 三端并行构建、检查与测试（最小权限 `contents: read`）。
+- **[.github/workflows/release.yml](../../.github/workflows/release.yml)**：支持在 GitHub Actions 页面手动 `workflow_dispatch` 试跑，或推送 `v*` 标签自动产三端安装包、`gridyard-server`、`sbom.json` 与 `SHA256SUMS.txt`；`v*` 标签仅创建 **Draft Release**，供负责人核验后发布。
+
+### 7.2 切换到 Windows / macOS 实机自建与验包
+
+- **Windows 实机**：仓库已提供独立分支 `platform/windows`（内含 `scripts/setup_windows.ps1` 与 `WINDOWS-START-HERE.md`），切换后执行 `pwsh ./scripts/package_windows.ps1`（支持 `-DryRun`、`-SkipTests`、`-SkipInstaller`），并按 [field-kit](../phase0/field-kit/README.md) 完成 `P0-B2` 实测。未设代码签名证书时产出未签名试跑包。
+- **macOS 实机**：仓库已提供独立分支 `platform/macos`（内含 `scripts/setup_macos.sh` 与 `MACOS-START-HERE.md`），切换后执行 `bash ./scripts/package_macos.sh --arch arm64`（可选 `x64` / `universal`、`--dry-run`、`--skip-tests`），并按 [field-kit](../phase0/field-kit/README.md) 完成 `P0-B3` 实测。未设 `CODESIGN_IDENTITY` 时默认做 ad-hoc 签名并明确提示「仅限本地试跑」。
 
 相关阅读：[开发环境搭建](dev-setup.md) · [服务端部署](server-deployment.md) · [第三方许可声明](../../THIRD_PARTY_NOTICES.md)

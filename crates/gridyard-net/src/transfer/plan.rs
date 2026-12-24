@@ -493,18 +493,37 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
-    fn symlinks_and_unsafe_names_are_rejected() {
+    fn symlinks_are_rejected() {
         let dir = TempDir::new("unsafe");
         let root = dir.0.join("d");
         write(&root.join("ok.txt"), b"x");
         std::os::unix::fs::symlink(root.join("ok.txt"), root.join("link.txt")).unwrap();
         let error = build_plan(&[TransferSource::Directory { path: root }], 65_536).unwrap_err();
         assert_eq!(error.code, ErrorCode::UnsafePath);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unsafe_reserved_names_are_rejected() {
         let dir2 = TempDir::new("unsafe2");
         let bad = dir2.0.join("CON");
         write(&bad, b"x");
         let error = build_plan(&[TransferSource::File { path: bad }], 65_536).unwrap_err();
+        assert_eq!(error.code, ErrorCode::UnsafePath);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unsafe_reserved_names_are_rejected() {
+        let error = build_plan(
+            &[TransferSource::File {
+                path: PathBuf::from(r"\\.\CON"),
+            }],
+            65_536,
+        )
+        .unwrap_err();
         assert_eq!(error.code, ErrorCode::UnsafePath);
     }
 

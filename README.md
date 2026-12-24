@@ -76,7 +76,7 @@ cargo test --workspace                                   # 根核心 7 crate（�
 ./scripts/package_linux.sh                               # 生成统一 SBOM 与 Linux .deb（需预置 tsc 7.0.2）
 ```
 
-> 说明：`apps/web-ui/package.json` 当前未内置 `typescript`，`scripts/typecheck.mjs`（以及 `scripts/package_linux.sh`）默认读取预置的 `tsc 7.0.2`（`target/phase0/tool-installs/typescript/node_modules/.bin/tsc`），详见 [docs/guides/dev-setup.md](docs/guides/dev-setup.md)。
+> 说明：`apps/web-ui/package.json` 当前未内置 `typescript`，`scripts/typecheck.mjs` 会依次探测 `TSC_BIN`、预置 `target/phase0/tool-installs/typescript`、`apps/web-ui/node_modules/.bin/tsc` 与 `PATH` 中的 `tsc`；三端打包脚本与 GitHub Actions 矩阵详见 [docs/guides/build-and-packaging.md](docs/guides/build-and-packaging.md)。Windows / macOS 实机切换分支分别为 `platform/windows` 与 `platform/macos`。
 
 ## 仓库目录结构
 
@@ -86,11 +86,14 @@ GridYard-Next/
 ├── README.md
 ├── LICENSE-MIT / LICENSE-APACHE     # 原创源码 MIT OR Apache-2.0 双许可
 ├── THIRD_PARTY_NOTICES.md           # 第三方组件与随包合规声明
-├── scripts/                         # 可复现构建、图标光栅化、统一 SBOM 与一键打包
+├── scripts/                         # 可复现构建、图标光栅化、统一 SBOM 与三端打包
 │   ├── render_brand_icons.py
 │   ├── generate_sbom.py
 │   ├── build_server_release.sh
-│   └── package_linux.sh
+│   ├── package_linux.sh
+│   ├── package_windows.ps1
+│   └── package_macos.sh
+├── .github/workflows/               # 三端原生 CI / Draft Release 矩阵（ci.yml / release.yml）
 ├── crates/                          # 无 UI 核心 Cargo Workspace（零 GUI / 零 MPL-2.0）
 │   ├── gridyard-proto/              # 纯协议帧、GYS2 流头、状态机与错误码
 │   ├── gridyard-fs-atomic/          # 跨平台原子无覆盖落盘（唯一受审 unsafe 隔离区）
