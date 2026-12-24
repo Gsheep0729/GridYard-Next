@@ -100,30 +100,59 @@ impl TaskOwner {
         }
     }
 
-    /// 有界汇合：预算法内正常收敛返回 `Ok`；超预算则 abort 后再次有界等待，并如实返回错误
-    /// （abort 触发或仍有不可中断的阻塞任务都**不**写成成功）。
+    /// 有界汇合：使用单个单调绝对期限。预算内正常收敛返回 `Ok`；超预算则 abort 后在剩余
+    /// 窗口内再次等待，并如实返回错误（abort 触发或仍有不可中断阻塞任务均**不**写成成功）。
+    #[cfg(test)]
     pub(crate) async fn drain(&self, budget: Duration) -> Result<(), NetError> {
+        self.drain_until(tokio::time::Instant::now() + budget).await
+    }
+
+    /// 沿用调用方传入的单一单调绝对期限执行有界汇合。
+    pub(crate) async fn drain_until(&self, deadline: tokio::time::Instant) -> Result<(), NetError> {
         self.tracker.close();
-        if tokio::time::timeout(budget, self.tracker.wait())
-            .await
-            .is_ok()
-        {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let grace = abort_join_grace(remaining);
+        let cooperative_deadline = deadline.checked_sub(grace).unwrap_or(deadline);
+        if cooperative_deadline > tokio::time::Instant::now() {
+            if tokio::time::timeout_at(cooperative_deadline, self.tracker.wait())
+                .await
+                .is_ok()
+            {
+                self.take_aborts();
+                return Ok(());
+            }
+        } else if self.tracker.is_empty() {
             self.take_aborts();
             return Ok(());
         }
-        // 超预算：确定性 abort 全部可 abort 的异步任务，随后再等一次。阻塞任务无法抢占，
-        // 只能通过再次等待判断是否已 join。
+        // 超预算：确定性 abort 全部可 abort 的异步任务，并在同一 deadline 的剩余窗口内显式 join。
         for abort in self.take_aborts() {
             abort.abort();
         }
-        if tokio::time::timeout(budget, self.tracker.wait())
-            .await
-            .is_ok()
+        let abort_remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if !abort_remaining.is_zero()
+            && tokio::time::timeout(abort_remaining, self.tracker.wait())
+                .await
+                .is_ok()
         {
             // abort 后成功收敛属于强制拆除，仍是非正常停机——绝不伪装成功。
+            return Err(NetError::io("network_drain_exceeded_budget"));
+        }
+        if self.tracker.is_empty() {
             return Err(NetError::io("network_drain_exceeded_budget"));
         }
         // 仍有不可抢占的阻塞任务未 join：不 drop、不伪造 0 join，返回明确错误。
         Err(NetError::io("blocking_tasks_not_joined"))
     }
+}
+
+/// 在单一停机预算内为 abort 后的显式 join 预留小窗口，避免先耗尽全部预算再无限等待。
+pub(crate) fn abort_join_grace(remaining: Duration) -> Duration {
+    if remaining.is_zero() {
+        return Duration::ZERO;
+    }
+    let fifth = remaining / 5;
+    fifth
+        .clamp(Duration::from_millis(5), Duration::from_millis(50))
+        .min(remaining)
 }

@@ -13,7 +13,9 @@ use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::common::{HttpReply, Lab, TestResult, address, connect_tls, mode, record_metric};
+#[cfg(unix)]
+use crate::common::mode;
+use crate::common::{HttpReply, Lab, TestResult, address, connect_tls, record_metric};
 use crate::{connect_ws, next_ws_json};
 
 async fn response(stream: &mut (impl AsyncRead + Unpin)) -> TestResult<HttpReply> {
@@ -228,6 +230,7 @@ async fn five_failures_lock_for_sixty_seconds_and_survive_restart() -> TestResul
     let until = stored["locked_until_ms"].as_u64().expect("lock time");
     assert!(until >= began + 60000);
     assert!(until <= portal.test_control().now_ms() + 60000);
+    #[cfg(unix)]
     assert_eq!(mode(&lab.app_dir().join("secrets.json"))?, 0o600);
     let mut saw_lock = false;
     while let Ok(event) = portal.events().try_recv() {

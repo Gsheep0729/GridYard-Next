@@ -28,7 +28,16 @@ pub(crate) struct PairingActor {
     connections: HashMap<PeerId, ConnectionInfo>,
     pending_pair_frames: HashMap<PeerId, Vec<PairFrame>>,
     deferred_net_events: VecDeque<NetEvent>,
+    pending_trust_refresh: Option<PendingTrustRefresh>,
     clock_origin: Instant,
+}
+
+struct PendingTrustRefresh {
+    peer_id: PeerId,
+    info: ConnectionInfo,
+    reply_accepted: bool,
+    method: PairMethod,
+    receiver: oneshot::Receiver<Result<(), gridyard_net::NetError>>,
 }
 
 struct PairingFailure {
@@ -47,6 +56,7 @@ impl PairingActor {
             connections: HashMap::new(),
             pending_pair_frames: HashMap::new(),
             deferred_net_events: VecDeque::new(),
+            pending_trust_refresh: None,
             clock_origin: Instant::now(),
         }
     }
@@ -124,6 +134,33 @@ impl PairingActor {
             NetEvent::ConnectionClosed { peer_id, .. } => {
                 self.pending_pair_frames.remove(&peer_id);
                 let info = self.connections.remove(&peer_id);
+                if self
+                    .pending_trust_refresh
+                    .as_ref()
+                    .is_some_and(|pending| pending.peer_id == peer_id)
+                {
+                    let pending = self.pending_trust_refresh.take();
+                    self.gate.cancel();
+                    if let Some(pending) = pending {
+                        let _ = trust
+                            .set_pin(
+                                pending.peer_id.to_hex_string(),
+                                pending.info.peer_pubkey.to_hex_string(),
+                                TrustState::Untrusted,
+                            )
+                            .await;
+                        self.publish_trust(pending.peer_id, "Untrusted", events)
+                            .await?;
+                        self.publish_failure(
+                            Some(pending.peer_id),
+                            ErrorCode::PeerDisconnected,
+                            None,
+                            events,
+                        )
+                        .await?;
+                    }
+                    return Ok(None);
+                }
                 if self.gate.active_peer() == Some(&peer_id) {
                     self.gate.cancel();
                     if let Some(info) = info
@@ -737,8 +774,24 @@ impl PairingActor {
             ));
         }
         let info = self.connections.get(&peer_id).cloned();
+        let pending_refresh = self
+            .pending_trust_refresh
+            .as_ref()
+            .is_some_and(|pending| pending.peer_id == peer_id)
+            .then(|| self.pending_trust_refresh.take())
+            .flatten();
         self.gate.cancel();
-        if let Some(info) = info
+        if let Some(pending) = pending_refresh {
+            trust
+                .set_pin(
+                    peer_id.to_hex_string(),
+                    pending.info.peer_pubkey.to_hex_string(),
+                    TrustState::Untrusted,
+                )
+                .await
+                .map_err(trust_error)?;
+            self.publish_trust(peer_id, "Untrusted", events).await?;
+        } else if let Some(info) = info
             && set_untrusted_if_pending(trust, &info)
                 .await
                 .map_err(trust_error)?
@@ -791,6 +844,13 @@ impl PairingActor {
                 .await?;
             return Err(trust_error(error));
         }
+        if self.pending_trust_refresh.is_some() {
+            return Err(CoreError::new(
+                ErrorCode::ProtocolViolation,
+                "pairing trust refresh is already in progress",
+            ));
+        }
+        let method = self.gate.active_method().unwrap_or(PairMethod::Sas6);
         let (refresh_reply, refresh_result) = oneshot::channel();
         net.send(NetCommand::RefreshTrust {
             peer_id,
@@ -798,37 +858,64 @@ impl PairingActor {
         })
         .await
         .map_err(|_| CoreError::new(ErrorCode::IoError, "network command channel is closed"))?;
-        // 只有当前连接被**真正重裁为 `TrustedMatch`** 才继续向用户报告配对完成；
-        // 链路不存在 / 控制队列满 / 对端拒绝（未配对、被吊销、公钥不符、信任库损坏）/
-        // 裁决超时或回执通道丢失，一律按失败处理：取消本次配对闸门、把刚写入的 Trusted
-        // 回滚为 Untrusted（不留下与用户所见不一致的「已信任」持久态）、断开该连接并上报失败。
-        let refresh: Result<(), gridyard_net::NetError> = match refresh_result.await {
-            Ok(inner) => inner,
-            Err(_) => Err(gridyard_net::NetError::io(
-                "trust refresh acknowledgement was dropped",
-            )),
+        // 绝不在 Core 事件循环里同步 await `RefreshTrust`：真实网络刷新会先发回
+        // `NetEvent::AuthorizePeer`，必须把后续收口拆为独立可取消安全的等待态。
+        self.pending_trust_refresh = Some(PendingTrustRefresh {
+            peer_id,
+            info,
+            reply_accepted,
+            method,
+            receiver: refresh_result,
+        });
+        Ok(())
+    }
+
+    /// 取消安全地等待在途 `RefreshTrust` 回执；无在途刷新时保持挂起。
+    pub(crate) async fn next_trust_refresh(&mut self) -> Result<(), gridyard_net::NetError> {
+        match self.pending_trust_refresh.as_mut() {
+            Some(pending) => match (&mut pending.receiver).await {
+                Ok(inner) => inner,
+                Err(_) => Err(gridyard_net::NetError::io(
+                    "trust refresh acknowledgement was dropped",
+                )),
+            },
+            None => std::future::pending().await,
+        }
+    }
+
+    /// 完成在途信任刷新：只有真实重裁为 `TrustedMatch` 才发送确认并上报 `PairingCompleted`；
+    /// 否则回滚为 `Untrusted`、断开连接并上报 `PairingFailed`。
+    pub(crate) async fn finish_trust_refresh(
+        &mut self,
+        refresh: Result<(), gridyard_net::NetError>,
+        trust: &TrustHandle,
+        net: &mpsc::Sender<NetCommand>,
+        events: &mpsc::Sender<CoreEvent>,
+    ) -> Result<(), CoreError> {
+        let Some(pending) = self.pending_trust_refresh.take() else {
+            return Ok(());
         };
         if let Err(error) = refresh {
             let code = error.code.clone();
             self.gate.cancel();
             let _ = trust
                 .set_pin(
-                    peer_id.to_hex_string(),
-                    info.peer_pubkey.to_hex_string(),
+                    pending.peer_id.to_hex_string(),
+                    pending.info.peer_pubkey.to_hex_string(),
                     TrustState::Untrusted,
                 )
                 .await;
-            let _ = disconnect_peer(net, peer_id).await;
-            self.publish_failure(Some(peer_id), code, None, events)
+            let _ = disconnect_peer(net, pending.peer_id).await;
+            self.publish_failure(Some(pending.peer_id), code, None, events)
                 .await?;
             return Err(net_error(error));
         }
-        if reply_accepted {
+        if pending.reply_accepted {
             send_pair_response(
                 net,
-                peer_id,
+                pending.peer_id,
                 PairRsp {
-                    method: self.gate.active_method().unwrap_or(PairMethod::Sas6),
+                    method: pending.method,
                     peer_id: self.local_peer_id,
                     accepted: true,
                     reason: None,
@@ -838,10 +925,11 @@ impl PairingActor {
             .await?;
         }
         self.gate.completed();
-        self.publish_trust(peer_id, "Trusted", events).await?;
+        self.publish_trust(pending.peer_id, "Trusted", events)
+            .await?;
         events
             .send(CoreEvent::PairingCompleted {
-                peer_id: peer_id.to_hex_string(),
+                peer_id: pending.peer_id.to_hex_string(),
             })
             .await
             .map_err(|_| CoreError::new(ErrorCode::IoError, "core event channel is closed"))
@@ -1028,6 +1116,9 @@ impl PairingActor {
     }
 
     pub(crate) fn timeout_remaining_ms(&self) -> Option<u64> {
+        if self.pending_trust_refresh.is_some() {
+            return None;
+        }
         self.gate.timeout_remaining_ms(self.now_ms())
     }
 
@@ -1427,32 +1518,33 @@ mod tests {
             })
         ));
         {
-            let confirm = actor.handle_net_event(
-                NetEvent::PairFrameReceived {
-                    frame: PairFrame::Response {
-                        peer_id: info.peer_id,
-                        response: PairRsp {
-                            method: PairMethod::Sas6,
+            actor
+                .handle_net_event(
+                    NetEvent::PairFrameReceived {
+                        frame: PairFrame::Response {
                             peer_id: info.peer_id,
-                            accepted: true,
-                            reason: None,
-                            error_code: None,
+                            response: PairRsp {
+                                method: PairMethod::Sas6,
+                                peer_id: info.peer_id,
+                                accepted: true,
+                                reason: None,
+                                error_code: None,
+                            },
                         },
                     },
-                },
-                storage.trust(),
-                &net_tx,
-                &event_tx,
-            );
-            tokio::pin!(confirm);
-            let refresh = tokio::select! {
-                result = &mut confirm => panic!("peer confirmation finished before trust refresh: {result:?}"),
-                command = net_rx.recv() => command.expect("trusted peer refresh command"),
-            };
+                    storage.trust(),
+                    &net_tx,
+                    &event_tx,
+                )
+                .await
+                .expect("peer confirmation starts non-blocking trust refresh");
+            let refresh = net_rx.recv().await.expect("trusted peer refresh command");
             let (refresh_peer, refresh_reply) = take_refresh_trust(refresh);
             assert_eq!(refresh_peer, info.peer_id);
             refresh_reply.send(Ok(())).expect("refresh trust ack");
-            confirm
+            let refreshed = actor.next_trust_refresh().await;
+            actor
+                .finish_trust_refresh(refreshed, storage.trust(), &net_tx, &event_tx)
                 .await
                 .expect("peer has independently confirmed the SAS");
         }
@@ -1534,28 +1626,27 @@ mod tests {
 
         // 对端接受 → 触发 complete_pairing：先发 RefreshTrust，等回执后才算完成。
         {
-            let complete = actor.handle_net_event(
-                NetEvent::PairFrameReceived {
-                    frame: PairFrame::Response {
-                        peer_id: info.peer_id,
-                        response: PairRsp {
-                            method: PairMethod::Sas6,
+            actor
+                .handle_net_event(
+                    NetEvent::PairFrameReceived {
+                        frame: PairFrame::Response {
                             peer_id: info.peer_id,
-                            accepted: true,
-                            reason: None,
-                            error_code: None,
+                            response: PairRsp {
+                                method: PairMethod::Sas6,
+                                peer_id: info.peer_id,
+                                accepted: true,
+                                reason: None,
+                                error_code: None,
+                            },
                         },
                     },
-                },
-                storage.trust(),
-                &net_tx,
-                &event_tx,
-            );
-            tokio::pin!(complete);
-            let refresh = tokio::select! {
-                result = &mut complete => panic!("pairing completed before trust refresh: {result:?}"),
-                command = net_rx.recv() => command.expect("refresh command"),
-            };
+                    storage.trust(),
+                    &net_tx,
+                    &event_tx,
+                )
+                .await
+                .expect("complete_pairing enqueues non-blocking trust refresh");
+            let refresh = net_rx.recv().await.expect("refresh command");
             let (refresh_peer, refresh_reply) = take_refresh_trust(refresh);
             assert_eq!(refresh_peer, info.peer_id);
             // 刷新失败（链路不存在/对端拒绝/超时）：Core 不得报告配对完成。
@@ -1565,7 +1656,10 @@ mod tests {
                     "Revoked",
                 )))
                 .expect("send refresh failure");
-            let outcome = complete.await;
+            let refreshed = actor.next_trust_refresh().await;
+            let outcome = actor
+                .finish_trust_refresh(refreshed, storage.trust(), &net_tx, &event_tx)
+                .await;
             assert!(
                 outcome.is_err(),
                 "refresh failure must fail pairing completion"
@@ -1648,32 +1742,35 @@ mod tests {
         ));
 
         {
-            let confirm = actor.handle_command(
-                CoreCommand::ConfirmPairing {
-                    peer_id: info.peer_id.to_hex_string(),
-                },
-                storage.trust(),
-                &net_tx,
-                &event_tx,
-                None,
-            );
-            tokio::pin!(confirm);
-            let refresh = tokio::select! {
-                result = &mut confirm => panic!("local confirmation completed before trust refresh: {result:?}"),
-                command = net_rx.recv() => command.expect("trusted peer refresh command"),
-            };
+            actor
+                .handle_command(
+                    CoreCommand::ConfirmPairing {
+                        peer_id: info.peer_id.to_hex_string(),
+                    },
+                    storage.trust(),
+                    &net_tx,
+                    &event_tx,
+                    None,
+                )
+                .await
+                .expect("local confirmation enqueues non-blocking trust refresh");
+            let refresh = net_rx.recv().await.expect("trusted peer refresh command");
             let (refresh_peer, refresh_reply) = take_refresh_trust(refresh);
             assert_eq!(refresh_peer, info.peer_id);
             // 回执「刷新完成」后，配对才继续向对端发出 accepted 响应。
             refresh_reply.send(Ok(())).expect("refresh trust ack");
+            let refreshed = actor.next_trust_refresh().await;
+            let complete =
+                actor.finish_trust_refresh(refreshed, storage.trust(), &net_tx, &event_tx);
+            tokio::pin!(complete);
             let reply = tokio::select! {
-                result = &mut confirm => panic!("local confirmation completed before accepted response: {result:?}"),
+                result = &mut complete => panic!("local confirmation completed before accepted response: {result:?}"),
                 command = net_rx.recv() => command.expect("responder's accepted confirmation"),
             };
             let (reply_peer, response) = take_pair_response(reply);
             assert_eq!(reply_peer, info.peer_id);
             assert!(response.accepted);
-            confirm.await.expect("complete after both confirmations");
+            complete.await.expect("complete after both confirmations");
         }
 
         assert_eq!(
@@ -1903,32 +2000,35 @@ mod tests {
             })
         ));
         {
-            let confirm = actor.handle_net_event(
-                NetEvent::PairFrameReceived {
-                    frame: PairFrame::Response {
-                        peer_id: info.peer_id,
-                        response: PairRsp {
-                            method: PairMethod::Sas6,
+            actor
+                .handle_net_event(
+                    NetEvent::PairFrameReceived {
+                        frame: PairFrame::Response {
                             peer_id: info.peer_id,
-                            accepted: true,
-                            reason: None,
-                            error_code: None,
+                            response: PairRsp {
+                                method: PairMethod::Sas6,
+                                peer_id: info.peer_id,
+                                accepted: true,
+                                reason: None,
+                                error_code: None,
+                            },
                         },
                     },
-                },
-                storage.trust(),
-                &net_tx,
-                &event_tx,
-            );
-            tokio::pin!(confirm);
-            let refresh = tokio::select! {
-                result = &mut confirm => panic!("peer confirmation finished before trust refresh: {result:?}"),
-                command = net_rx.recv() => command.expect("trusted peer refresh command"),
-            };
+                    storage.trust(),
+                    &net_tx,
+                    &event_tx,
+                )
+                .await
+                .expect("accepted peer response enqueues non-blocking trust refresh");
+            let refresh = net_rx.recv().await.expect("trusted peer refresh command");
             let (refresh_peer, refresh_reply) = take_refresh_trust(refresh);
             assert_eq!(refresh_peer, info.peer_id);
             refresh_reply.send(Ok(())).expect("refresh trust ack");
-            confirm.await.expect("accepted peer response");
+            let refreshed = actor.next_trust_refresh().await;
+            actor
+                .finish_trust_refresh(refreshed, storage.trust(), &net_tx, &event_tx)
+                .await
+                .expect("accepted peer response");
         }
         assert_eq!(
             storage

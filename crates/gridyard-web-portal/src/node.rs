@@ -132,6 +132,10 @@ impl GenerationWatch {
         }
     }
 
+    pub(crate) fn is_current(&self, domain: SessionDomain, expected_generation: u64) -> bool {
+        self.current_generation(domain) == expected_generation
+    }
+
     #[cfg(feature = "test-util")]
     pub(crate) fn current(&self, domain: SessionDomain) -> u64 {
         self.current_generation(domain)
@@ -418,32 +422,43 @@ pub(crate) struct TaskAborts {
 }
 
 impl TaskAborts {
+    fn prune_finished(handles: &mut Vec<tokio::task::AbortHandle>) {
+        handles.retain(|handle| !handle.is_finished());
+    }
+
     /// 登记一个已提交到 `TaskTracker` 的异步任务的 abort 句柄。
     pub(crate) fn register<T>(&self, handle: &tokio::task::JoinHandle<T>) {
         let mut handles = self
             .handles
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        handles.push(handle.abort_handle());
+        Self::prune_finished(&mut handles);
+        if !handle.is_finished() {
+            handles.push(handle.abort_handle());
+        }
     }
 
     /// 中止全部已登记任务（`spawn_blocking` 已在运行时不可抢占，abort 仅在其尚未开始时生效）。
     pub(crate) fn abort_all(&self) {
-        let handles = self
+        let mut handles = self
             .handles
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Self::prune_finished(&mut handles);
         for handle in handles.iter() {
             handle.abort();
         }
+        Self::prune_finished(&mut handles);
     }
 
-    /// 已登记句柄数（停机日志与测试用）。
+    /// 已登记且仍未完成的句柄数（停机日志与测试用）。
     pub(crate) fn len(&self) -> usize {
-        self.handles
+        let mut handles = self
+            .handles
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .len()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Self::prune_finished(&mut handles);
+        handles.len()
     }
 }
 
@@ -1774,6 +1789,28 @@ mod tests {
             .expect("预算内应正常汇合");
         assert!(services.tracker.is_empty());
         assert!(finished.await.is_ok(), "预算内完成的任务不得被 abort");
+    }
+
+    #[tokio::test]
+    async fn task_aborts_prunes_finished_handles_and_stays_bounded() {
+        let aborts = TaskAborts::default();
+        for _ in 0..32 {
+            let handle = tokio::spawn(async {});
+            aborts.register(&handle);
+            handle.await.expect("short task completes");
+        }
+        assert_eq!(
+            aborts.len(),
+            0,
+            "completed tasks must be pruned immediately"
+        );
+
+        let pending = tokio::spawn(std::future::pending::<()>());
+        aborts.register(&pending);
+        assert_eq!(aborts.len(), 1);
+        aborts.abort_all();
+        assert!(pending.await.is_err());
+        assert_eq!(aborts.len(), 0);
     }
 
     #[test]

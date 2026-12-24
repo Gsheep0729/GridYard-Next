@@ -511,17 +511,19 @@ pub fn create_staging(dest_dir: &Path, desired_name: &str) -> io::Result<(PathBu
 }
 
 /// 兼容发布运行期失败的两种形态。
-enum CompatFailure {
-    /// 运行期出错。`half_product_left` 为 `true` 表示本次新建的半成品删除失败、仍留在目标名下
-    /// （此时意图记录必须保留，供启动扫描告警）。
-    Runtime {
-        /// 主错误。
-        err: io::Error,
-        /// 目标名下是否仍残留半成品。
-        half_product_left: bool,
-    },
-    /// 目标已完整写出并落盘，但删除暂存源 `.part` 失败。
-    SourceRetained(io::Error),
+enum CompatCopyOutcome {
+    /// 复制与 `sync_all` 均已完成，进入可门控提交阶段。
+    Ready,
+    /// 复制期间收到取消信号，目标名下未提交任何内容。
+    Cancelled,
+}
+
+/// 删除本次新建的半成品文件；返回目标名下是否**不再存在**该半成品。
+fn remove_half_product(candidate: &Path) -> bool {
+    match fs::remove_file(candidate) {
+        Ok(()) => true,
+        Err(remove_err) => remove_err.kind() == io::ErrorKind::NotFound,
+    }
 }
 
 /// 带意图日志的兼容发布（`03` §7.3 步骤 (1)–(5) 的安全封装）：先记意图，再复制发布，成功后
@@ -533,15 +535,55 @@ enum CompatFailure {
 /// 直接跳过，不产生日志写入。唯一保留意图记录的情形是「半成品删除失败」——这样启动扫描才能
 /// 发现它。
 ///
-/// `record` 失败发生在任何副作用之前，原样返回；终态之后的 `clear` 属于簿记，失败不改变发布
-/// 结果（残留记录因 `.part` 已不存在而不会被扫描判为中断）。
+/// `record` 失败发生在任何副作用之前，原样返回；终态之后的 `clear` 仍是发布完成的必要步骤，
+/// 失败会向上层返回错误并保留意图记录，避免把未完成的第五步报告为成功。
 pub fn publish_compat_journaled(
     journal: &CompatJournal,
     source: &Path,
     dest_dir: &Path,
     desired_name: &str,
 ) -> Result<PathBuf, PublishError> {
+    match publish_compat_journaled_cancellable(
+        journal,
+        source,
+        dest_dir,
+        desired_name,
+        || false,
+        |commit| Some(commit()),
+    )? {
+        Some(path) => Ok(path),
+        None => Err(PublishError::Io(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "compat publish canceled",
+        ))),
+    }
+}
+
+/// 可取消的带意图日志兼容发布：把长文件复制放在调用方短闸门之外，仅在最终提交期经
+/// `with_commit_gate` 持锁执行 `(4)` 删除 `.part`、`(5)` `sync_dir` 与清除意图记录。
+///
+/// - `should_cancel`：在候选 `record`/`create_new` 前、每 [`COMPAT_COPY_CHUNK_BYTES`] 复制块前后及
+///   `output.sync_all()` 前调用；返回 `true` 时删除本次新建的半成品（删除失败则保留意图记录供
+///   启动告警）、保留 `.part` 不动，并返回 `Ok(None)`。
+/// - `with_commit_gate`：在 `output.sync_all()` 并关闭句柄**之后**调用。调用方在取得短闸门并复核
+///   代次/停机后调用 `commit()`，或直接返回 `None` 放弃提交；若未调用 `commit()` 且返回 `None`，
+///   本函数删除本次新建的半成品（删除失败则保留意图记录）、保留 `.part`，并返回 `Ok(None)`。
+pub fn publish_compat_journaled_cancellable<F, G>(
+    journal: &CompatJournal,
+    source: &Path,
+    dest_dir: &Path,
+    desired_name: &str,
+    mut should_cancel: F,
+    with_commit_gate: G,
+) -> Result<Option<PathBuf>, PublishError>
+where
+    F: FnMut() -> bool,
+    G: FnOnce(&mut dyn FnMut() -> Result<(), PublishError>) -> Option<Result<(), PublishError>>,
+{
     reject_unsafe_file_name(desired_name)?;
+    if should_cancel() {
+        return Ok(None);
+    }
     let source_meta = fs::symlink_metadata(source).map_err(PublishError::Io)?;
     if source_meta.file_type().is_symlink() {
         return Err(PublishError::Io(io::Error::new(
@@ -551,6 +593,9 @@ pub fn publish_compat_journaled(
     }
     let part_len = source_meta.len();
     for attempt in 0..=MAX_NAME_AVOID_ATTEMPTS {
+        if should_cancel() {
+            return Ok(None);
+        }
         let candidate = dest_dir.join(avoided_file_name(desired_name, attempt));
         // 快路径预检：已被占用的名字直接试下一个，不产生日志写入；真正的独占裁决仍以 create_new 为准。
         if fs::symlink_metadata(&candidate).is_ok() {
@@ -565,9 +610,7 @@ pub fn publish_compat_journaled(
             len: part_len,
         };
         journal.record(&intent)?;
-        let clear_intent = || {
-            let _ = journal.clear(&intent.id);
-        };
+        let clear_intent = || journal.clear(&intent.id);
 
         // (2) create_new(true) 独占创建最终文件名。
         let output = match OpenOptions::new()
@@ -578,7 +621,7 @@ pub fn publish_compat_journaled(
             Ok(file) => file,
             Err(err) => {
                 let collision = err.kind() == io::ErrorKind::AlreadyExists;
-                clear_intent();
+                clear_intent()?;
                 if collision {
                     continue;
                 }
@@ -586,59 +629,74 @@ pub fn publish_compat_journaled(
             }
         };
 
-        // (3)–(5) 分块复制 → sync_all → 关闭 → 删除 .part → sync_dir。
-        return match copy_and_finish(source, &candidate, output) {
-            Ok(()) => {
-                clear_intent();
-                Ok(candidate)
-            }
-            Err(CompatFailure::Runtime {
-                err,
-                half_product_left,
-            }) => {
-                if !half_product_left {
-                    clear_intent();
+        // (3) 分块复制（可取消）→ sync_all → 关闭句柄。
+        match copy_and_sync(source, output, &mut should_cancel) {
+            Ok(CompatCopyOutcome::Ready) => {}
+            Ok(CompatCopyOutcome::Cancelled) => {
+                if remove_half_product(&candidate) {
+                    clear_intent()?;
                 }
-                Err(PublishError::Io(err))
+                return Ok(None);
             }
-            Err(CompatFailure::SourceRetained(err)) => {
-                clear_intent();
-                Err(PublishError::PublishedButSourceRetained(err))
+            Err(err) => {
+                if remove_half_product(&candidate) {
+                    clear_intent()?;
+                }
+                return Err(PublishError::Io(err));
+            }
+        }
+
+        // (4)–(5) 删除 .part → sync_dir → 清除意图记录（由调用方短闸门包裹）。
+        let mut commit_called = false;
+        let mut commit = || -> Result<(), PublishError> {
+            commit_called = true;
+            if let Err(err) = fs::remove_file(source) {
+                let _ = platform::sync_directory(parent_directory(&candidate));
+                clear_intent()?;
+                return Err(PublishError::PublishedButSourceRetained(err));
+            }
+            if let Err(err) = platform::sync_directory(parent_directory(&candidate)) {
+                clear_intent()?;
+                return Err(PublishError::Io(err));
+            }
+            clear_intent()
+        };
+        return match with_commit_gate(&mut commit) {
+            Some(Ok(())) => Ok(Some(candidate)),
+            Some(Err(err)) => Err(err),
+            None => {
+                if !commit_called && remove_half_product(&candidate) {
+                    clear_intent()?;
+                }
+                Ok(None)
             }
         };
     }
     Err(PublishError::Collision)
 }
 
-/// 兼容发布的 (3)–(5)：句柄在复制期间始终由本进程持有。
-fn copy_and_finish(source: &Path, candidate: &Path, mut output: File) -> Result<(), CompatFailure> {
-    let copied = copy_chunks(source, &mut output).and_then(|()| output.sync_all());
+/// 兼容发布的 (3)：句柄在复制期间始终由本进程持有，返回前必定已关闭。
+fn copy_and_sync(
+    source: &Path,
+    mut output: File,
+    should_cancel: &mut dyn FnMut() -> bool,
+) -> io::Result<CompatCopyOutcome> {
+    let copied = copy_chunks_cancellable(source, &mut output, should_cancel).and_then(|outcome| {
+        if matches!(outcome, CompatCopyOutcome::Ready) {
+            output.sync_all()?;
+        }
+        Ok(outcome)
+    });
     drop(output);
-    if let Err(err) = copied {
-        // 运行期出错：删除本次新建的半成品、保留 .part。
-        let removed = match fs::remove_file(candidate) {
-            Ok(()) => true,
-            Err(remove_err) => remove_err.kind() == io::ErrorKind::NotFound,
-        };
-        return Err(CompatFailure::Runtime {
-            err,
-            half_product_left: !removed,
-        });
-    }
-    // (4) 删除 .part。目标已完整：失败时保留目标与 .part，严禁回滚删除目标。
-    if let Err(err) = fs::remove_file(source) {
-        let _ = platform::sync_directory(parent_directory(candidate));
-        return Err(CompatFailure::SourceRetained(err));
-    }
-    // (5) sync_dir：此时目标已完整、.part 已删除。
-    platform::sync_directory(parent_directory(candidate)).map_err(|err| CompatFailure::Runtime {
-        err,
-        half_product_left: false,
-    })
+    copied
 }
 
 /// 按 [`COMPAT_COPY_CHUNK_BYTES`] 分块把 `source` 复制到 `output`（块缓冲置于堆上，不占线程栈）。
-fn copy_chunks(source: &Path, output: &mut File) -> io::Result<()> {
+fn copy_chunks_cancellable(
+    source: &Path,
+    output: &mut File,
+    should_cancel: &mut dyn FnMut() -> bool,
+) -> io::Result<CompatCopyOutcome> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -649,9 +707,12 @@ fn copy_chunks(source: &Path, output: &mut File) -> io::Result<()> {
     let mut input = options.open(source)?;
     let mut buffer = Box::new([0_u8; COMPAT_COPY_CHUNK_BYTES]);
     loop {
+        if should_cancel() {
+            return Ok(CompatCopyOutcome::Cancelled);
+        }
         let read = input.read(buffer.as_mut_slice())?;
         if read == 0 {
-            return Ok(());
+            return Ok(CompatCopyOutcome::Ready);
         }
         output.write_all(&buffer[..read])?;
     }
@@ -696,6 +757,12 @@ pub fn replace_owned_state_file(
     let target = validate_owned_state_target(app_data_dir, path)?;
     if target.parent_missing {
         create_owned_state_parent(&target.parent)?;
+    }
+    #[cfg(any(test, feature = "audit-guard"))]
+    if let Some(err) =
+        crate::fault_injection::next_failure(crate::fault_injection::Primitive::OwnedStateReplace)
+    {
+        return Err(StateFileError::Io(err));
     }
     let (temporary, mut file) = create_owned_state_temporary(&target)?;
 
@@ -884,3 +951,170 @@ fn probe_with_temporaries(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cancellable_compat_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Result<Self, io::Error> {
+            static SEQ: AtomicUsize = AtomicUsize::new(0);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let id = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "gy-fs-atomic-{label}-{}-{nanos}-{id}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path)?;
+            Ok(Self(path))
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn cancellable_compat_removes_half_product_and_clears_intent_mid_copy() -> TestResult {
+        let root = TempDir::new("cancel-mid")?;
+        let app = root.0.join("app");
+        let dest = root.0.join("dest");
+        fs::create_dir(&app)?;
+        fs::create_dir(&dest)?;
+        let journal = CompatJournal::open(&app)?;
+        let part = dest.join("large.part");
+        fs::write(&part, vec![0xAB_u8; COMPAT_COPY_CHUNK_BYTES * 2 + 128])?;
+
+        let mut checks = 0_usize;
+        let outcome = publish_compat_journaled_cancellable(
+            &journal,
+            &part,
+            &dest,
+            "large.bin",
+            || {
+                checks += 1;
+                // 前两次放行（pre-check + 首块前），第二块开始前取消。
+                checks >= 4
+            },
+            |commit| Some(commit()),
+        )?;
+
+        assert!(outcome.is_none());
+        assert!(!dest.join("large.bin").exists());
+        assert!(part.exists(), ".part must be left for caller cleanup");
+        assert!(journal.scan_interrupted()?.is_empty());
+        assert!(fs::read_to_string(&journal.path)?.trim().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn cancellable_compat_commit_gate_abort_cleans_candidate_and_preserves_part() -> TestResult {
+        let root = TempDir::new("cancel-gate")?;
+        let app = root.0.join("app");
+        let dest = root.0.join("dest");
+        fs::create_dir(&app)?;
+        fs::create_dir(&dest)?;
+        let journal = CompatJournal::open(&app)?;
+        let part = dest.join("ready.part");
+        fs::write(&part, b"complete-bytes")?;
+
+        let mut gate_called = false;
+        let outcome = publish_compat_journaled_cancellable(
+            &journal,
+            &part,
+            &dest,
+            "ready.bin",
+            || false,
+            |_commit| {
+                gate_called = true;
+                None
+            },
+        )?;
+
+        assert!(gate_called);
+        assert!(outcome.is_none());
+        assert!(!dest.join("ready.bin").exists());
+        assert!(part.exists());
+        assert!(fs::read_to_string(&journal.path)?.trim().is_empty());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellable_compat_keeps_intent_when_half_product_removal_fails() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct DirModeGuard {
+            path: PathBuf,
+            restore_mode: u32,
+        }
+
+        impl Drop for DirModeGuard {
+            fn drop(&mut self) {
+                let _ =
+                    fs::set_permissions(&self.path, fs::Permissions::from_mode(self.restore_mode));
+            }
+        }
+
+        let root = TempDir::new("cancel-keep-intent")?;
+        let app = root.0.join("app");
+        let dest = root.0.join("dest");
+        fs::create_dir(&app)?;
+        fs::create_dir(&dest)?;
+        let original_mode = fs::metadata(&dest)?.permissions().mode();
+        let journal = CompatJournal::open(&app)?;
+        let part = dest.join("stuck.part");
+        fs::write(&part, vec![0xCD_u8; COMPAT_COPY_CHUNK_BYTES + 64])?;
+        let _guard = DirModeGuard {
+            path: dest.clone(),
+            restore_mode: original_mode,
+        };
+
+        let mut checks = 0_usize;
+        let mut locked = false;
+        let mut chmod_err: Option<io::Error> = None;
+        let outcome = publish_compat_journaled_cancellable(
+            &journal,
+            &part,
+            &dest,
+            "stuck.bin",
+            || {
+                checks += 1;
+                if checks == 4 && dest.join("stuck.bin").exists() {
+                    if let Err(err) = fs::set_permissions(&dest, fs::Permissions::from_mode(0o555))
+                    {
+                        chmod_err = Some(err);
+                    } else {
+                        locked = true;
+                    }
+                    return true;
+                }
+                false
+            },
+            |commit| Some(commit()),
+        )?;
+        if let Some(err) = chmod_err {
+            return Err(Box::new(err));
+        }
+
+        assert!(locked);
+        assert!(outcome.is_none());
+        assert!(dest.join("stuck.bin").exists());
+        assert!(part.exists());
+        let interrupted = journal.scan_interrupted()?;
+        assert_eq!(interrupted.len(), 1);
+        assert_eq!(interrupted[0].intent.target, dest.join("stuck.bin"));
+        Ok(())
+    }
+}

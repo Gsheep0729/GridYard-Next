@@ -38,6 +38,7 @@ const VERIFIED_FP_KEY = "gridyard.portal.verified.fp.v1";
 const VERIFIED_FIRST16_KEY = "gridyard.portal.verified.first16.v1";
 const VERIFIED_LAST16_KEY = "gridyard.portal.verified.last16.v1";
 const LOCK_UNTIL_KEY = "gridyard.portal.pin_locked_until_ms.v1";
+const IME_GRACE_WINDOW_MS = 80;
 
 const HEX16_RE = /^[0-9a-f]{16}$/;
 const BANNED_SAFETY_RE = /\u5b89\u5168/g;
@@ -46,6 +47,9 @@ const PORTAL_ERROR_OVERRIDES: Readonly<Record<string, string>> = {
   UnsafePath: "文件名不合规，已拒收。",
   DiskPublishUnsupportedFs: "当前接收目录不支持无覆盖原子写入，已阻止保存。",
   ProtocolViolation: "传输数据不符合协议规则，连接已关闭。",
+  PublishedButSourceRetained: "文件已写入目标目录，但临时文件仍保留，请人工核查。",
+  TrustPinsCorrupted: "本地信任库损坏或无法可靠写入，已停用自动信任与传输。",
+  TrustMismatchPersistFailed: "本地信任库无法可靠写入，已停用自动信任与传输。",
 };
 
 type VerifyState = "unverified" | "verified" | "mismatch";
@@ -82,6 +86,8 @@ interface PortalState {
   serverStopping: boolean;
   restorePending: boolean;
   certChangedAlert: boolean;
+  imeComposing: boolean;
+  lastCompositionEndMs: number | null;
 }
 
 function makeStorage(getter: () => Storage | undefined): StorageLike {
@@ -113,9 +119,9 @@ function makeStorage(getter: () => Storage | undefined): StorageLike {
 const sessionStore = makeStorage(() => window.sessionStorage);
 const localStore = makeStorage(() => window.localStorage);
 
-function byId<T extends HTMLElement>(id: string): T | null {
+function byId(id: string): HTMLElement | null {
   const node = document.getElementById(id);
-  return node instanceof HTMLElement ? (node as T) : null;
+  return node instanceof HTMLElement ? node : null;
 }
 
 function byIdInput(id: string): HTMLInputElement | null {
@@ -379,6 +385,8 @@ function createInitialState(): PortalState {
     serverStopping: false,
     restorePending: false,
     certChangedAlert: false,
+    imeComposing: false,
+    lastCompositionEndMs: null,
   };
 
   if (parseError) {
@@ -1377,8 +1385,8 @@ function uploadSelectedFile(): void {
     finishXhr();
     setProgress(0, "0 B", formatBytes(file.size), true);
     showUploadErrorBanner(
-      "上传已取消 · 临时文件已清理",
-      "已中止发送。服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传，如需发送请重新开始）。",
+      "上传已取消 · 结果待确认",
+      "已中止发送，但浏览器未收到服务端清理回执，请在桌面端核查正式文件与 .part 临时文件（一期不支持浏览器断点续传，如需发送请重新开始）。",
     );
     setText("upload-status", "上传已取消。");
   };
@@ -1387,8 +1395,8 @@ function uploadSelectedFile(): void {
     finishXhr();
     setProgress(0, "0 B", formatBytes(file.size), true);
     showUploadErrorBanner(
-      "连接中断 · 临时文件已清理",
-      "与本地桌面端的连接已断开，未写入正式文件。服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传，请重新发送）。",
+      "连接中断 · 结果待确认",
+      "与本地桌面端的连接已断开，浏览器未收到服务端终态回执，无法确认正式文件或 .part 临时文件状态，请在桌面端核查后再决定是否重发。",
     );
     setText("upload-status", "上传中断：连接已断开。");
   };
@@ -1397,8 +1405,8 @@ function uploadSelectedFile(): void {
     finishXhr();
     setProgress(0, "0 B", formatBytes(file.size), true);
     showUploadErrorBanner(
-      "上传超时 · 临时文件已清理",
-      "上传响应超时，未写入正式文件。服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传，请重新发送）。",
+      "上传超时 · 结果待确认",
+      "上传响应超时，浏览器未收到服务端终态回执，无法确认正式文件或 .part 临时文件状态，请在桌面端核查后再决定是否重发。",
     );
     setText("upload-status", "上传超时。");
   };
@@ -1438,8 +1446,8 @@ function uploadSelectedFile(): void {
     if (xhr.status === 401) {
       clearSession("会话已过期或已被撤销，请重新输入 PIN。");
       showUploadErrorBanner(
-        "会话已过期 · 临时文件已清理",
-        "会话令牌已失效，未写入正式文件。服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传，请重新输入 PIN 后重发）。",
+        "会话已过期 · 结果待确认",
+        "会话令牌已失效，浏览器未收到服务端终态回执，请在桌面端核查正式文件与 .part 临时文件后重新输入 PIN。",
       );
       return;
     }
@@ -1464,13 +1472,20 @@ function uploadSelectedFile(): void {
             : errBody?.error_code;
     const baseMsg = getLocalizedErrorMessage(
       fallbackCode,
-      errBody?.message || "上传未能完成，未写入正式文件。",
+      errBody?.message || "上传未能完成，服务端终态待桌面端确认。",
     );
     setProgress(0, "0 B", formatBytes(file.size), true);
-    showUploadErrorBanner(
-      "上传未完成 · 临时文件已清理",
-      `${baseMsg} 服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传）。`,
-    );
+    if (fallbackCode === "PublishedButSourceRetained") {
+      showUploadErrorBanner(
+        "文件已发布 · 临时文件仍保留",
+        `${baseMsg} 请在桌面端核查并处理保留的 .part 文件。`,
+      );
+    } else {
+      showUploadErrorBanner(
+        "上传未完成 · 结果待确认",
+        `${baseMsg} 请求未收到可证明落盘终态的回执，请在桌面端核查文件与临时文件。`,
+      );
+    }
     setText("upload-status", baseMsg);
   };
 
@@ -1479,8 +1494,8 @@ function uploadSelectedFile(): void {
   } catch {
     finishXhr();
     showUploadErrorBanner(
-      "发送失败 · 临时文件已清理",
-      "浏览器无法读取或发送所选文件。未完成的 .part 临时文件由服务端自动清理（一期不支持浏览器断点续传）。",
+      "发送失败 · 结果待确认",
+      "浏览器无法读取或发送所选文件，未收到服务端终态回执；请在桌面端核查正式文件与 .part 临时文件。",
     );
   }
 }
@@ -1599,11 +1614,37 @@ function distributePinDigits(inputs: HTMLInputElement[], startIndex: number, raw
   inputs[nextFocus]?.focus();
 }
 
+function pinImeGraceWindowActive(): boolean {
+  return (
+    state.lastCompositionEndMs !== null &&
+    Date.now() - state.lastCompositionEndMs < IME_GRACE_WINDOW_MS
+  );
+}
+
+function pinImeBlocked(event: KeyboardEvent): boolean {
+  return state.imeComposing || event.isComposing || event.keyCode === 229 || pinImeGraceWindowActive();
+}
+
 function bindPinInputs(): void {
   const inputs = getPinInputs();
   inputs.forEach((input, index) => {
+    input.addEventListener("compositionstart", () => {
+      state.imeComposing = true;
+    });
+    input.addEventListener("compositionend", () => {
+      state.imeComposing = false;
+      state.lastCompositionEndMs = Date.now();
+    });
+    input.addEventListener("blur", () => {
+      state.imeComposing = false;
+      state.lastCompositionEndMs = null;
+    });
     input.addEventListener("input", (event) => {
-      if (event instanceof InputEvent && event.isComposing) {
+      if (
+        state.imeComposing ||
+        (event instanceof InputEvent && event.isComposing) ||
+        pinImeGraceWindowActive()
+      ) {
         return;
       }
       clearPinErrorVisual();
@@ -1620,7 +1661,7 @@ function bindPinInputs(): void {
     });
 
     input.addEventListener("keydown", (event) => {
-      if (event.isComposing) {
+      if (pinImeBlocked(event)) {
         return;
       }
       if (event.key === "Backspace") {

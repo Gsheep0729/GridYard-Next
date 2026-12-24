@@ -23,6 +23,7 @@ fn einval_fallback(unlink: Option<Injected>) -> FaultPlan {
         rename: Some(Injected::Os(libc::EINVAL)),
         hard_link: None,
         unlink,
+        owned_state_replace: None,
     }
 }
 

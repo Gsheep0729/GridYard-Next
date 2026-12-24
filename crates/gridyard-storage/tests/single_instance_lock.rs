@@ -47,10 +47,20 @@ async fn second_instance_is_rejected_before_any_store_file_is_opened_or_modified
     let names_before = list_sorted(dir.path());
     assert!(before.iter().any(|(name, _)| name == "gridyard.db"));
     assert!(before.iter().any(|(name, _)| name == "trust_pins.json"));
-    assert!(names_before.contains(&"gridyard.lock".to_owned()));
-    assert_eq!(storage.lock_path(), dir.path().join("gridyard.lock"));
     #[cfg(unix)]
-    assert_eq!(mode_of(storage.lock_path()), 0o600);
+    {
+        assert!(names_before.contains(&"gridyard.lock".to_owned()));
+        assert_eq!(storage.lock_path(), dir.path().join("gridyard.lock"));
+        assert_eq!(mode_of(storage.lock_path()), 0o600);
+    }
+    #[cfg(windows)]
+    {
+        assert!(!names_before.contains(&"gridyard.lock".to_owned()));
+        assert_eq!(
+            storage.lock_path(),
+            std::path::Path::new("Local\\GridYard-Next.SingleInstance")
+        );
+    }
 
     // 同一 app_data_dir 的第二次打开：被 OS 级锁拒绝
     let error = Storage::open(dir.path())
@@ -64,11 +74,12 @@ async fn second_instance_is_rejected_before_any_store_file_is_opened_or_modified
     assert_eq!(snapshot(dir.path()), before);
     assert_eq!(list_sorted(dir.path()), names_before);
 
-    // 停机（`03` §8：锁在实例生命周期内持有；锁文件从不删除）
+    // 停机（`03` §8：锁在实例生命周期内持有；Unix 锁文件从不删除）
     let drain = storage.shutdown();
     assert_eq!(drain.accepted, drain.committed);
     assert_eq!(drain.failed, 0);
     assert!(storage.is_shut_down());
+    #[cfg(unix)]
     assert!(dir.path().join("gridyard.lock").is_file());
     // 有序停机把 WAL 检查点回收进主库
     assert_eq!(drain.wal_checkpoint_completed, Some(true));
@@ -128,7 +139,8 @@ async fn second_instance_is_rejected_before_any_store_file_is_opened_or_modified
     );
     assert_eq!(storage_last.trust().inspect().await.unwrap().len(), 1);
     storage_last.shutdown();
-    // 目录只余四个固定文件：无隔离文件、无临时文件残留
+    // Unix 目录只余四个固定文件；Windows 互斥量不在目录中落盘。
+    #[cfg(unix)]
     assert_eq!(
         list_sorted(dir.path()),
         [
@@ -137,6 +149,11 @@ async fn second_instance_is_rejected_before_any_store_file_is_opened_or_modified
             "gridyard.lock",
             "trust_pins.json"
         ]
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        list_sorted(dir.path()),
+        ["compat-publish.journal", "gridyard.db", "trust_pins.json"]
     );
 }
 
@@ -156,17 +173,38 @@ async fn missing_directory_is_created_owner_only_and_lock_is_per_directory() {
         assert_eq!(mode_of(&first.join("trust_pins.json")), 0o600);
     }
     assert_eq!(storage.app_data_dir(), first.canonicalize().unwrap());
+    #[cfg(unix)]
     assert_eq!(storage.lock_path(), first.join("gridyard.lock"));
+    #[cfg(windows)]
+    assert_eq!(
+        storage.lock_path(),
+        std::path::Path::new("Local\\GridYard-Next.SingleInstance")
+    );
 
-    // 锁按目录隔离：另一个 app_data_dir 不受影响
-    let (other, _) = open(&second);
-    other
-        .trust()
-        .set_pin(owned(PEER_B), owned(KEY_B), TrustState::Pending)
-        .await
-        .unwrap();
-    other.shutdown();
+    // 锁按目录隔离（Unix）；Windows 使用当前用户的固定 Local 互斥量，不能并行打开第二个目录。
+    #[cfg(unix)]
+    {
+        let (other, _) = open(&second);
+        other
+            .trust()
+            .set_pin(owned(PEER_B), owned(KEY_B), TrustState::Pending)
+            .await
+            .unwrap();
+        other.shutdown();
+    }
+    #[cfg(windows)]
+    assert!(matches!(
+        Storage::open(&second),
+        Err(StorageError::AnotherInstanceRunning)
+    ));
     storage.shutdown();
+
+    #[cfg(windows)]
+    {
+        // 释放首个实例后，固定互斥量可再次取得；目录本身仍可正常启动。
+        let (other, _) = open(&second);
+        other.shutdown();
+    }
 
     // 目录路径被文件占用：返回 I/O 类错误而非 panic
     let occupied = root.path().join("occupied");

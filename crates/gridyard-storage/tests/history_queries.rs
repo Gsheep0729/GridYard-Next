@@ -273,13 +273,14 @@ async fn sessions_items_and_chat_round_trip_with_filters_and_pagination() {
         .unwrap();
     assert_eq!(chats_of_b.len(), 10);
     // 游标分页：从最新一条往回翻，每页 16 条，无缝且不重复
-    let mut cursor: Option<u64> = None;
+    let mut cursor: Option<(u64, String)> = None;
     let mut pages: Vec<usize> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     loop {
         let page = history
             .list_chat_messages(ChatFilter {
-                before_utc_ms: cursor,
+                before_utc_ms: cursor.as_ref().map(|(utc_ms, _)| *utc_ms),
+                before_msg_id: cursor.as_ref().map(|(_, msg_id)| msg_id.clone()),
                 peer_id: Some(owned(PEER_A)),
                 limit: 16,
             })
@@ -290,12 +291,52 @@ async fn sessions_items_and_chat_round_trip_with_filters_and_pagination() {
         }
         pages.push(page.len());
         for row in &page {
-            assert!(seen.insert(row.utc_ms));
+            assert!(seen.insert(row.msg_id.clone()));
         }
-        cursor = Some(page.last().unwrap().utc_ms);
+        let last = page.last().unwrap();
+        cursor = Some((last.utc_ms, last.msg_id.clone()));
     }
     assert_eq!(pages, [16, 14]);
     assert_eq!(seen.len(), 30);
+
+    // 同毫秒复合游标：排序键相同的记录跨页时不得遗漏。
+    for index in 40..43 {
+        let mut row = chat(index);
+        row.utc_ms = 1_700_000_100_000;
+        history.insert_chat_message(row).await.unwrap();
+    }
+    let first = history
+        .list_chat_messages(ChatFilter {
+            peer_id: Some(owned(PEER_A)),
+            limit: 2,
+            ..ChatFilter::default()
+        })
+        .await
+        .unwrap();
+    let last = first.last().unwrap();
+    let second = history
+        .list_chat_messages(ChatFilter {
+            peer_id: Some(owned(PEER_A)),
+            before_utc_ms: Some(last.utc_ms),
+            before_msg_id: Some(last.msg_id.clone()),
+            limit: 2,
+        })
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(second.first().unwrap().msg_id, chat(40).msg_id);
+    let same_ms_ids: std::collections::BTreeSet<_> = first
+        .iter()
+        .chain(second.iter())
+        .filter(|row| row.utc_ms == last.utc_ms)
+        .map(|row| row.msg_id.clone())
+        .collect();
+    assert_eq!(
+        same_ms_ids,
+        [chat(40).msg_id, chat(41).msg_id, chat(42).msg_id]
+            .into_iter()
+            .collect()
+    );
     let newest = history
         .list_chat_messages(ChatFilter {
             limit: 3,
@@ -308,7 +349,7 @@ async fn sessions_items_and_chat_round_trip_with_filters_and_pagination() {
             .iter()
             .map(|row| row.body.clone())
             .collect::<Vec<_>>(),
-        ["message 39", "message 38", "message 37"]
+        ["message 42", "message 41", "message 40"]
     );
     invalid(
         history
@@ -359,7 +400,7 @@ async fn sessions_items_and_chat_round_trip_with_filters_and_pagination() {
             stats.chat_messages,
             stats.peer_cache_entries
         ),
-        (6, 15, 40, 3)
+        (6, 15, 43, 3)
     );
 
     // 字段级校验：不合法的行在 Rust 侧即被拒绝（`InvalidArgument{field}`），不触达数据库
@@ -417,6 +458,54 @@ async fn sessions_items_and_chat_round_trip_with_filters_and_pagination() {
         TerminalState::Failed
     );
 
+    storage.shutdown();
+}
+
+#[tokio::test]
+async fn session_cursor_keeps_same_millisecond_rows() {
+    let dir = TempDir::new("history-session-cursor");
+    let (storage, _) = open(dir.path());
+    let history = storage.history();
+    let same_ms = 1_700_000_100_000;
+
+    for index in 100..103 {
+        let mut row = session(index);
+        row.created_at_ms = same_ms;
+        row.finished_at_ms = Some(same_ms + 1);
+        history.insert_session(row).await.unwrap();
+    }
+
+    let first = history
+        .list_sessions(SessionFilter {
+            limit: 2,
+            ..SessionFilter::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 2);
+    assert!(first.iter().all(|row| row.created_at_ms == same_ms));
+    let last = first.last().unwrap();
+
+    let second = history
+        .list_sessions(SessionFilter {
+            before_created_ms: Some(last.created_at_ms),
+            before_session_id: Some(last.session_id.clone()),
+            limit: 2,
+            ..SessionFilter::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].created_at_ms, same_ms);
+
+    let observed: std::collections::BTreeSet<_> = first
+        .iter()
+        .chain(second.iter())
+        .map(|row| row.session_id.clone())
+        .collect();
+    let expected: std::collections::BTreeSet<_> =
+        (100..103).map(|index| session(index).session_id).collect();
+    assert_eq!(observed, expected);
     storage.shutdown();
 }
 

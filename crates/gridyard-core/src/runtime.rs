@@ -532,7 +532,19 @@ impl CoreRuntime {
                         "invalid web upload digest",
                     ));
                 }
-                self.archive_web_upload(&file_name, bytes).await?;
+                if let Err(error) = self.archive_web_upload(&file_name, bytes).await {
+                    tracing::warn!(
+                        target: "gridyard_core::history",
+                        code = error.code.code(),
+                        "web upload history archive failed; upload remains saved"
+                    );
+                    self.publish_event(CoreEvent::Error {
+                        code: error.code.code().to_owned(),
+                        detail: "history unavailable; web upload was preserved".to_owned(),
+                        session_id: None,
+                    })
+                    .await?;
+                }
                 self.publish_event(CoreEvent::WebPortalUploadCompleted {
                     file_name,
                     bytes,
@@ -791,15 +803,35 @@ impl CoreRuntime {
                     .as_ref()
                     .ok_or_else(|| CoreError::new(ErrorCode::IoError, "storage is shut down"))?
                     .history();
-                history
+                let mut archive_err = history
                     .insert_session(session)
                     .await
-                    .map_err(storage_error)?;
-                for item in items {
-                    history
-                        .upsert_transfer_item(item)
-                        .await
-                        .map_err(storage_error)?;
+                    .map_err(storage_error)
+                    .err();
+                if archive_err.is_none() {
+                    for item in items {
+                        if let Err(error) = history
+                            .upsert_transfer_item(item)
+                            .await
+                            .map_err(storage_error)
+                        {
+                            archive_err = Some(error);
+                            break;
+                        }
+                    }
+                }
+                if let Some(error) = archive_err {
+                    tracing::warn!(
+                        target: "gridyard_core::history",
+                        code = error.code.code(),
+                        "transfer history archive failed; terminal outcome preserved"
+                    );
+                    self.publish_event(CoreEvent::Error {
+                        code: error.code.code().to_owned(),
+                        detail: "history unavailable; transfer outcome was preserved".to_owned(),
+                        session_id: Some(record.session_id.to_hex_string()),
+                    })
+                    .await?;
                 }
                 self.publish_event(CoreEvent::TransferFinished {
                     session_id: record.session_id.to_hex_string(),

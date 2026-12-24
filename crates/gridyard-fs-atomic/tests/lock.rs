@@ -16,7 +16,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use gridyard_fs_atomic::process_lock::{LOCK_FILE_NAME, LockError, acquire_single_instance_lock};
+#[cfg(unix)]
+use gridyard_fs_atomic::process_lock::LOCK_FILE_NAME;
+use gridyard_fs_atomic::process_lock::{LockError, acquire_single_instance_lock};
 
 use common::{TempDir, list_sorted};
 
@@ -54,6 +56,7 @@ fn same_process_second_acquire_is_rejected_and_drop_releases_the_lock() {
     let first = acquire_single_instance_lock(&app).unwrap();
     #[cfg(unix)]
     assert_eq!(first.lock_path, app.join(LOCK_FILE_NAME));
+    #[cfg(unix)]
     assert!(
         app.join(LOCK_FILE_NAME).exists(),
         "lock file is created on acquire"
@@ -77,6 +80,7 @@ fn same_process_second_acquire_is_rejected_and_drop_releases_the_lock() {
     // Drop 之后可重新获取；锁文件从不删除。
     let again = acquire_single_instance_lock(&app).unwrap();
     drop(again);
+    #[cfg(unix)]
     assert!(
         app.join(LOCK_FILE_NAME).exists(),
         "lock file must never be deleted"

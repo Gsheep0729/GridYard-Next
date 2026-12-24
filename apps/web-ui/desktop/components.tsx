@@ -3,7 +3,7 @@
 // GPU scaleX ProgressBar, ToastStack, HttpCompatAlertDialog (04 §1.5), SasPairingDialog, MismatchRevokeDialog.
 
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties, JSX, KeyboardEvent } from "react";
+import type { CSSProperties, JSX, KeyboardEvent, RefObject } from "react";
 
 import { getConnTierMeta } from "../shared/conn_tier_badge.js";
 import type { ConnTier } from "../shared/conn_tier_badge.js";
@@ -48,11 +48,11 @@ function tierBadgeClass(tier: ConnTier): string {
   }
 }
 
-export function TierBadge({ tier }: { readonly tier: ConnTier }): JSX.Element {
+export function TierBadge({ tier }: { readonly tier: ConnTier | null }): JSX.Element {
   const meta = getConnTierMeta(tier);
   return (
-    <span className={tierBadgeClass(tier)}>
-      <Icon name={tierIconName(tier)} size={13} />
+    <span className={tier === null ? "gy-badge gy-badge-neutral" : tierBadgeClass(tier)}>
+      {tier !== null && <Icon name={tierIconName(tier)} size={13} />}
       <span>
         {meta.shortCode} {meta.label}
       </span>
@@ -227,7 +227,7 @@ interface HttpCompatAlertDialogProps {
 /**
  * Mandatory non-bypassable alertdialog per 04 §1.5:
  * - Solid surface (--gy-surface-solid), NO glass.
- * - Initial focus strictly on「保持 HTTPS 安全模式」.
+ * - Initial focus strictly on「保持 HTTPS 默认档」.
  * - Backdrop click ignored (neither closes nor confirms).
  * - Esc keeps HTTPS.
  * - Danger button NOT bound to default Enter; requires unchecked risk checkbox.
@@ -264,6 +264,9 @@ export function HttpCompatAlertDialog({
   }
 
   const handleKeyDown = (ev: KeyboardEvent<HTMLDivElement>): void => {
+    if (ev.nativeEvent.isComposing || ev.keyCode === 229) {
+      return;
+    }
     if (ev.key === "Escape") {
       ev.preventDefault();
       ev.stopPropagation();
@@ -339,7 +342,7 @@ export function HttpCompatAlertDialog({
         </p>
         <ul className="gy-risk-list">
           <li>
-            <strong>非 Secure Context</strong>：浏览器安全上下文失效，<code>crypto.subtle</code> 等 Web 安全能力不可用。
+            <strong>非 Secure Context</strong>：浏览器加密上下文失效，<code>crypto.subtle</code> 等加密能力不可用。
           </li>
           <li>
             <strong>明文局域网传输，无防篡改加密</strong>：PIN、文件字节流与消息在局域网内明文可见。
@@ -358,7 +361,7 @@ export function HttpCompatAlertDialog({
             checked={acknowledged}
             onChange={(ev) => setAcknowledged(ev.target.checked)}
           />
-          <span>我已了解上述明文传输、非安全上下文与中间人风险，仅在可信近距离环境临时开启。</span>
+          <span>我已了解上述明文传输、非加密上下文与中间人风险，仅在可信近距离环境临时开启。</span>
         </label>
         <div className="gy-row-between">
           <button
@@ -368,7 +371,7 @@ export function HttpCompatAlertDialog({
             onClick={onKeepHttps}
           >
             <Icon name="lock" size={15} />
-            <span>保持 HTTPS 安全模式</span>
+            <span>保持 HTTPS 默认档</span>
           </button>
           <button
             ref={dangerBtnRef}
@@ -401,6 +404,80 @@ interface SasPairingDialogProps {
   readonly onCancel: (peerId: string) => void;
 }
 
+function useDialogFocusTrap(
+  open: boolean,
+  onClose: () => void,
+  focusableRefs: readonly RefObject<HTMLElement | null>[],
+): (event: KeyboardEvent<HTMLDivElement>) => void {
+  const lastFocusRef = useRef<HTMLElement | null>(null);
+  const composingRef = useRef(false);
+  const lastCompositionEndMsRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      lastFocusRef.current?.focus();
+      return;
+    }
+    lastFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onCompositionStart = (): void => {
+      composingRef.current = true;
+    };
+    const onCompositionEnd = (): void => {
+      composingRef.current = false;
+      lastCompositionEndMsRef.current = Date.now();
+    };
+    window.addEventListener("compositionstart", onCompositionStart, true);
+    window.addEventListener("compositionend", onCompositionEnd, true);
+    return () => {
+      window.removeEventListener("compositionstart", onCompositionStart, true);
+      window.removeEventListener("compositionend", onCompositionEnd, true);
+      lastFocusRef.current?.focus();
+    };
+  }, [open]);
+
+  return (event) => {
+    const inGraceWindow =
+      lastCompositionEndMsRef.current !== null &&
+      Date.now() - lastCompositionEndMsRef.current < 80;
+    const imeActive =
+      composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229 || inGraceWindow;
+    if (event.key === "Escape") {
+      if (imeActive) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== "Tab") {
+      if (
+        !imeActive &&
+        event.key === "Enter" &&
+        event.target instanceof HTMLButtonElement &&
+        event.target.getAttribute("data-danger") === "true"
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+    const focusables = focusableRefs
+      .map((ref) => ref.current)
+      .filter((element): element is HTMLElement => element !== null && !element.hasAttribute("disabled"));
+    if (focusables.length === 0) {
+      return;
+    }
+    const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const currentIndex = activeElement === null ? -1 : focusables.indexOf(activeElement);
+    const nextIndex = event.shiftKey
+      ? currentIndex <= 0 ? focusables.length - 1 : currentIndex - 1
+      : currentIndex < 0 || currentIndex >= focusables.length - 1 ? 0 : currentIndex + 1;
+    event.preventDefault();
+    focusables[nextIndex]?.focus();
+  };
+}
+
 export function SasPairingDialog({
   peerId,
   deviceName,
@@ -411,6 +488,10 @@ export function SasPairingDialog({
 }: SasPairingDialogProps): JSX.Element {
   const [checked, setChecked] = useState(false);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const mismatchRef = useRef<HTMLButtonElement | null>(null);
+  const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const checkRef = useRef<HTMLInputElement | null>(null);
+  const handleDialogKeyDown = useDialogFocusTrap(true, () => onCancel(peerId), [checkRef, cancelRef, mismatchRef, confirmRef]);
 
   useEffect(() => {
     setChecked(false);
@@ -422,12 +503,7 @@ export function SasPairingDialog({
     <div
       className="gy-modal-backdrop"
       role="presentation"
-      onKeyDown={(ev) => {
-        if (ev.key === "Escape") {
-          ev.preventDefault();
-          onCancel(peerId);
-        }
-      }}
+      onKeyDown={handleDialogKeyDown}
     >
       <div
         className="gy-modal-sheet"
@@ -448,6 +524,7 @@ export function SasPairingDialog({
         <FingerprintGrid hex={peerId} title="对端身份指纹（64 位小写 hex）" />
         <label className="gy-checkbox-row">
           <input
+            ref={checkRef}
             type="checkbox"
             checked={checked}
             onChange={(ev) => setChecked(ev.target.checked)}
@@ -465,8 +542,10 @@ export function SasPairingDialog({
               取消
             </button>
             <button
+              ref={mismatchRef}
               type="button"
               className="gy-btn gy-btn-danger"
+              data-danger="true"
               onClick={() => onMismatch(peerId)}
             >
               <Icon name="shield-alert" size={14} />
@@ -474,6 +553,7 @@ export function SasPairingDialog({
             </button>
           </div>
           <button
+            ref={confirmRef}
             type="button"
             className="gy-btn gy-btn-primary"
             disabled={!checked}
@@ -508,6 +588,9 @@ export function MismatchRevokeDialog({
 }: MismatchRevokeDialogProps): JSX.Element {
   const [checked, setChecked] = useState(false);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const checkRef = useRef<HTMLInputElement | null>(null);
+  const revokeRef = useRef<HTMLButtonElement | null>(null);
+  const handleDialogKeyDown = useDialogFocusTrap(true, onCancel, [checkRef, cancelRef, revokeRef]);
 
   useEffect(() => {
     setChecked(false);
@@ -519,12 +602,7 @@ export function MismatchRevokeDialog({
     <div
       className="gy-modal-backdrop"
       role="presentation"
-      onKeyDown={(ev) => {
-        if (ev.key === "Escape") {
-          ev.preventDefault();
-          onCancel();
-        }
-      }}
+      onKeyDown={handleDialogKeyDown}
     >
       <div
         className="gy-alertdialog"
@@ -537,11 +615,12 @@ export function MismatchRevokeDialog({
           <span>解除锁定并吊销 · {deviceName}</span>
         </h2>
         <p className="gy-card-desc">
-          安全约束：<strong>严禁从 MismatchLocked 直通 Trusted</strong>。确认后将先吊销该设备（转为 <code>Revoked</code>），如需继续互传，须在带外核实对方身份后重新发起配对并核对 64 位完整指纹。
+          约束：<strong>严禁从 MismatchLocked 直通 Trusted</strong>。确认后将先吊销该设备（转为 <code>Revoked</code>），如需继续互传，须在带外核实对方身份后重新发起配对并核对 64 位完整指纹。
         </p>
         <FingerprintGrid hex={peerId} title="当前锁定设备 ID（64 位小写 hex）" />
         <label className="gy-checkbox-row">
           <input
+            ref={checkRef}
             type="checkbox"
             checked={checked}
             onChange={(ev) => setChecked(ev.target.checked)}
@@ -558,8 +637,10 @@ export function MismatchRevokeDialog({
             保持锁定
           </button>
           <button
+            ref={revokeRef}
             type="button"
             className="gy-btn gy-btn-danger"
+            data-danger="true"
             disabled={!checked}
             aria-disabled={!checked}
             onClick={() => {

@@ -266,6 +266,28 @@ impl NetNode {
     pub async fn start(
         config: NetConfig,
     ) -> Result<(Self, NetHandle, mpsc::Receiver<NetEvent>), NetError> {
+        Self::start_with_disco_targets_inner(config, None).await
+    }
+
+    /// 以显式有界发现宣告目标启动节点（仅允许回环 / LAN / IPv4 广播 / IPv6 链路本地组播）。
+    pub async fn start_with_disco_targets(
+        config: NetConfig,
+        disco_targets: Vec<SocketAddr>,
+    ) -> Result<(Self, NetHandle, mpsc::Receiver<NetEvent>), NetError> {
+        if disco_targets.len() > crate::disco::MAX_DISCO_TARGETS
+            || disco_targets.iter().any(|target| {
+                target.port() == 0 || !crate::disco::is_allowed_disco_target(target.ip())
+            })
+        {
+            return Err(NetError::violation("invalid_disco_targets"));
+        }
+        Self::start_with_disco_targets_inner(config, Some(disco_targets)).await
+    }
+
+    async fn start_with_disco_targets_inner(
+        config: NetConfig,
+        explicit_disco_targets: Option<Vec<SocketAddr>>,
+    ) -> Result<(Self, NetHandle, mpsc::Receiver<NetEvent>), NetError> {
         if config.device_name.len() > 64
             || !config.params.is_within_probe_politeness()
             || config
@@ -333,7 +355,14 @@ impl NetNode {
             compat_publish_mode: Arc::new(AtomicBool::new(false)),
         });
         if let Some(socket) = disco_socket {
-            crate::disco::spawn_discovery(Arc::clone(&ctx), socket);
+            match explicit_disco_targets {
+                Some(targets) => {
+                    crate::disco::spawn_discovery_with_targets(Arc::clone(&ctx), socket, targets);
+                }
+                None => {
+                    crate::disco::spawn_discovery(Arc::clone(&ctx), socket);
+                }
+            }
         }
         let tracker = Arc::clone(&ctx.tracker);
         let actor_tracker = TaskTracker::new();
@@ -415,24 +444,38 @@ impl NetNode {
     /// [`NetError`]（`network_drain_exceeded_budget` 或 `blocking_tasks_not_joined`），
     /// 绝不 drop `JoinHandle`、绝不启动后台 reaper、绝不把 abort 写成成功。
     pub async fn shutdown_with_budget(&mut self, budget: Duration) -> Result<(), NetError> {
+        let deadline = tokio::time::Instant::now() + budget;
         self.cancel.cancel();
         self.actor_tracker.close();
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let grace = crate::tasks::abort_join_grace(remaining);
+        let actor_deadline = deadline.checked_sub(grace).unwrap_or(deadline);
         let outcome: Result<(), NetError> = match self.actor.take() {
-            Some(mut handle) => match tokio::time::timeout(budget, &mut handle).await {
+            Some(mut handle) => match tokio::time::timeout_at(actor_deadline, &mut handle).await {
                 Ok(Ok(result)) => result,
                 Ok(Err(_)) => Err(NetError::io("node_actor_join_failed")),
                 Err(_) => {
-                    // Actor 未在预算内退出：确定性 abort 后显式等待其收尾（绝不 drop JoinHandle），
-                    // 再如实报超预算，绝不把 abort 写成成功。
+                    // Actor 未在协作窗口内退出：确定性 abort 并在同一 deadline 的剩余窗口内 join。
                     handle.abort();
-                    let _ = handle.await;
+                    let abort_remaining =
+                        deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if abort_remaining.is_zero()
+                        || tokio::time::timeout(abort_remaining, &mut handle)
+                            .await
+                            .is_err()
+                    {
+                        self.actor = Some(handle);
+                    }
                     Err(NetError::io("network_drain_exceeded_budget"))
                 }
             },
             None => Ok(()),
         };
-        let _ = tokio::time::timeout(budget, self.actor_tracker.wait()).await;
-        let drained = self.tracker.drain(budget).await;
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if !remaining.is_zero() {
+            let _ = tokio::time::timeout(remaining, self.actor_tracker.wait()).await;
+        }
+        let drained = self.tracker.drain_until(deadline).await;
         match (outcome, drained) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(error), _) => Err(error),
@@ -2093,15 +2136,16 @@ mod tests {
             "over-budget shutdown must not report success"
         );
         assert!(
-            started.elapsed() <= Duration::from_secs(2),
-            "over-budget shutdown still must be bounded"
+            started.elapsed() <= Duration::from_millis(200),
+            "over-budget shutdown must obey single monotonic deadline, elapsed={:?}",
+            started.elapsed()
         );
         // abort 后异步任务被显式 join，不制造「0 汇合」假象。
         assert_eq!(node.live_task_count(), 0);
     }
 
     /// blocking 任务边界：不可抢占的阻塞任务即使预算耗尽也必须被显式等待，
-    /// 绝不能 drop 并冒充 0 汇合；释放后再次有界停机收敛为 `Ok` 且 0 残留。
+    /// 绝不能 drop 并冒充 0 汇合；且单次调用严格受单一截止时间约束（绝不双倍睡眠）。
     #[tokio::test]
     async fn blocking_task_boundary_waits_instead_of_fake_zero_join() {
         let dir = TestDir::new();
@@ -2111,8 +2155,14 @@ mod tests {
             let _ = hold.recv();
         });
         // 首轮停机预算耗尽：阻塞任务无法 abort，必须在错误中如实暴露「未 join」。
-        let result = node.shutdown_with_budget(Duration::from_millis(80)).await;
+        let started = Instant::now();
+        let result = node.shutdown_with_budget(Duration::from_millis(120)).await;
+        let elapsed = started.elapsed();
         assert!(result.is_err(), "blocking orphan must surface an error");
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "blocking shutdown must not sleep full budget twice, elapsed={elapsed:?}"
+        );
         assert!(
             node.live_task_count() >= 1,
             "blocking task must remain tracked, not fake a zero join"
@@ -2122,6 +2172,170 @@ mod tests {
         let drained = node.shutdown_with_budget(Duration::from_secs(2)).await;
         assert!(drained.is_ok(), "after release shutdown must converge");
         assert_eq!(node.live_task_count(), 0);
+    }
+
+    /// 真实双 NetNode 互相发现：不手工注入任何 UDP Hello 数据报，验证启动双脉冲宣告与单次回包。
+    #[tokio::test]
+    async fn dual_nodes_discover_each_other_without_manual_hello_injection() {
+        let dir_a = TestDir::new();
+        let dir_b = TestDir::new();
+        let mut cfg_a = dir_a.config();
+        cfg_a.device_name = "node-a".to_owned();
+        cfg_a.disco_bind = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        let (mut node_a, _handle_a, mut events_a) = NetNode::start(cfg_a).await.unwrap();
+        let disco_a = node_a.disco_local_addr().unwrap();
+
+        let mut cfg_b = dir_b.config();
+        cfg_b.device_name = "node-b".to_owned();
+        cfg_b.disco_bind = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        let (mut node_b, _handle_b, mut events_b) =
+            NetNode::start_with_disco_targets(cfg_b, vec![disco_a])
+                .await
+                .unwrap();
+
+        async fn wait_for(
+            events: &mut mpsc::Receiver<NetEvent>,
+            expected: PeerId,
+        ) -> Option<crate::api::DiscoveredPeer> {
+            tokio::time::timeout(Duration::from_secs(1), async {
+                while let Some(event) = events.recv().await {
+                    if let NetEvent::PeerDiscovered { info } = event
+                        && info.peer_id == expected
+                    {
+                        return Some(info);
+                    }
+                }
+                None
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+
+        let (seen_by_a, seen_by_b) = tokio::join!(
+            wait_for(&mut events_a, node_b.peer_id()),
+            wait_for(&mut events_b, node_a.peer_id()),
+        );
+        let seen_by_a = seen_by_a.expect("node A must discover node B via startup Hello pulse");
+        let seen_by_b = seen_by_b.expect("node B must discover node A via Hello reply");
+        assert_eq!(seen_by_a.tcp_port, node_b.local_addr().port());
+        assert_eq!(seen_by_b.tcp_port, node_a.local_addr().port());
+
+        node_b.shutdown().await.unwrap();
+        node_a.shutdown().await.unwrap();
+    }
+
+    /// 满 Hub 队列回归：生命周期结束通知（`LinkClosed` / `TransferClosed`）必须经取消感知可靠投递，
+    /// 不得在 256 槽队列满时被静默丢弃。
+    #[tokio::test]
+    async fn full_hub_queue_delivers_link_and_transfer_closed_without_leak() {
+        let dir = TestDir::new();
+        let (hub_tx, mut hub_rx) = mpsc::channel(QUEUE);
+        let (event_tx, _event_rx) = mpsc::channel(QUEUE);
+        let cancel = CancellationToken::new();
+        let owner = Arc::new(TaskOwner::new());
+        let (staging, _) = StagingStore::open(
+            &dir.0,
+            transfer::meta::DEFAULT_QUOTA_BYTES,
+            transfer::meta::DEFAULT_TTL_MS,
+            Arc::clone(&owner),
+        )
+        .await
+        .unwrap();
+        let identity = Identity::load_or_create(&dir.0).unwrap().0;
+        let ctx = Arc::new(NodeCtx {
+            config: dir.config(),
+            identity,
+            listen_port: 35_100,
+            staging: Arc::new(staging),
+            tracker: Arc::clone(&owner),
+            cancel: cancel.clone(),
+            hub_tx: hub_tx.clone(),
+            sessions: Arc::new(Mutex::new(SessionRegistry::new())),
+            transfer_resume: Arc::new(Mutex::new(HashMap::new())),
+            transfer_peers: Mutex::new(HashMap::new()),
+            event_tx,
+            link_sequence: AtomicU64::new(1),
+            probe_gate: tokio::sync::Semaphore::new(1),
+            compat_publish_mode: Arc::new(AtomicBool::new(false)),
+        });
+
+        // 塞满全部 256 个 Hub 槽位。
+        let peer_id = PeerId::from_bytes([0x55; 32]);
+        let session_id = SessionId::from_bytes([0x66; 16]);
+        for i in 0..QUEUE {
+            hub_tx
+                .try_send(HubMsg::ConnectFailed {
+                    peer_id: PeerId::from_bytes([i as u8; 32]),
+                    error: unavailable("filler"),
+                })
+                .expect("queue must accept up to QUEUE items");
+        }
+        assert!(
+            hub_tx
+                .try_send(HubMsg::LinkClosed {
+                    link_id: 1,
+                    peer_id,
+                    error: None,
+                })
+                .is_err()
+        );
+
+        let ctx_link = Arc::clone(&ctx);
+        let link_task = tokio::spawn(async move {
+            ctx_link
+                .hub(HubMsg::LinkClosed {
+                    link_id: 7,
+                    peer_id,
+                    error: None,
+                })
+                .await;
+        });
+        let ctx_xfer = Arc::clone(&ctx);
+        let xfer_task = tokio::spawn(async move {
+            ctx_xfer
+                .hub(HubMsg::TransferClosed {
+                    session_id,
+                    generation: 1,
+                    terminal: false,
+                })
+                .await;
+        });
+
+        // 队列满时发送任务必须等待背压而不是丢弃通知。
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!link_task.is_finished() && !xfer_task.is_finished());
+
+        // 排空后两条关闭通知均必须完整送达。
+        let mut saw_link_closed = false;
+        let mut saw_transfer_closed = false;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !(saw_link_closed && saw_transfer_closed) {
+                match hub_rx.recv().await.expect("hub channel must stay open") {
+                    HubMsg::LinkClosed {
+                        link_id: 7,
+                        peer_id: pid,
+                        ..
+                    } if pid == peer_id => {
+                        saw_link_closed = true;
+                    }
+                    HubMsg::TransferClosed {
+                        session_id: sid,
+                        generation: 1,
+                        terminal: false,
+                    } if sid == session_id => {
+                        saw_transfer_closed = true;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("both lifecycle close notices must arrive after backpressure clears");
+        link_task.await.unwrap();
+        xfer_task.await.unwrap();
+        cancel.cancel();
+        owner.drain(Duration::from_secs(1)).await.unwrap();
     }
 
     /// relay 宿主停机：宿主任务及其子任务纳入统一所有权；停机返回 `Ok` 且 0 残留。

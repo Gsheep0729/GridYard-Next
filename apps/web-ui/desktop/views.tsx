@@ -62,7 +62,7 @@ import type {
 } from "./state.js";
 
 export interface ViewActions {
-  readonly runCommand: (cmd: CoreCommand, okToast?: string) => Promise<void>;
+  readonly runCommand: (cmd: CoreCommand, okToast?: string) => Promise<boolean>;
   readonly pickFilesAndQueue: () => Promise<void>;
   readonly pickReceiveDir: () => Promise<void>;
   readonly toggleCompatPublishMode: (enabled: boolean) => Promise<void>;
@@ -207,7 +207,7 @@ export function PeersView({
                     </span>
                   </div>
                   <div className="gy-row-between">
-                    <span className="gy-muted-text gy-mono">
+                    <span className="gy-muted-text gy-mono gy-peer-id gy-wrap-anywhere">
                       ID: {peer.peerId}
                     </span>
                     <div className="gy-row">
@@ -416,7 +416,7 @@ export function PeersView({
           )}
         </div>
         <details>
-          <summary className="gy-label" style={{ cursor: "pointer" }}>
+          <summary className="gy-label gy-relay-summary">
             凭票据加入临时中继（高级）
           </summary>
           <div className="gy-stack" style={{ marginTop: "var(--gy-space-2)" }}>
@@ -526,25 +526,26 @@ export function TransfersView({
     if (state.pendingSources.length === 0 || selectedTargets.length === 0) {
       return;
     }
-    if (selectedTargets.length === 1) {
-      const only = selectedTargets[0];
-      if (only !== undefined) {
-        void actions.runCommand(
-          { type: "send_files", target: only, sources: [...state.pendingSources] },
-          "已提交单对单文件发送请求",
-        );
+    const onlyTarget = selectedTargets.length === 1 ? selectedTargets[0] : undefined;
+    void Promise.resolve(
+      onlyTarget !== undefined
+        ? actions.runCommand(
+            { type: "send_files", target: onlyTarget, sources: [...state.pendingSources] },
+            "已提交单对单文件发送请求",
+          )
+        : actions.runCommand(
+            {
+              type: "broadcast_files",
+              targets: selectedTargets,
+              sources: [...state.pendingSources],
+            },
+            `已提交群发请求（${selectedTargets.length} 台，接收方互不可见）`,
+          ),
+    ).then((accepted) => {
+      if (accepted) {
+        actions.dispatch({ type: "CLEAR_PENDING_SOURCES" });
       }
-    } else {
-      void actions.runCommand(
-        {
-          type: "broadcast_files",
-          targets: selectedTargets,
-          sources: [...state.pendingSources],
-        },
-        `已提交群发请求（${selectedTargets.length} 台，接收方互不可见）`,
-      );
-    }
-    actions.dispatch({ type: "CLEAR_PENDING_SOURCES" });
+    });
   };
 
   const hasUnsupportedFs = state.transferOrder.some(
@@ -963,11 +964,13 @@ export function ChatView({
   const selectedPeer =
     state.selectedPeerForChat !== null ? state.peers[state.selectedPeerForChat] : undefined;
   const tierMeta = selectedPeer !== undefined ? getConnTierMeta(selectedPeer.tier) : null;
+  const hasPendingChatSend = Object.keys(state.lastPendingChatMsgByPeer).length > 0;
   const chatAllowed =
     selectedPeer !== undefined &&
     selectedPeer.trustState === "Trusted" &&
     selectedPeer.addresses.length > 0 &&
-    tierMeta?.chatAllowed === true;
+    tierMeta?.chatAllowed === true &&
+    !hasPendingChatSend;
 
   const draft =
     selectedPeer !== undefined ? (state.chatDraftsByPeer[selectedPeer.peerId] ?? "") : "";
@@ -975,7 +978,7 @@ export function ChatView({
     selectedPeer !== undefined ? (state.chatMessagesByPeer[selectedPeer.peerId] ?? []) : [];
 
   const sendCurrentDraft = (): void => {
-    if (selectedPeer === undefined || !chatAllowed) {
+    if (selectedPeer === undefined || !chatAllowed || hasPendingChatSend) {
       return;
     }
     const trimmed = draft.trim();
@@ -1019,7 +1022,7 @@ export function ChatView({
         <div>
           <h1 className="gy-view-title">直连聊天</h1>
           <p className="gy-view-subtitle">
-            按 DEC-016 安全策略，在线聊天严格限定直连路径（T0/T1）。中继态下发送会被硬阻断，但你的草稿将被完整保留。
+            按 DEC-016 路径策略，在线聊天严格限定直连路径（T0/T1）。中继态下发送会被硬阻断，但你的草稿将被完整保留。
           </p>
         </div>
       </div>
@@ -1077,7 +1080,7 @@ export function ChatView({
                   <span className="gy-banner-content">
                     <Icon name="ban" size={16} />
                     <span>
-                      {tierMeta.disabledReason}（已输入草稿已安全保留，切回直连即可发送）
+                      {tierMeta.disabledReason}（已输入草稿已保留，切回直连即可发送）
                     </span>
                   </span>
                 </div>
@@ -1647,8 +1650,11 @@ export function SettingsView({
       return;
     }
     setDirError(null);
-    actions.dispatch({ type: "SET_RECEIVE_DIR_LOCAL", path: val });
-    void actions.runCommand({ type: "set_receive_dir", path: val }, "已更新本地接收目录");
+    void actions.runCommand({ type: "set_receive_dir", path: val }, "已更新本地接收目录").then((accepted) => {
+      if (accepted) {
+        actions.dispatch({ type: "SET_RECEIVE_DIR_LOCAL", path: val });
+      }
+    });
   };
 
   return (
@@ -1905,7 +1911,7 @@ export function SettingsView({
 
             {diagnosticReport.guidance.length > 0 && (
               <div className="gy-stack">
-                <span className="gy-label">安全可执行的核查建议</span>
+                <span className="gy-label">可执行的核查建议</span>
                 <ul className="gy-r3-list">
                   {diagnosticReport.guidance.map((g, idx) => (
                     <li key={idx}>{g}</li>

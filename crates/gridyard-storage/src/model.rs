@@ -563,6 +563,8 @@ pub struct SessionFilter {
     pub peer_id: Option<String>,
     /// 仅该时刻（Unix 毫秒）之前创建的会话；`None` 为不限。
     pub before_created_ms: Option<u64>,
+    /// 与 `before_created_ms` 组成复合游标的会话 ID；两者同时存在时包含同毫秒的后续记录。
+    pub before_session_id: Option<String>,
     /// 返回条数上限。
     pub limit: u32,
 }
@@ -572,6 +574,7 @@ impl Default for SessionFilter {
         Self {
             peer_id: None,
             before_created_ms: None,
+            before_session_id: None,
             limit: DEFAULT_LIST_LIMIT,
         }
     }
@@ -588,6 +591,11 @@ impl SessionFilter {
         }
         if let Some(before) = self.before_created_ms {
             wide(before, "before_created_ms")?;
+            if let Some(session_id) = &self.before_session_id {
+                check_session_id(session_id)?;
+            }
+        } else if self.before_session_id.is_some() {
+            return Err(invalid_argument("before_session_id"));
         }
         Ok(())
     }
@@ -600,6 +608,8 @@ pub struct ChatFilter {
     pub peer_id: Option<String>,
     /// 仅该时刻（Unix 毫秒）之前的消息；`None` 为不限。
     pub before_utc_ms: Option<u64>,
+    /// 与 `before_utc_ms` 组成复合游标的消息 ID；两者同时存在时包含同毫秒的后续记录。
+    pub before_msg_id: Option<String>,
     /// 返回条数上限。
     pub limit: u32,
 }
@@ -609,6 +619,7 @@ impl Default for ChatFilter {
         Self {
             peer_id: None,
             before_utc_ms: None,
+            before_msg_id: None,
             limit: DEFAULT_LIST_LIMIT,
         }
     }
@@ -625,6 +636,13 @@ impl ChatFilter {
         }
         if let Some(before) = self.before_utc_ms {
             wide(before, "before_utc_ms")?;
+            if let Some(msg_id) = &self.before_msg_id
+                && !is_lower_uuid(msg_id)
+            {
+                return Err(invalid_argument("before_msg_id"));
+            }
+        } else if self.before_msg_id.is_some() {
+            return Err(invalid_argument("before_msg_id"));
         }
         Ok(())
     }

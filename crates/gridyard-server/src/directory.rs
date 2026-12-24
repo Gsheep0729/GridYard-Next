@@ -8,9 +8,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 
+use gridyard_proto::control::hello::peer_id_from_pubkey;
 use gridyard_proto::control::{Coord, RelayInvite};
 use gridyard_proto::error_code::ErrorCode;
 use gridyard_proto::json_scalar::{Hex64, SessionId, u64_decimal};
+use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{is_lan_or_loopback, is_valid_partition_name};
@@ -20,6 +22,95 @@ use crate::error::ServerError;
 const MAX_DEVICE_NAME_BYTES: usize = 128;
 /// 单节点可公告候选地址上限。
 const MAX_ADDRS_PER_PEER: usize = 16;
+const POP_DOMAIN: &[u8] = b"GridYard-Directory-PoP-v1";
+
+/// 构造目录 PoP 的签名消息。调用方必须把操作所需的完整规范化内容放进 `details`。
+///
+/// 消息包含域分隔、操作、分区、节点身份、时间戳和内容长度，避免不同字段拼接出同一消息。
+#[must_use]
+pub fn directory_pop_message(
+    operation: &str,
+    partition: &str,
+    peer_id: Hex64,
+    details: &[u8],
+    timestamp_ms: u64,
+) -> Vec<u8> {
+    fn append_field(out: &mut Vec<u8>, field: &[u8]) {
+        out.extend_from_slice(&(u64::try_from(field.len()).unwrap_or(u64::MAX)).to_be_bytes());
+        out.extend_from_slice(field);
+    }
+
+    let mut out = Vec::with_capacity(
+        POP_DOMAIN.len() + operation.len() + partition.len() + details.len() + 64,
+    );
+    append_field(&mut out, POP_DOMAIN);
+    append_field(&mut out, operation.as_bytes());
+    append_field(&mut out, partition.as_bytes());
+    append_field(&mut out, peer_id.as_bytes());
+    out.extend_from_slice(&timestamp_ms.to_be_bytes());
+    append_field(&mut out, details);
+    out
+}
+
+/// 验证目录 PoP 签名、公钥归属与时间戳窗口。
+pub fn verify_directory_pop(
+    peer_id: Hex64,
+    pop: &DirectoryPop,
+    message: &[u8],
+    now_ms: u64,
+    max_skew_ms: u64,
+) -> Result<[u8; 64], ServerError> {
+    if now_ms.abs_diff(pop.timestamp_ms) > max_skew_ms {
+        return Err(ServerError::protocol(
+            ErrorCode::PermissionDenied,
+            "directory_pop_timestamp_out_of_window",
+        ));
+    }
+    let public_key = pop.public_key.to_bytes();
+    if peer_id_from_pubkey(&public_key) != peer_id {
+        return Err(ServerError::protocol(
+            ErrorCode::PermissionDenied,
+            "directory_pop_peer_mismatch",
+        ));
+    }
+    let Some(signature) = gridyard_proto::json_scalar::decode_hex::<64>(&pop.signature) else {
+        return Err(ServerError::protocol(
+            ErrorCode::PermissionDenied,
+            "directory_pop_signature_invalid",
+        ));
+    };
+    UnparsedPublicKey::new(&ED25519, &public_key)
+        .verify(message, &signature)
+        .map_err(|_| {
+            ServerError::protocol(
+                ErrorCode::PermissionDenied,
+                "directory_pop_signature_invalid",
+            )
+        })?;
+    Ok(signature)
+}
+
+fn pop_replay_key(message: &[u8], signature: &[u8; 64]) -> [u8; 32] {
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    ctx.update(message);
+    ctx.update(signature);
+    let digest = ctx.finish();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(digest.as_ref());
+    out
+}
+
+/// 可选目录节点持有证明。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryPop {
+    /// 节点原始 Ed25519 公钥（64 位小写 hex）。
+    pub public_key: Hex64,
+    /// 对规范化目录上下文的 Ed25519 签名（128 位小写 hex）。
+    pub signature: String,
+    /// 签名生成时刻（Unix 毫秒）。
+    #[serde(with = "u64_decimal")]
+    pub timestamp_ms: u64,
+}
 
 /// 分区准入令牌常量时间比对（遵循 `DEC-022` 钉死 `ring =0.17.14`）。
 #[allow(deprecated, reason = "DEC-022 ring =0.17.14")]
@@ -58,6 +149,9 @@ pub enum CoordRequest {
         device_name: String,
         /// 候选连接地址（`ip:port`）。
         addrs: Vec<String>,
+        /// 可选节点身份持有证明。
+        #[serde(default)]
+        pop: Option<DirectoryPop>,
     },
     /// 列出调用者所在分区的全部存活节点。
     List {
@@ -68,6 +162,9 @@ pub enum CoordRequest {
         auth_token: Option<String>,
         /// 调用节点标识。
         peer_id: Hex64,
+        /// 可选节点身份持有证明。
+        #[serde(default)]
+        pop: Option<DirectoryPop>,
     },
     /// 为同分区内的两个在线节点签发双角色一次性中继票据。
     IssueRelay {
@@ -78,6 +175,9 @@ pub enum CoordRequest {
         auth_token: Option<String>,
         /// 发起节点标识。
         peer_id: Hex64,
+        /// 可选节点身份持有证明。
+        #[serde(default)]
+        pop: Option<DirectoryPop>,
         /// 同分区内的目标节点标识。
         target_peer_id: Hex64,
         /// 可选调用方指定会话 ID（省略则由服务端 CSPRNG 生成）。
@@ -91,8 +191,11 @@ pub enum CoordRequest {
         /// 分区准入令牌。
         #[serde(default)]
         auth_token: Option<String>,
-        /// 调用节点标识。
+        /// 节点标识。
         peer_id: Hex64,
+        /// 可选节点身份持有证明。
+        #[serde(default)]
+        pop: Option<DirectoryPop>,
     },
 }
 
@@ -209,9 +312,9 @@ impl RateBucket {
 
 /// 分区隔离目录注册表（由单写者 Actor 独占，无锁）。
 ///
-/// 安全边界说明（Phase 1.5 MVP）：当前目录请求按可选分区共享令牌与限流桶准入，尚未要求单节点
-/// 公钥持证签名（PoP），因此同分区内假定可信校园网/受控令牌环境；跨端传输数据仍由端点间
-/// `TLS 1.3 RPK` 端到端加密保护，目录无法解密或伪造对端身份。
+/// 安全边界说明：目录请求按可选分区共享令牌与限流桶准入；启用
+/// `require_directory_pop` 后还必须通过调用节点 Ed25519 公钥持有证明。默认关闭 PoP 以兼容局域网
+/// MVP；跨端传输数据仍由端点间 `TLS 1.3 RPK` 端到端加密保护，目录无法解密或伪造对端身份。
 pub struct PartitionDirectory {
     max_partitions: usize,
     max_peers_per_partition: usize,
@@ -219,10 +322,14 @@ pub struct PartitionDirectory {
     rate_burst: u32,
     rate_per_sec: u32,
     require_lan_or_loopback: bool,
+    require_directory_pop: bool,
+    directory_pop_max_skew_ms: u64,
     partition_tokens: BTreeMap<String, String>,
     partitions: BTreeMap<String, BTreeMap<Hex64, PeerEntry>>,
     peer_rates: HashMap<(String, Hex64), RateBucket>,
     partition_rates: HashMap<String, RateBucket>,
+    /// 已受理 PoP 的有界防重放表：`SHA-256(message || signature) -> expires_at_ms`。
+    seen_pops: HashMap<[u8; 32], u64>,
 }
 
 impl PartitionDirectory {
@@ -235,6 +342,8 @@ impl PartitionDirectory {
         rate_burst: u32,
         rate_per_sec: u32,
         require_lan_or_loopback: bool,
+        require_directory_pop: bool,
+        directory_pop_max_skew_ms: u64,
         partition_tokens: BTreeMap<String, String>,
     ) -> Self {
         Self {
@@ -244,10 +353,13 @@ impl PartitionDirectory {
             rate_burst,
             rate_per_sec,
             require_lan_or_loopback,
+            require_directory_pop,
+            directory_pop_max_skew_ms,
             partition_tokens,
             partitions: BTreeMap::new(),
             peer_rates: HashMap::new(),
             partition_rates: HashMap::new(),
+            seen_pops: HashMap::new(),
         }
     }
 
@@ -262,11 +374,15 @@ impl PartitionDirectory {
     }
 
     /// 校验分区名与可选分区准入令牌。
+    #[allow(clippy::too_many_arguments)]
     pub fn authorize(
         &mut self,
         partition: &str,
         peer_id: Hex64,
         auth_token: Option<&str>,
+        pop: Option<&DirectoryPop>,
+        operation: &str,
+        context: &[u8],
         now_ms: u64,
     ) -> Result<(), ServerError> {
         if !is_valid_partition_name(partition) {
@@ -281,6 +397,47 @@ impl PartitionDirectory {
                 "zero_peer_id",
             ));
         }
+        let pending_pop: Option<([u8; 32], u64)> = if self.require_directory_pop {
+            let proof = pop.ok_or_else(|| {
+                ServerError::protocol(ErrorCode::PermissionDenied, "directory_pop_required")
+            })?;
+            let message =
+                directory_pop_message(operation, partition, peer_id, context, proof.timestamp_ms);
+            let signature = verify_directory_pop(
+                peer_id,
+                proof,
+                &message,
+                now_ms,
+                self.directory_pop_max_skew_ms,
+            )?;
+            self.seen_pops.retain(|_, expires_at| *expires_at >= now_ms);
+            let replay_key = pop_replay_key(&message, &signature);
+            if self.seen_pops.contains_key(&replay_key) {
+                return Err(ServerError::protocol(
+                    ErrorCode::PermissionDenied,
+                    "directory_pop_replayed",
+                ));
+            }
+            let max_seen_pops = self
+                .max_partitions
+                .saturating_mul(self.max_peers_per_partition)
+                .saturating_mul(16)
+                .max(1_024);
+            if self.seen_pops.len() >= max_seen_pops {
+                return Err(ServerError::protocol(
+                    ErrorCode::TicketRejected,
+                    "directory_pop_replay_cache_full",
+                ));
+            }
+            Some((
+                replay_key,
+                proof
+                    .timestamp_ms
+                    .saturating_add(self.directory_pop_max_skew_ms),
+            ))
+        } else {
+            None
+        };
         if let Some(expected) = self.partition_tokens.get(partition) {
             let provided = auth_token.ok_or_else(|| {
                 ServerError::protocol(ErrorCode::PermissionDenied, "partition_token_required")
@@ -292,7 +449,11 @@ impl PartitionDirectory {
                 ));
             }
         }
-        self.check_rate_limit(partition, peer_id, now_ms)
+        self.check_rate_limit(partition, peer_id, now_ms)?;
+        if let Some((replay_key, expires_at)) = pending_pop {
+            self.seen_pops.insert(replay_key, expires_at);
+        }
+        Ok(())
     }
 
     fn check_rate_limit(
@@ -486,5 +647,6 @@ impl PartitionDirectory {
             .retain(|_, bucket| now_ms.saturating_sub(bucket.last_ms) < rate_idle_ms);
         self.partition_rates
             .retain(|_, bucket| now_ms.saturating_sub(bucket.last_ms) < rate_idle_ms);
+        self.seen_pops.retain(|_, expires_at| *expires_at >= now_ms);
     }
 }

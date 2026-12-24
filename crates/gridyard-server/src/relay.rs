@@ -219,6 +219,8 @@ pub(crate) async fn spawn_server(
         config.coord_rate_burst,
         config.coord_rate_per_sec,
         config.require_lan_or_loopback,
+        config.require_directory_pop,
+        config.directory_pop_max_skew_ms,
         config.partition_tokens.clone(),
     );
 
@@ -767,9 +769,21 @@ impl CoordRelayActor {
                 peer_id,
                 device_name,
                 addrs,
+                pop,
             } => {
-                self.directory
-                    .authorize(&partition, peer_id, auth_token.as_deref(), now_ms)?;
+                let context =
+                    serde_json::to_vec(&(device_name.as_str(), &addrs)).map_err(|_| {
+                        ServerError::protocol(ErrorCode::CodecError, "pop_context_encode")
+                    })?;
+                self.directory.authorize(
+                    &partition,
+                    peer_id,
+                    auth_token.as_deref(),
+                    pop.as_ref(),
+                    "register",
+                    &context,
+                    now_ms,
+                )?;
                 let ttl_ms = self.directory.register_peer(
                     &partition,
                     peer_id,
@@ -787,9 +801,17 @@ impl CoordRelayActor {
                 partition,
                 auth_token,
                 peer_id,
+                pop,
             } => {
-                self.directory
-                    .authorize(&partition, peer_id, auth_token.as_deref(), now_ms)?;
+                self.directory.authorize(
+                    &partition,
+                    peer_id,
+                    auth_token.as_deref(),
+                    pop.as_ref(),
+                    "list",
+                    &[],
+                    now_ms,
+                )?;
                 let peers = self.directory.list_peers(&partition, now_ms);
                 Ok(CoordResponse::Peers { partition, peers })
             }
@@ -797,11 +819,22 @@ impl CoordRelayActor {
                 partition,
                 auth_token,
                 peer_id,
+                pop,
                 target_peer_id,
                 session_id,
             } => {
-                self.directory
-                    .authorize(&partition, peer_id, auth_token.as_deref(), now_ms)?;
+                let context = serde_json::to_vec(&(target_peer_id, session_id)).map_err(|_| {
+                    ServerError::protocol(ErrorCode::CodecError, "pop_context_encode")
+                })?;
+                self.directory.authorize(
+                    &partition,
+                    peer_id,
+                    auth_token.as_deref(),
+                    pop.as_ref(),
+                    "issue_relay",
+                    &context,
+                    now_ms,
+                )?;
                 self.directory.verify_pair_in_partition(
                     &partition,
                     peer_id,
@@ -824,9 +857,17 @@ impl CoordRelayActor {
                 partition,
                 auth_token,
                 peer_id,
+                pop,
             } => {
-                self.directory
-                    .authorize(&partition, peer_id, auth_token.as_deref(), now_ms)?;
+                self.directory.authorize(
+                    &partition,
+                    peer_id,
+                    auth_token.as_deref(),
+                    pop.as_ref(),
+                    "unregister",
+                    &[],
+                    now_ms,
+                )?;
                 self.directory.unregister_peer(&partition, peer_id);
                 Ok(CoordResponse::UnregisterOk { partition, peer_id })
             }

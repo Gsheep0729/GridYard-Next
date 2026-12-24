@@ -15,8 +15,16 @@ use tokio::sync::Mutex;
 use crate::host::{platform_name, HostEnvDto};
 use crate::single_instance::ActivateListener;
 
-/// 后台 `CoreRuntime::run` 任务槽位。
-pub type CoreRuntimeSlot = Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>;
+/// 后台 `CoreRuntime::run` 任务槽位，保留运行结果供宿主汇报真实停机状态。
+pub type CoreRuntimeSlot = Arc<
+    Mutex<
+        Option<
+            tokio::task::JoinHandle<
+                Result<gridyard_core::ShutdownReport, gridyard_core::CoreError>,
+            >,
+        >,
+    >,
+>;
 
 /// 后台 `core-event` 转发任务的取消信号与汇合句柄槽位。
 pub type EventForwardSlot = Arc<
@@ -186,19 +194,6 @@ pub async fn portal_snapshot(state: State<'_, AppState>) -> Result<PortalSnapsho
         compat_expires_at_ms: compat.expires_at_ms.map(|v| v.to_string()),
         locked_until_ms: locked_until.map(|v| v.to_string()),
     })
-}
-
-/// 切换兼容发布模式开关（真实转发 `CoreCommand::SetCompatPublishMode` 至核心与发布层）。
-#[tauri::command]
-pub async fn set_compat_publish_mode(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> Result<(), String> {
-    state
-        .core
-        .command(CoreCommand::SetCompatPublishMode { enabled })
-        .await
-        .map_err(|err| err.to_string())
 }
 
 /// 导出零秘密备份摘要（经 `CoreCommand::ExportBackupSummary` 读取 SQLite 持久化真实计数）。

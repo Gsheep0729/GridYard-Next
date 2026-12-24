@@ -4,7 +4,7 @@
 // toast queue, HttpCompatAlertDialog (04 §1.5), SasPairingDialog, MismatchRevokeDialog.
 
 import { StrictMode, useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type { JSX } from "react";
+import type { JSX, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createRoot } from "react-dom/client";
 
 import { formatCountdownMs } from "../shared/format.js";
@@ -243,7 +243,7 @@ function DesktopApp(): JSX.Element {
   }, [dragging]);
 
   const runCommand = useCallback(
-    async (cmd: CoreCommand, okToast?: string): Promise<void> => {
+    async (cmd: CoreCommand, okToast?: string): Promise<boolean> => {
       try {
         await sendCommand(cmd);
         if (okToast !== undefined) {
@@ -258,6 +258,7 @@ function DesktopApp(): JSX.Element {
           const snap = await getPortalSnapshot();
           dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot: snap });
         }
+        return true;
       } catch (err) {
         const msg =
           err instanceof Error && err.message === "PREVIEW_MODE_READ_ONLY"
@@ -269,6 +270,7 @@ function DesktopApp(): JSX.Element {
           message: msg,
           tone: "warning",
         });
+        return false;
       }
     },
     [],
@@ -299,8 +301,10 @@ function DesktopApp(): JSX.Element {
   const pickReceiveDir = useCallback(async (): Promise<void> => {
     const dir = await pickDirectory();
     if (dir !== null) {
-      dispatch({ type: "SET_RECEIVE_DIR_LOCAL", path: dir });
-      await runCommand({ type: "set_receive_dir", path: dir }, "已更新本地接收目录");
+      const accepted = await runCommand({ type: "set_receive_dir", path: dir }, "已更新本地接收目录");
+      if (accepted) {
+        dispatch({ type: "SET_RECEIVE_DIR_LOCAL", path: dir });
+      }
     } else {
       dispatch({
         type: "PUSH_TOAST",
@@ -405,11 +409,21 @@ function DesktopApp(): JSX.Element {
     state.portal.compat_enabled && compatExpires !== null
       ? Math.max(0, compatExpires - state.nowMs)
       : 0;
+  const modalOpen =
+    state.httpCompatDialogOpen ||
+    state.pairingModal !== null ||
+    state.mismatchRevokePeerId !== null;
+
+  const persistentIsTrustError =
+    state.persistentError !== null &&
+    (state.persistentError.code === "TrustPinsCorrupted" ||
+      state.persistentError.code === "TrustMismatchPersistFailed" ||
+      state.persistentError.code === "StoreCorruptOrUnreadable");
 
   return (
     <div className="gy-app">
       {/* Topbar (Floating Chrome) */}
-      <header className="gy-topbar" aria-label="顶部状态栏">
+      <header className="gy-topbar" aria-label="顶部状态栏" aria-hidden={modalOpen} inert={modalOpen}>
         <div className="gy-topbar-left">
           <button
             type="button"
@@ -457,7 +471,29 @@ function DesktopApp(): JSX.Element {
       </header>
 
       {/* Global Persistent Banners across ALL views */}
-      <div className="gy-global-banners">
+      <div className="gy-global-banners" aria-hidden={modalOpen} inert={modalOpen}>
+        {state.persistentError !== null && (
+          <div className="gy-banner gy-banner-danger" role="alert" aria-live="assertive">
+            <span className="gy-banner-content">
+              <Icon name="shield-alert" size={16} />
+              <span>
+                <strong>{state.persistentError.code}</strong>：{state.persistentError.detail}
+              </span>
+            </span>
+            {state.persistentError.code === "TrustPinsCorrupted" ||
+            state.persistentError.code === "TrustMismatchPersistFailed" ||
+            state.persistentError.code === "StoreCorruptOrUnreadable" ? (
+              <button
+                type="button"
+                className="gy-btn gy-btn-danger gy-btn-sm"
+                onClick={() => void runCommand({ type: "repair_trust_store" }, "已发起备份并修复信任库")}
+              >
+                备份并修复
+              </button>
+            ) : null}
+          </div>
+        )}
+
         {state.portal.compat_enabled && (
           <div className="gy-banner gy-banner-danger" role="alert">
             <span className="gy-banner-content">
@@ -485,7 +521,7 @@ function DesktopApp(): JSX.Element {
           </div>
         )}
 
-        {state.trustStoreState === "corrupt_or_unreadable" && (
+        {state.trustStoreState === "corrupt_or_unreadable" && !persistentIsTrustError && (
           <div className="gy-banner gy-banner-danger" role="alert">
             <span className="gy-banner-content">
               <Icon name="shield-alert" size={16} />
@@ -519,6 +555,8 @@ function DesktopApp(): JSX.Element {
       <nav
         className={`gy-sidebar ${navOpen ? "" : "gy-sidebar-collapsed"}`}
         aria-label="主导航"
+        aria-hidden={modalOpen}
+        inert={modalOpen}
       >
         <div className="gy-nav-list" role="tablist" aria-orientation="vertical">
           {NAV_ITEMS.map((item) => {
@@ -531,11 +569,41 @@ function DesktopApp(): JSX.Element {
                   : 0;
             return (
               <button
+                id={`gy-tab-${item.id}`}
                 key={item.id}
                 type="button"
                 role="tab"
                 aria-selected={selected}
+                aria-controls={`gy-panel-${item.id}`}
+                tabIndex={selected ? 0 : -1}
                 className="gy-nav-item"
+                onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>) => {
+                  if (
+                    event.key !== "ArrowDown" &&
+                    event.key !== "ArrowUp" &&
+                    event.key !== "ArrowRight" &&
+                    event.key !== "ArrowLeft" &&
+                    event.key !== "Home" &&
+                    event.key !== "End"
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
+                  const currentIndex = NAV_ITEMS.findIndex((navItem) => navItem.id === item.id);
+                  const nextIndex =
+                    event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? NAV_ITEMS.length - 1
+                        : event.key === "ArrowDown" || event.key === "ArrowRight"
+                          ? (currentIndex + 1) % NAV_ITEMS.length
+                          : (currentIndex - 1 + NAV_ITEMS.length) % NAV_ITEMS.length;
+                  const nextItem = NAV_ITEMS[nextIndex];
+                  if (nextItem !== undefined) {
+                    dispatch({ type: "SET_VIEW", view: nextItem.id });
+                    document.getElementById(`gy-tab-${nextItem.id}`)?.focus();
+                  }
+                }}
                 onClick={() => {
                   dispatch({ type: "SET_VIEW", view: item.id });
                   setNavOpen(false);
@@ -554,7 +622,14 @@ function DesktopApp(): JSX.Element {
 
       {/* Main Workspace */}
       <main id="gy-main" className="gy-main" tabIndex={-1}>
-        <div className="gy-main-inner" role="tabpanel">
+        <div
+          id={`gy-panel-${state.activeView}`}
+          className="gy-main-inner"
+          role="tabpanel"
+          aria-labelledby={`gy-tab-${state.activeView}`}
+          aria-hidden={modalOpen}
+          inert={modalOpen}
+        >
           {state.activeView === "peers" && (
             <PeersView state={state} actions={actions} />
           )}

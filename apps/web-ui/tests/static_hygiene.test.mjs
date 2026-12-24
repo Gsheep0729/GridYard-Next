@@ -107,14 +107,15 @@ describe("apps/web-ui static hygiene & design red lines", () => {
     }
   });
 
-  it("never claims 安全 inside shared error_catalog, portal templates, scripts, or built portal output", () => {
-    const strictNoEscaped = [
-      resolve(webUiRoot, "shared/error_catalog.ts"),
+  it("never claims 安全 inside shared, desktop, portal templates, scripts, or built portal output", () => {
+    const strictDirs = [
+      ...walk(resolve(webUiRoot, "shared"), (p) => /\.(ts|tsx)$/.test(p)),
+      ...walk(resolve(webUiRoot, "desktop"), (p) => /\.(ts|tsx|html|css)$/.test(p)),
       resolve(webUiRoot, "portal/index.html"),
       resolve(webUiRoot, "portal/styles.css"),
       resolve(webUiRoot, "dist/portal/index.html"),
     ];
-    for (const file of strictNoEscaped) {
+    for (const file of strictDirs) {
       if (!existsSync(file)) continue;
       const text = readFileSync(file, "utf8");
       assert.equal(text.includes("安全"), false, `${file} must never contain the word 安全`);
@@ -154,6 +155,46 @@ describe("apps/web-ui static hygiene & design red lines", () => {
     }
     if (existsSync(desktopCss)) {
       assert.equal(readFileSync(desktopCss, "utf8").includes("--gy-dur-countdown: 60000ms"), true);
+    }
+  });
+
+  it("guards portal IME grace, ambiguous chat ACKs, and the mobile relay summary hit area", () => {
+    const portal = readFileSync(resolve(webUiRoot, "portal/portal.ts"), "utf8");
+    const state = readFileSync(resolve(webUiRoot, "desktop/state.ts"), "utf8");
+    const desktopCss = readFileSync(resolve(webUiRoot, "desktop/styles.css"), "utf8");
+    assert.match(portal, /if \(pinImeBlocked\(event\)\)/);
+    assert.match(portal, /pinImeGraceWindowActive\(\)/);
+    assert.match(state, /pendingEntries\.length !== 1/);
+    assert.match(desktopCss, /\.gy-relay-summary[\s\S]*min-height: var\(--gy-touch-min\)/);
+    assert.equal(/@media\s*\([^)]*prefers-reduced-motion[^)]*\)\s*,[\s\S]*?\[data-reduced-motion/.test(desktopCss), false);
+    assert.match(desktopCss, /:root\[data-reduced-motion="true"\]\s+\.gy-btn:active:not\(:disabled\)/);
+  });
+
+  it("uses the official mono brand path and dark inline favicon without currentColor or external links", () => {
+    const mono = readFileSync(resolve(webUiRoot, "../../docs/design/brand/gridyard-mono.svg"), "utf8");
+    const sharedIcons = readFileSync(resolve(webUiRoot, "shared/icons.ts"), "utf8");
+    const desktopIcons = readFileSync(resolve(webUiRoot, "desktop/icons.tsx"), "utf8");
+    const portalIcons = readFileSync(resolve(webUiRoot, "portal/icons.ts"), "utf8");
+    const desktopHtml = readFileSync(resolve(webUiRoot, "desktop/index.html"), "utf8");
+    const portalHtml = readFileSync(resolve(webUiRoot, "portal/index.html"), "utf8");
+    assert.match(mono, /viewBox="0 0 256 256"/);
+    assert.match(sharedIcons, /viewBox.*0 0 256 256/);
+    assert.match(sharedIcons, /currentColor/);
+    assert.match(desktopIcons, /viewBox.*0 0 256 256/);
+    assert.match(portalIcons, /createIcon/);
+    const monoPaths = [...mono.matchAll(/<path d="([^"]+)"/g)].map((match) => match[1]);
+    assert.equal(monoPaths.length, 2);
+    for (const path of monoPaths) {
+      assert.ok(path !== undefined);
+      assert.equal(sharedIcons.includes(`d: "${path}"`), true);
+      assert.equal(desktopIcons.includes(`d="${path}"`), true);
+    }
+    for (const [label, html] of [["desktop", desktopHtml], ["portal", portalHtml]]) {
+      const iconMatch = html.match(/rel="icon"[^>]+href="(data:image\/svg\+xml,[^"]+)"/);
+      assert.ok(iconMatch !== null && iconMatch[1] !== undefined, `${label} missing inline SVG favicon`);
+      assert.equal(iconMatch[1].includes("currentColor"), false, `${label} favicon must not use currentColor`);
+      assert.equal(iconMatch[1].includes("%23FAFAFA"), true, `${label} favicon must use dark-variant white mark`);
+      assert.equal(iconMatch[1].includes("%2318181B"), true, `${label} favicon must use dark squircle background`);
     }
   });
 });

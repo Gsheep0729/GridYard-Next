@@ -139,7 +139,18 @@ function page({ saved = new Map(), local = new Map(), bootOverride = null } = {}
     HTMLElement,
     HTMLInputElement,
     HTMLButtonElement,
+    InputEvent: class InputEvent {
+      constructor(type, init = {}) { this.type = type; this.isComposing = Boolean(init.isComposing); }
+    },
+    XMLHttpRequest: globalThis.__mockXhrClass ?? class MockXhr {
+      constructor() { this.upload = {}; }
+      open() {}
+      setRequestHeader() {}
+      send() {}
+      abort() {}
+    },
     URL,
+    TextEncoder,
     Date,
     BigInt,
     JSON,
@@ -297,4 +308,91 @@ test("http_compat mode shows compat banner with countdown and never crashes on n
   assert.equal(element("verify").hidden, true);
   assert.equal(element("badge-text").textContent, "明文 HTTP · 未加密");
   assert.ok(element("compat-countdown").textContent.length > 0);
+});
+
+test("PIN IME guards block keyCode 229, composition, and 80ms grace window without submitting", async () => {
+  const { element, fetches } = page();
+  for (let i = 0; i < 6; i += 1) {
+    element(`pin-${i}`).value = String(i + 1);
+  }
+  const input = element("pin-5");
+
+  // keyCode === 229 with isComposing === false must not preventDefault or call fetch.
+  let prevented = false;
+  input.dispatch("keydown", { key: "Enter", isComposing: false, keyCode: 229, preventDefault() { prevented = true; } });
+  await settle();
+  assert.equal(prevented, false);
+  assert.equal(fetches.length, 0);
+
+  // compositionstart -> Enter blocked -> compositionend -> immediate Enter blocked by 80ms grace window.
+  input.dispatch("compositionstart");
+  input.dispatch("keydown", { key: "Enter", isComposing: false, keyCode: 13, preventDefault() { prevented = true; } });
+  await settle();
+  assert.equal(prevented, false);
+  assert.equal(fetches.length, 0);
+
+  input.dispatch("compositionend");
+  input.dispatch("keydown", { key: "Enter", isComposing: false, keyCode: 13, preventDefault() { prevented = true; } });
+  await settle();
+  assert.equal(prevented, false);
+  assert.equal(fetches.length, 0);
+
+  // Blur clears composition/grace state so explicit Enter can submit normally.
+  input.dispatch("blur");
+  input.dispatch("keydown", { key: "Enter", isComposing: false, keyCode: 13, preventDefault() { prevented = true; } });
+  await settle();
+  assert.equal(prevented, true);
+  assert.equal(fetches.length, 1);
+});
+
+test("upload error copy distinguishes PublishedButSourceRetained and unknown network outcomes", async () => {
+  const xhrs = [];
+  class CaptureXhr {
+    constructor() {
+      this.upload = {};
+      this.status = 0;
+      this.responseText = "";
+      xhrs.push(this);
+    }
+    open() {}
+    setRequestHeader() {}
+    send() {}
+    abort() {}
+  }
+  globalThis.__mockXhrClass = CaptureXhr;
+  try {
+    const { element } = page({
+      saved: new Map([[TOKEN_KEY, "d".repeat(64)]]),
+    });
+    await settle();
+    const fileInput = element("file");
+    fileInput.files = [{ name: "report.bin", size: 128 }];
+    fileInput.dispatch("change");
+
+    element("upload-btn").dispatch("click");
+    assert.equal(xhrs.length, 1);
+    xhrs[0].status = 500;
+    xhrs[0].responseText = JSON.stringify({
+      error_code: "PublishedButSourceRetained",
+      message: "文件已写入目标目录，但临时文件未能移除，请人工核查",
+    });
+    xhrs[0].onload();
+    assert.equal(element("upload-error-title").textContent, "文件已发布 · 临时文件仍保留");
+    assert.equal(element("upload-error-text").textContent.includes("已自动清理"), false);
+    assert.equal(element("upload-error-text").textContent.includes("保留"), true);
+
+    element("upload-btn").dispatch("click");
+    assert.equal(xhrs.length, 2);
+    xhrs[1].onerror();
+    assert.equal(element("upload-error-title").textContent, "连接中断 · 结果待确认");
+    assert.equal(element("upload-error-text").textContent.includes("未写入正式文件"), false);
+
+    element("upload-btn").dispatch("click");
+    assert.equal(xhrs.length, 3);
+    xhrs[2].ontimeout();
+    assert.equal(element("upload-error-title").textContent, "上传超时 · 结果待确认");
+    assert.equal(element("upload-error-text").textContent.includes("未写入正式文件"), false);
+  } finally {
+    delete globalThis.__mockXhrClass;
+  }
 });

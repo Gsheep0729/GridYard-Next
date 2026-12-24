@@ -487,7 +487,16 @@ textarea {
 }
 
 .gy-btn-danger:hover:not(:disabled) {
+  background-color: var(--gy-btn-danger-bg);
+  border-color: var(--gy-btn-danger-bg);
+  color: var(--gy-btn-danger-fg);
   opacity: 0.92;
+}
+
+.gy-btn-danger:active:not(:disabled) {
+  background-color: var(--gy-btn-danger-bg);
+  border-color: var(--gy-btn-danger-bg);
+  color: var(--gy-btn-danger-fg);
 }
 
 .gy-btn-ghost {
@@ -645,6 +654,16 @@ textarea {
   font-family: var(--gy-font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: var(--gy-tracking-mono);
+}
+
+.gy-wrap-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.gy-peer-id {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .gy-tabular {
@@ -1118,6 +1137,10 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+.gy-relay-summary {
+  cursor: pointer;
+}
+
 /* ===== Responsive Breakpoints (1280x800 down to 760x540) ===== */
 @media (max-width: 1020px) {
   .gy-grid-2 {
@@ -1136,6 +1159,23 @@ textarea {
 
   .gy-menu-toggle {
     display: inline-flex;
+    flex-shrink: 0;
+  }
+
+  .gy-topbar {
+    flex-wrap: wrap;
+    row-gap: var(--gy-space-2);
+  }
+
+  .gy-topbar-left {
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+
+  .gy-topbar-pills {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-start;
   }
 
   .gy-sidebar {
@@ -1167,6 +1207,14 @@ textarea {
     grid-column: 1;
     grid-row: 4;
     padding: var(--gy-space-4) var(--gy-space-4) var(--gy-space-8);
+  }
+
+  .gy-relay-summary {
+    min-height: var(--gy-touch-min);
+    display: flex;
+    align-items: center;
+    padding: var(--gy-space-2) var(--gy-space-3);
+    border-radius: var(--gy-radius-md);
   }
 }
 
@@ -1208,7 +1256,16 @@ textarea {
 /* Reduced motion: keep --gy-dur-countdown intact (tokens.css already preserves it). */
 @media (prefers-reduced-motion: reduce) {
   .gy-btn:active:not(:disabled),
-  .gy-nav-item:active {
+  .gy-nav-item:active,
+  .gy-drop-overlay,
+  .gy-drop-overlay-active {
     transform: none;
   }
+}
+
+:root[data-reduced-motion="true"] .gy-btn:active:not(:disabled),
+:root[data-reduced-motion="true"] .gy-nav-item:active,
+:root[data-reduced-motion="true"] .gy-drop-overlay,
+:root[data-reduced-motion="true"] .gy-drop-overlay-active {
+  transform: none;
 }

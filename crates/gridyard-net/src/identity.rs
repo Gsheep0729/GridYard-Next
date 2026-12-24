@@ -79,29 +79,72 @@ impl Identity {
     pub fn load_or_create(app_data_dir: &Path) -> Result<(Self, bool), NetError> {
         fs::create_dir_all(app_data_dir).map_err(|_| NetError::io("identity_dir_create_failed"))?;
         let path = app_data_dir.join(IDENTITY_KEY_FILE);
-        match fs::metadata(&path) {
-            Ok(meta) => Ok((Self::load_from_file(&path, &meta)?, false)),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+        match Self::load_from_path(&path) {
+            Ok(identity) => Ok((identity, false)),
+            Err(LoadOutcome::NotFound) => {
                 let document = generate_pkcs8()?;
                 if create_key_file_exclusively(app_data_dir, &path, document.as_ref())? {
                     let identity = Self::from_pkcs8(document.as_ref())?;
                     Ok((identity, true))
                 } else {
                     // 另一进程已抢先创建：改为加载磁盘上的既有身份，绝不覆盖。
-                    let meta = fs::metadata(&path)
-                        .map_err(|_| NetError::io("identity_key_stat_failed"))?;
-                    Ok((Self::load_from_file(&path, &meta)?, false))
+                    match Self::load_from_path(&path) {
+                        Ok(identity) => Ok((identity, false)),
+                        Err(LoadOutcome::NotFound) => Err(NetError::io("identity_key_stat_failed")),
+                        Err(LoadOutcome::Error(err)) => Err(err),
+                    }
                 }
             }
-            Err(_) => Err(NetError::io("identity_key_stat_failed")),
+            Err(LoadOutcome::Error(err)) => Err(err),
         }
     }
 
-    fn load_from_file(path: &Path, meta: &fs::Metadata) -> Result<Self, NetError> {
-        if !meta.is_file() || meta.len() > MAX_KEY_FILE_BYTES {
+    fn load_from_path(path: &Path) -> Result<Self, LoadOutcome> {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        if let Some(flags) = unix_open_flags() {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(flags);
+        }
+        let file = match options.open(path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(LoadOutcome::NotFound),
+            #[cfg(unix)]
+            Err(err) if is_eloop(&err) => {
+                return Err(LoadOutcome::Error(NetError::violation(
+                    "identity_key_symlink_rejected",
+                )));
+            }
+            Err(_) => {
+                return Err(LoadOutcome::Error(NetError::io("identity_key_open_failed")));
+            }
+        };
+        Self::load_from_file(file).map_err(LoadOutcome::Error)
+    }
+
+    fn load_from_file(file: File) -> Result<Self, NetError> {
+        use std::io::Read;
+        let meta = file
+            .metadata()
+            .map_err(|_| NetError::io("identity_key_stat_failed"))?;
+        if !meta.file_type().is_file() || meta.len() > MAX_KEY_FILE_BYTES {
             return Err(NetError::violation("identity_key_file_invalid"));
         }
-        let der = fs::read(path).map_err(|_| NetError::io("identity_key_read_failed"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o777 != KEY_FILE_MODE {
+                return Err(NetError::violation("identity_key_permissions_invalid"));
+            }
+        }
+        let mut der = Vec::with_capacity(MAX_KEY_FILE_BYTES as usize);
+        file.take(MAX_KEY_FILE_BYTES + 1)
+            .read_to_end(&mut der)
+            .map_err(|_| NetError::io("identity_key_read_failed"))?;
+        if der.len() as u64 > MAX_KEY_FILE_BYTES {
+            return Err(NetError::violation("identity_key_file_invalid"));
+        }
         Self::from_pkcs8(&der)
     }
 
@@ -176,10 +219,90 @@ fn create_key_file_exclusively(
     Ok(true)
 }
 
-/// 目录 `fsync`（打开目录句柄并 `sync_all`）。
+enum LoadOutcome {
+    NotFound,
+    Error(NetError),
+}
+
+/// Unix 下拒绝跟随符号链接并防 FIFO 阻塞的 `O_NOFOLLOW | O_NONBLOCK` 标志（纯常量，避免引入 `libc` 依赖）。
+#[cfg(unix)]
+const fn unix_open_flags() -> Option<i32> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+        {
+            Some(0o100_000 | 0o4_000)
+        }
+        #[cfg(any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "riscv64",
+            target_arch = "loongarch64",
+            target_arch = "s390x",
+        ))]
+        {
+            Some(0o400_000 | 0o4_000)
+        }
+        #[cfg(not(any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "riscv64",
+            target_arch = "loongarch64",
+            target_arch = "s390x",
+        )))]
+        {
+            None
+        }
+    }
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+    ))]
+    {
+        Some(0x0100 | 0x0004)
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+    )))]
+    {
+        None
+    }
+}
+
+#[cfg(unix)]
+fn is_eloop(err: &io::Error) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const ELOOP: i32 = 40;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const ELOOP: i32 = 62;
+    err.raw_os_error() == Some(ELOOP)
+}
+
+/// 目录耐久化同步：Unix 刷新目录句柄，Windows 遵循 `fs-atomic` 的有记录平台边界。
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
-    let handle = File::open(dir)?;
-    handle.sync_all()
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        let handle = File::open(dir)?;
+        handle.sync_all()
+    }
 }
 
 #[cfg(test)]
@@ -244,6 +367,40 @@ mod tests {
                 0o600
             );
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn existing_key_must_be_private_not_a_symlink_and_not_a_fifo() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("existing-security");
+        let (_, _) = Identity::load_or_create(&dir).unwrap();
+        let path = dir.join(IDENTITY_KEY_FILE);
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_mode(0o644);
+        fs::set_permissions(&path, permissions).unwrap();
+        assert_eq!(
+            Identity::load_or_create(&dir).unwrap_err().detail,
+            "identity_key_permissions_invalid"
+        );
+        let target = dir.join("target.key");
+        fs::rename(&path, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert_eq!(
+            Identity::load_or_create(&dir).unwrap_err().detail,
+            "identity_key_symlink_rejected"
+        );
+        fs::remove_file(&path).unwrap();
+        let status = std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "mkfifo must succeed in temp dir");
+        assert_eq!(
+            Identity::load_or_create(&dir).unwrap_err().detail,
+            "identity_key_file_invalid"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

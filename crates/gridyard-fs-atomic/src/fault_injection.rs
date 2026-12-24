@@ -21,6 +21,8 @@ pub enum Primitive {
     HardLink,
     /// 硬链建立后对暂存源的 `unlink`。
     Unlink,
+    /// 自有状态文件替换（仅用于兼容日志清除回归）。
+    OwnedStateReplace,
 }
 
 /// 注入的错误形态。
@@ -41,6 +43,8 @@ pub struct FaultPlan {
     pub hard_link: Option<Injected>,
     /// 硬链建立后的暂存源 `unlink`。
     pub unlink: Option<Injected>,
+    /// 自有状态文件替换。
+    pub owned_state_replace: Option<Injected>,
 }
 
 impl FaultPlan {
@@ -50,6 +54,7 @@ impl FaultPlan {
             rename: None,
             hard_link: None,
             unlink: None,
+            owned_state_replace: None,
         }
     }
 
@@ -59,6 +64,7 @@ impl FaultPlan {
             rename: Some(Injected::Os(code)),
             hard_link: None,
             unlink: None,
+            owned_state_replace: None,
         }
     }
 }
@@ -90,6 +96,7 @@ pub(crate) fn next_failure(primitive: Primitive) -> Option<io::Error> {
         Primitive::Rename => fault_plan.rename,
         Primitive::HardLink => fault_plan.hard_link,
         Primitive::Unlink => fault_plan.unlink,
+        Primitive::OwnedStateReplace => fault_plan.owned_state_replace,
     }?;
     Some(match injected {
         Injected::Os(code) => io::Error::from_raw_os_error(code),

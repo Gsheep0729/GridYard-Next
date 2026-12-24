@@ -5,13 +5,14 @@
 //! [`NetEvent::PeerDiscovered`] 候选；主动连接仍必须由组合根显式发出 `NetCommand::Connect`。
 
 use std::collections::VecDeque;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gridyard_proto::control::ControlMessage;
 use gridyard_proto::control::hello::peer_id_from_pubkey;
 use gridyard_proto::control::{DiscoPing, DiscoPong, Hello};
+use gridyard_proto::json_scalar::Hex64;
 use gridyard_proto::msg_type::MsgType;
 use tokio::net::UdpSocket;
 use tokio::time::Instant;
@@ -23,20 +24,158 @@ use crate::util::is_lan_or_loopback;
 
 const MAX_DISCOVERY_RESPONSES_PER_SECOND: usize = 32;
 const DISCOVERY_RECV_TIMEOUT: Duration = Duration::from_secs(3);
+const DISCOVERY_PULSE_INTERVAL: Duration = Duration::from_millis(200);
+pub(crate) const MAX_DISCO_TARGETS: usize = 8;
+const IPV6_LINK_LOCAL_ALL_NODES: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1);
 
-/// 在节点任务跟踪器中启动已绑定的 UDP 发现监听器。
+/// 发现 `Hello` 允许的目的地址：回环 / 私网 / 链路本地 / ULA，以及 IPv4 受限广播与 IPv6 链路本地组播。
+pub(crate) fn is_allowed_disco_target(ip: IpAddr) -> bool {
+    is_lan_or_loopback(ip)
+        || ip == IpAddr::V4(Ipv4Addr::BROADCAST)
+        || ip == IpAddr::V6(IPV6_LINK_LOCAL_ALL_NODES)
+}
+
+fn default_announcement_targets(local_addr: SocketAddr) -> Vec<SocketAddr> {
+    if local_addr.port() == 0 || local_addr.ip().is_loopback() {
+        return Vec::new();
+    }
+    match local_addr.ip() {
+        IpAddr::V4(_) => vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::BROADCAST),
+            local_addr.port(),
+        )],
+        IpAddr::V6(_) => vec![SocketAddr::new(
+            IpAddr::V6(IPV6_LINK_LOCAL_ALL_NODES),
+            local_addr.port(),
+        )],
+    }
+}
+
+fn encode_local_hello(ctx: &NodeCtx, is_reply: bool) -> Result<Vec<u8>, NetError> {
+    let ipv6_addrs = ctx
+        .config
+        .announced_addrs
+        .iter()
+        .filter_map(|ip| match ip {
+            IpAddr::V6(v6) if is_lan_or_loopback(*ip) => Some(v6.to_string()),
+            _ => None,
+        })
+        .take(8)
+        .collect();
+    let hello = Hello {
+        proto_ver: gridyard_proto::frame::PROTO_VER_1_0,
+        peer_id: ctx.identity.peer_id(),
+        pubkey: Hex64::from_bytes(ctx.identity.pubkey()),
+        device_name: ctx.config.device_name.clone(),
+        tcp_port: ctx.listen_port,
+        ipv6_addrs,
+        is_reply,
+        caps_bitmask: 0,
+        quic_port: None,
+    };
+    let payload = hello
+        .to_payload()
+        .map_err(|error| NetError::from_proto(&error))?;
+    crate::framing::encode_datagram(
+        gridyard_proto::frame::PROTO_VER_1_0,
+        MsgType::Hello,
+        &payload,
+    )
+    .map_err(|error| NetError::from_proto(&error))
+}
+
+async fn send_hello_packet(socket: &UdpSocket, packet: &[u8], target: SocketAddr) -> bool {
+    if !is_allowed_disco_target(target.ip()) || target.port() == 0 {
+        return false;
+    }
+    #[cfg(any(test, feature = "audit-guard"))]
+    if crate::audit::check_egress(crate::audit::EgressKind::UdpSend, target).is_err() {
+        return false;
+    }
+    if target.ip() == IpAddr::V4(Ipv4Addr::BROADCAST) {
+        let _ = socket.set_broadcast(true);
+    }
+    socket.send_to(packet, target).await.is_ok()
+}
+
+/// 在节点任务跟踪器中启动已绑定的 UDP 发现监听器与启动双脉冲 `Hello` 宣告任务。
 pub(crate) fn spawn_discovery(ctx: Arc<NodeCtx>, socket: UdpSocket) {
-    let tracker = Arc::clone(&ctx.tracker);
-    tracker.spawn(async move {
-        if let Err(error) = run_discovery(ctx, socket).await {
+    let targets = socket
+        .local_addr()
+        .ok()
+        .map(default_announcement_targets)
+        .unwrap_or_default();
+    spawn_discovery_with_targets(ctx, socket, targets);
+}
+
+/// 在节点任务跟踪器中启动发现监听器，并向有界目标列表发出启动双脉冲 `Hello`。
+pub(crate) fn spawn_discovery_with_targets(
+    ctx: Arc<NodeCtx>,
+    socket: UdpSocket,
+    targets: Vec<SocketAddr>,
+) {
+    let socket = Arc::new(socket);
+    let local_addr = socket.local_addr().ok();
+    let listener_ctx = Arc::clone(&ctx);
+    let listener_socket = Arc::clone(&socket);
+    ctx.tracker.spawn(async move {
+        if let Err(error) = run_discovery(listener_ctx, listener_socket, local_addr).await {
             tracing::debug!(target: "gridyard_net::discovery", reason = error.detail.as_str(), "discovery listener stopped");
         }
     });
+    let bounded_targets: Vec<SocketAddr> = targets
+        .into_iter()
+        .filter(|target| target.port() != 0 && is_allowed_disco_target(target.ip()))
+        .take(MAX_DISCO_TARGETS)
+        .collect();
+    if bounded_targets.is_empty() {
+        return;
+    }
+    let announce_ctx = Arc::clone(&ctx);
+    ctx.tracker.spawn(async move {
+        run_startup_hello_pulses(announce_ctx, socket, bounded_targets).await;
+    });
 }
 
-async fn run_discovery(ctx: Arc<NodeCtx>, socket: UdpSocket) -> Result<(), NetError> {
+async fn run_startup_hello_pulses(
+    ctx: Arc<NodeCtx>,
+    socket: Arc<UdpSocket>,
+    targets: Vec<SocketAddr>,
+) {
+    let Ok(packet) = encode_local_hello(&ctx, false) else {
+        return;
+    };
+    for pulse in 0..2u8 {
+        if pulse > 0 {
+            tokio::select! {
+                biased;
+                _ = ctx.cancel.cancelled() => return,
+                _ = tokio::time::sleep(DISCOVERY_PULSE_INTERVAL) => {},
+            }
+        }
+        if ctx.cancel.is_cancelled() {
+            return;
+        }
+        let mut sent = 0usize;
+        for target in &targets {
+            if sent >= MAX_DISCOVERY_RESPONSES_PER_SECOND || ctx.cancel.is_cancelled() {
+                return;
+            }
+            if send_hello_packet(&socket, &packet, *target).await {
+                sent += 1;
+            }
+        }
+    }
+}
+
+async fn run_discovery(
+    ctx: Arc<NodeCtx>,
+    socket: Arc<UdpSocket>,
+    local_addr: Option<SocketAddr>,
+) -> Result<(), NetError> {
     let mut buffer = [0u8; crate::framing::MAX_DATAGRAM_LEN];
     let mut response_times = VecDeque::new();
+    let local_peer_id = ctx.identity.peer_id();
     loop {
         let received = tokio::select! {
             biased;
@@ -108,7 +247,10 @@ async fn run_discovery(ctx: Arc<NodeCtx>, socket: UdpSocket) -> Result<(), NetEr
                     continue;
                 };
                 let expected_peer = peer_id_from_pubkey(hello.pubkey.as_bytes());
-                if hello.peer_id != expected_peer || hello.tcp_port == 0 {
+                if hello.peer_id != expected_peer
+                    || hello.peer_id == local_peer_id
+                    || hello.tcp_port == 0
+                {
                     continue;
                 }
                 let mut candidate_addrs = vec![source];
@@ -132,6 +274,13 @@ async fn run_discovery(ctx: Arc<NodeCtx>, socket: UdpSocket) -> Result<(), NetEr
                     },
                 })
                 .await;
+                if !hello.is_reply
+                    && local_addr != Some(source)
+                    && let Ok(reply_packet) = encode_local_hello(&ctx, true)
+                    && send_hello_packet(&socket, &reply_packet, source).await
+                {
+                    response_times.push_back(now);
+                }
             }
             MsgType::DiscoPong => {
                 // A Pong has no authenticated identity and therefore cannot be promoted to a

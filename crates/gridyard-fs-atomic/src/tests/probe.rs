@@ -2,9 +2,12 @@
 //! `probe_no_overwrite_support`：真实文件系统为 `Supported`；原语不可用（故障注入）为 `Unsupported`；
 //! 任何情形下目录内无残留临时文件。
 
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::io::Write;
 
+#[cfg(target_os = "linux")]
 use crate::fault_injection::{FaultPlan, Injected, with_fault_plan};
 use crate::{Support, probe_no_overwrite_support};
 
@@ -79,6 +82,7 @@ fn probe_reports_unsupported_when_primitive_is_unavailable_and_leaves_no_residue
                 rename: Some(Injected::Os(libc::EINVAL)),
                 hard_link: Some(Injected::Os(errno)),
                 unlink: None,
+                owned_state_replace: None,
             };
             let support = with_fault_plan(plan, || probe_no_overwrite_support(dir.path()));
             assert_eq!(support, Support::Unsupported, "hard_link errno {errno}");
@@ -96,6 +100,7 @@ fn probe_reports_supported_when_only_hard_link_fallback_is_available() {
             rename: Some(Injected::Os(libc::EINVAL)),
             hard_link: None,
             unlink: None,
+            owned_state_replace: None,
         };
         let support = with_fault_plan(plan, || probe_no_overwrite_support(dir.path()));
         assert_eq!(support, Support::Supported);

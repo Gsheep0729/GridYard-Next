@@ -458,3 +458,36 @@ async fn dropping_upload_tls_stream_aborts_and_cleans_part() -> TestResult {
     stopped?;
     Ok(())
 }
+
+/// 兼容发布模式端到端 TLS 上传回归：返回 `compat_publish: true` 与非原子警示，日志无中断残留。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compat_publish_upload_succeeds_with_non_atomic_warning_and_clean_journal() -> TestResult {
+    let lab = Lab::new()?;
+    let portal = lab.start().await?;
+    let result: TestResult = async {
+        portal.handle().set_compat_publish_mode(true).await?;
+        let cert = lab.certificate()?;
+        let token = authorize(&portal, &cert).await?;
+        let content = deterministic_bytes(128 * 1024, 0x42);
+        let reply = upload_bytes(&portal, &cert, &token, "compat.bin", &content).await?;
+        assert_eq!(reply.status, 200);
+        let body: Value = serde_json::from_str(&reply.body)?;
+        assert_eq!(body["file"], "compat.bin");
+        assert_eq!(body["compat_publish"], true);
+        assert!(
+            body["non_atomic_warning"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        );
+        assert_eq!(fs::read(lab.receive_dir().join("compat.bin"))?, content);
+        let journal = gridyard_fs_atomic::CompatJournal::open(&lab.app_dir())?;
+        assert!(journal.scan_interrupted()?.is_empty());
+        assert!(part_paths(&lab)?.is_empty());
+        Ok(())
+    }
+    .await;
+    let stopped = portal.shutdown().await;
+    result?;
+    stopped?;
+    Ok(())
+}

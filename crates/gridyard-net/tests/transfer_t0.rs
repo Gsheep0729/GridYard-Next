@@ -1115,3 +1115,94 @@ async fn file_end_arriving_before_the_data_stream_is_deferred_until_drained() {
     assert_eq!(fs::read(dst.0.join("late.bin")).unwrap(), body);
     assert_eq!(tree(&dst.0), vec!["late.bin".to_owned()]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invalid_manifest_is_rejected_immediately_without_transfer_offered() {
+    let dst = Dir::new();
+    let mut node = Node::accepting(1, dst.0.clone()).await;
+    let mut link = scripted_link(&node).await;
+
+    let session_id = SessionId::from_bytes([0xE8; 16]);
+    let body = sample_bytes(64, 0x2B7E);
+    let (blake3_root, _) = hash_file_chunks(&body, DEFAULT_CHUNK_SIZE).unwrap();
+    let manifest_file = ManifestFile {
+        index: 0,
+        rel_path: "../escape.bin".to_owned(),
+        size: body.len() as u64,
+        blake3_root,
+        chunk_size: DEFAULT_CHUNK_SIZE,
+    };
+    let manifest_id = ManifestCore {
+        is_directory: false,
+        root_name: "../escape.bin".to_owned(),
+        empty_dirs: vec![],
+        total_files: 1,
+        total_bytes: body.len() as u64,
+        files: vec![manifest_file.clone()],
+    }
+    .manifest_id()
+    .unwrap_or_else(|_| Hex64::from_bytes([0x11; 32]));
+    let request = TransferReq {
+        session_id,
+        transfer_generation: 1,
+        manifest_id,
+        is_directory: false,
+        root_name: "../escape.bin".to_owned(),
+        empty_dirs: vec![],
+        total_files: 1,
+        total_bytes: body.len() as u64,
+        files: vec![manifest_file],
+    };
+    assert!(request.validate_manifest().is_err());
+
+    send_control(&mut link.control, &ControlFrame::TransferReq(request)).await;
+    let ControlFrame::TransferRsp(response) =
+        read_control(&mut link.node_control, &link.node_pubkey).await
+    else {
+        panic!("immediate TransferRsp expected for invalid manifest");
+    };
+    assert!(!response.accepted);
+    assert_eq!(
+        response.error_code,
+        Some(gridyard_proto::error_code::ErrorCode::UnsafePath)
+    );
+    assert_eq!(
+        (response.session_id, response.transfer_generation),
+        (session_id, 1)
+    );
+    assert!(response.resume_offsets.is_empty());
+
+    let mut saw_offer = false;
+    let mut saw_rejected = false;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !saw_rejected {
+            match node.next().await {
+                Observed::Offer => saw_offer = true,
+                Observed::Transfer(TransferUpdate::StateChanged {
+                    session_id: sid,
+                    state: TransferState::Rejected,
+                    ..
+                }) if sid == session_id => saw_rejected = true,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("receiver must reach Rejected state");
+    assert!(
+        !saw_offer,
+        "invalid manifest must never emit TransferOffered"
+    );
+    assert!(
+        !matches!(
+            tokio::time::timeout(Duration::from_millis(80), node.observed.recv()).await,
+            Ok(Some(Observed::Offer))
+        ),
+        "invalid manifest must not emit a late TransferOffered"
+    );
+    node.shutdown().await;
+    assert!(
+        tree(&dst.0).is_empty(),
+        "invalid manifest must leave zero files or .part"
+    );
+}

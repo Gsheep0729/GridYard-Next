@@ -9,7 +9,9 @@
     reason = "测试代码"
 )]
 
+mod compat;
 mod probe;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod retained;
 mod self_check;
 mod util;

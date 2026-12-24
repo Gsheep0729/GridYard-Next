@@ -39,6 +39,22 @@ const toast = await load("toast_queue");
 const xfer = await load("transfer_reducer");
 const trust = await load("trust_state_view");
 
+async function loadDesktopState() {
+  const outfile = resolve(tempDir, "desktop_state.mjs");
+  await build({
+    entryPoints: [resolve(webUiRoot, "desktop/state.ts")],
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    target: ["node22"],
+    outfile,
+    logLevel: "silent",
+  });
+  return import(outfile);
+}
+
+const desktopState = await loadDesktopState();
+
 describe("migrated pure UI-lab components", () => {
   it("enforces DEC-016 relay chat block and R3 no-guess rule", () => {
     assert.equal(conn.isChatAllowedForTier(0), true);
@@ -143,5 +159,138 @@ describe("migrated pure UI-lab components", () => {
     assert.equal(trust.canTransitionToTrusted("StoreCorruptOrUnreadable", true).allowed, false);
     assert.equal(trust.canTransitionToTrusted("Revoked", true).allowed, false);
     assert.equal(trust.canTransitionToTrusted("Pending", true).allowed, true);
+  });
+
+  it("keeps desktop reducer fail-closed on terminal events, chat ACKs, unknown tiers, and fatal errors", () => {
+    const peerA = "a".repeat(64);
+    const peerB = "b".repeat(64);
+    let s = desktopState.createInitialDesktopState(false);
+
+    // Unknown peer starts with tier: null (chat disabled) and unknown progress stays untouched (DTO gap).
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: {
+        type: "peer_discovered",
+        peer_id: peerA,
+        device_name: "A",
+        addresses: ["127.0.0.1"],
+        tcp_port: 35200,
+      },
+    });
+    assert.equal(s.peers[peerA].tier, null);
+    assert.equal(conn.isChatAllowedForTier(s.peers[peerA].tier), false);
+    const beforeUnknownProg = s;
+    s = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: {
+        type: "transfer_progress",
+        session_id: "unknown-out",
+        file_index: 0,
+        bytes_done: "10",
+        bytes_total: "100",
+      },
+    });
+    assert.deepEqual(s.transferOrder, beforeUnknownProg.transferOrder);
+
+    // Ambiguous cross-peer chat_sent must not cross-mark both peers; unique pending resolves cleanly.
+    s = desktopState.reduceDesktopState(s, { type: "ADD_LOCAL_CHAT_SENDING", peerId: peerA, body: "hi A", tier: 0 });
+    s = desktopState.reduceDesktopState(s, { type: "ADD_LOCAL_CHAT_SENDING", peerId: peerB, body: "hi B", tier: 0 });
+    const afterAmbiguous = desktopState.reduceDesktopState(s, {
+      type: "CORE_EVENT",
+      event: { type: "chat_sent", msg_id: "ack-1" },
+    });
+    assert.equal(afterAmbiguous.chatMessagesByPeer[peerA][0].status, "sending");
+    assert.equal(afterAmbiguous.chatMessagesByPeer[peerB][0].status, "sending");
+
+    let single = desktopState.createInitialDesktopState(false);
+    single = desktopState.reduceDesktopState(single, { type: "ADD_LOCAL_CHAT_SENDING", peerId: peerA, body: "solo", tier: 0 });
+    single = desktopState.reduceDesktopState(single, {
+      type: "CORE_EVENT",
+      event: { type: "chat_sent", msg_id: "ack-solo" },
+    });
+    assert.equal(single.chatMessagesByPeer[peerA][0].msgId, "ack-solo");
+    assert.equal(single.chatMessagesByPeer[peerA][0].status, "sent");
+    assert.deepEqual(single.lastPendingChatMsgByPeer, {});
+
+    // Hard terminal states ignore late item_saved, interrupted, finished, and progress events.
+    let term = desktopState.createInitialDesktopState(false);
+    term = desktopState.reduceDesktopState(term, {
+      type: "CORE_EVENT",
+      event: {
+        type: "transfer_offered",
+        session_id: "s-term",
+        peer_id: peerA,
+        device_name: "A",
+        root_name: "doc.bin",
+        is_directory: false,
+        total_files: 1,
+        total_bytes: "100",
+        decide_deadline_ms: "1000",
+        files: [{ index: 0, rel_path: "doc.bin", size: "100" }],
+      },
+    });
+    term = desktopState.reduceDesktopState(term, {
+      type: "CORE_EVENT",
+      event: {
+        type: "transfer_finished",
+        session_id: "s-term",
+        peer_id: peerA,
+        direction: "recv",
+        terminal_state: "Cancelled",
+        saved: "0",
+        failed: "0",
+        incomplete: "1",
+        error_code: null,
+      },
+    });
+    for (const late of [
+      { type: "transfer_item_saved", session_id: "s-term", file_index: 0, final_name: "doc.bin" },
+      { type: "transfer_interrupted", session_id: "s-term", reason: "late" },
+      {
+        type: "transfer_finished",
+        session_id: "s-term",
+        peer_id: peerA,
+        direction: "recv",
+        terminal_state: "PeerSaved",
+        saved: "1",
+        failed: "0",
+        incomplete: "0",
+        error_code: null,
+      },
+    ]) {
+      term = desktopState.reduceDesktopState(term, { type: "CORE_EVENT", event: late });
+      assert.equal(term.transfers["s-term"].phase, "Cancelled");
+    }
+
+    // Fatal canonical trust errors lock trustStoreState and route to persistentError, not expiring toast.
+    for (const code of ["TrustPinsCorrupted", "TrustMismatchPersistFailed"]) {
+      const errState = desktopState.reduceDesktopState(desktopState.createInitialDesktopState(false), {
+        type: "CORE_EVENT",
+        event: { type: "error", session_id: null, code, detail: "boom" },
+      });
+      assert.equal(errState.trustStoreState, "corrupt_or_unreadable");
+      assert.equal(errState.persistentError.code, code);
+      assert.equal(errState.toasts.items.length, 0);
+    }
+    const compatErr = desktopState.reduceDesktopState(desktopState.createInitialDesktopState(false), {
+      type: "CORE_EVENT",
+      event: { type: "error", session_id: null, code: "CompatPublishIncomplete", detail: "half left" },
+    });
+    assert.equal(compatErr.persistentError.code, "CompatPublishIncomplete");
+    assert.equal(compatErr.toasts.items.length, 0);
+
+    // Incoming chat with unknown peer tier records null instead of guessing Unreachable (4).
+    const chatState = desktopState.reduceDesktopState(desktopState.createInitialDesktopState(false), {
+      type: "CORE_EVENT",
+      event: {
+        type: "chat_received",
+        peer_id: peerA,
+        msg_id: "m1",
+        body: "hello",
+        utc_ms: "100",
+        duplicate: false,
+      },
+    });
+    assert.equal(chatState.chatMessagesByPeer[peerA][0].tier, null);
   });
 });

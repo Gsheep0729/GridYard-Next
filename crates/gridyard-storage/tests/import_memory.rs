@@ -19,7 +19,8 @@ use std::fs;
 use common::TempDir;
 use gridyard_storage::{BackupDocument, MAX_BACKUP_IMPORT_BYTES, StorageError, read_backup_file};
 
-/// 进程 RSS 高水位（KiB）。
+/// Linux 进程 RSS 高水位（KiB）。
+#[cfg(target_os = "linux")]
 fn peak_rss_kib() -> Option<u64> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
     status.lines().find_map(|line| {

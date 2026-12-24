@@ -189,18 +189,22 @@ impl SessionRegistry {
                     highest: entry.highest_generation,
                 });
             }
-            entry.highest_generation = generation;
-            entry.active_generation = Some(generation);
-            if let Some(existing) = entry.machine.as_mut()
-                && existing.state() == TransferState::Interrupted
-            {
+            if let Some(existing) = entry.machine.as_mut() {
+                if existing.state() != TransferState::Interrupted {
+                    // 在途会话不允许以更高代次重建状态机：状态机本身返回
+                    // `InvalidTransition`，同时保留原代次、状态与已保存条目。
+                    return existing.apply(TransferEvent::TransferReq { manifest });
+                }
+                entry.highest_generation = generation;
+                entry.active_generation = Some(generation);
                 let applied = existing.apply(TransferEvent::TransferReq { manifest })?;
                 if applied.to.is_terminal() {
                     entry.active_generation = None;
                 }
                 return Ok(applied);
             }
-            // 旧代次尚未进入硬终态且非 Interrupted 时由更高代次接管（续传保留 saved 条目须先 interrupt）。
+            entry.highest_generation = generation;
+            entry.active_generation = Some(generation);
             entry.machine = Some(Self::new_machine());
         } else {
             if generation == 0 {
@@ -434,6 +438,114 @@ mod tests {
     }
 
     #[test]
+    fn higher_generation_cannot_rebuild_active_session() {
+        use crate::error_code::ErrorCode;
+
+        let mut reg = SessionRegistry::new();
+        let session_id = sid(9);
+        let manifest = manifest(2);
+        reg.open_transfer(&session_id, 1, Some(&manifest)).unwrap();
+        reg.ingest(&session_id, 1, TransferEvent::FileOffer { file_index: 0 })
+            .unwrap();
+        reg.ingest(
+            &session_id,
+            1,
+            TransferEvent::FileEnd {
+                file_index: 0,
+                chunk_count: 0,
+            },
+        )
+        .unwrap();
+        reg.ingest(
+            &session_id,
+            1,
+            TransferEvent::FileVerifyAck {
+                file_index: 0,
+                verified: true,
+            },
+        )
+        .unwrap();
+
+        let error = reg
+            .open_transfer(&session_id, 2, Some(&manifest))
+            .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidTransition);
+        assert_eq!(reg.state(&session_id), Some(TransferState::Accepted));
+        assert_eq!(reg.active_generation(&session_id), Some(1));
+        assert_eq!(reg.highest_generation(&session_id), Some(1));
+        assert_eq!(
+            reg.machine(&session_id).unwrap().counts(),
+            crate::state_machine::EntryCounts {
+                saved: 1,
+                failed: 0,
+                incomplete: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn higher_generation_rejects_receiving_and_syncing_without_mutation() {
+        use crate::error_code::ErrorCode;
+        use crate::state_machine::EntryCounts;
+
+        for (session_id, state_after_offer) in [
+            (sid(10), TransferState::Receiving),
+            (sid(11), TransferState::Syncing),
+        ] {
+            let mut reg = SessionRegistry::new();
+            let original = manifest(2);
+            let mut changed = original.clone();
+            changed.root_name = "changed".into();
+
+            reg.open_transfer(&session_id, 1, Some(&original)).unwrap();
+            for event in [
+                TransferEvent::FileOffer { file_index: 0 },
+                TransferEvent::FileEnd {
+                    file_index: 0,
+                    chunk_count: 0,
+                },
+                TransferEvent::FileVerifyAck {
+                    file_index: 0,
+                    verified: true,
+                },
+            ] {
+                reg.ingest(&session_id, 1, event).unwrap();
+            }
+            reg.ingest(&session_id, 1, TransferEvent::FileOffer { file_index: 1 })
+                .unwrap();
+            if state_after_offer == TransferState::Syncing {
+                reg.ingest(
+                    &session_id,
+                    1,
+                    TransferEvent::FileEnd {
+                        file_index: 1,
+                        chunk_count: 0,
+                    },
+                )
+                .unwrap();
+            }
+
+            let counts = reg.machine(&session_id).unwrap().counts();
+            assert_eq!(
+                counts,
+                EntryCounts {
+                    saved: 1,
+                    failed: 0,
+                    incomplete: 1,
+                }
+            );
+            let error = reg
+                .open_transfer(&session_id, 2, Some(&changed))
+                .unwrap_err();
+            assert_eq!(error.code(), ErrorCode::InvalidTransition);
+            assert_eq!(reg.state(&session_id), Some(state_after_offer));
+            assert_eq!(reg.highest_generation(&session_id), Some(1));
+            assert_eq!(reg.active_generation(&session_id), Some(1));
+            assert_eq!(reg.machine(&session_id).unwrap().counts(), counts);
+        }
+    }
+
+    #[test]
     fn generation_invariants() {
         use crate::error_code::ErrorCode;
         let mut reg = SessionRegistry::new();
@@ -473,7 +585,14 @@ mod tests {
             reg.open_transfer(&sid, 2, Some(&m)).unwrap_err().code(),
             ErrorCode::NonMonotonicGeneration
         );
-        // 更高代次重开（续传）。
+        // 在途会话不允许以更高代次重建；必须先进入 Interrupted。
+        assert_eq!(
+            reg.open_transfer(&sid, 3, Some(&m)).unwrap_err().code(),
+            ErrorCode::InvalidTransition
+        );
+        assert_eq!(reg.highest_generation(&sid), Some(2));
+        assert_eq!(reg.active_generation(&sid), Some(2));
+        reg.interrupt(&sid, 2).unwrap();
         assert_eq!(
             reg.open_transfer(&sid, 3, Some(&m)).unwrap().to,
             TransferState::Accepted

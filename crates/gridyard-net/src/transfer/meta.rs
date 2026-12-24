@@ -14,11 +14,12 @@
 //! 暂存配额 `10 GiB`、TTL `86400 s`，超限按 LRU 清理（`ResumeExpired`）。
 //! 索引 [`StagingStore`] 为进程内异步互斥表：锁内只做 map 操作，文件 I/O 一律在锁外执行。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::api::PeerId;
 use gridyard_fs_atomic::{
@@ -29,7 +30,6 @@ use gridyard_proto::error_code::ErrorCode;
 use gridyard_proto::json_scalar::{FixedHex, Hex64, SessionId, encode_hex_into, u64_decimal};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
 
 use crate::error::NetError;
 use crate::tasks::TaskOwner;
@@ -681,12 +681,59 @@ pub(crate) async fn remove_send_resumes(
     .await;
 }
 
-/// 续传暂存索引（进程内，异步互斥；锁内不做文件 I/O）。
+struct SessionLease {
+    lease_id: u64,
+    keys: HashSet<MetaKey>,
+    /// 每文件预留上限（通常为文件大小）。已占配额按 `max(verified_offset, ceiling)` 计算，
+    /// 避免在途写入被双重计数，同时阻止并发会话超订。
+    ceilings: HashMap<MetaKey, u64>,
+}
+
+struct StagingState {
+    entries: HashMap<MetaKey, StagedEntry>,
+    leases: HashMap<SessionId, SessionLease>,
+}
+
+/// 活跃接收会话的暂存配额租约；释放或 `Drop` 时归还尚未落盘的预留字节。
+pub(crate) struct StagingLease {
+    store: Arc<StagingStore>,
+    session_id: SessionId,
+    lease_id: u64,
+}
+
+impl StagingLease {
+    /// 某文件发布或丢弃后立即释放其预留上限与防淘汰标记。
+    pub(crate) fn release_key(&self, key: &MetaKey) {
+        let mut state = self.store.lock_state();
+        if let Some(lease) = state.leases.get_mut(&self.session_id)
+            && lease.lease_id == self.lease_id
+        {
+            lease.keys.remove(key);
+            lease.ceilings.remove(key);
+        }
+    }
+}
+
+impl Drop for StagingLease {
+    fn drop(&mut self) {
+        let mut state = self.store.lock_state();
+        if state
+            .leases
+            .get(&self.session_id)
+            .is_some_and(|lease| lease.lease_id == self.lease_id)
+        {
+            state.leases.remove(&self.session_id);
+        }
+    }
+}
+
+/// 续传暂存索引（进程内，短同步锁；锁内绝不做文件 I/O，也不跨 `.await` 持有）。
 pub(crate) struct StagingStore {
     dir: PathBuf,
     quota_bytes: u64,
     ttl_ms: u64,
-    entries: Mutex<HashMap<MetaKey, StagedEntry>>,
+    state: Mutex<StagingState>,
+    next_lease_id: AtomicU64,
     /// 清理等阻塞删除任务登记到节点统一所有权树，保证停机时被显式 join。
     owner: Arc<TaskOwner>,
 }
@@ -700,7 +747,45 @@ where
     owner.blocking(work).await
 }
 
+fn active_charge(
+    state: &StagingState,
+    exclude_session: Option<SessionId>,
+    skip_keys: &HashSet<MetaKey>,
+) -> u64 {
+    let mut leased_keys: HashSet<MetaKey> = HashSet::new();
+    let mut total = 0u64;
+    for (sid, lease) in &state.leases {
+        if exclude_session == Some(*sid) {
+            continue;
+        }
+        for (key, ceiling) in &lease.ceilings {
+            leased_keys.insert(*key);
+            let existing = state
+                .entries
+                .get(key)
+                .map_or(0, |entry| entry.verified_offset);
+            total = total.saturating_add((*ceiling).max(existing));
+        }
+    }
+    for (key, entry) in &state.entries {
+        if skip_keys.contains(key) || leased_keys.contains(key) {
+            continue;
+        }
+        if exclude_session == Some(key.0) {
+            continue;
+        }
+        total = total.saturating_add(entry.verified_offset);
+    }
+    total
+}
+
 impl StagingStore {
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, StagingState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// 扫描暂存目录并按 TTL / 配额做一次启动清扫；返回 `(store, 被清理记录数)`。
     pub(crate) async fn open(
         app_data_dir: &Path,
@@ -748,7 +833,11 @@ impl StagingStore {
                     dir,
                     quota_bytes,
                     ttl_ms,
-                    entries: Mutex::new(map),
+                    state: Mutex::new(StagingState {
+                        entries: map,
+                        leases: HashMap::new(),
+                    }),
+                    next_lease_id: AtomicU64::new(1),
                     owner: owner_for_store,
                 },
                 evicted,
@@ -764,89 +853,203 @@ impl StagingStore {
 
     /// 查询一条暂存记录。
     pub(crate) async fn get(&self, key: &MetaKey) -> Option<StagedEntry> {
-        self.entries.lock().await.get(key).cloned()
+        self.lock_state().entries.get(key).cloned()
     }
 
     /// 插入或替换一条记录。
     pub(crate) async fn insert(&self, entry: StagedEntry) {
-        self.entries.lock().await.insert(entry.key, entry);
+        self.lock_state().entries.insert(entry.key, entry);
     }
 
     /// 移除并返回一条记录。
     pub(crate) async fn remove(&self, key: &MetaKey) -> Option<StagedEntry> {
-        self.entries.lock().await.remove(key)
+        self.lock_state().entries.remove(key)
     }
 
     /// Remove every unpublished entry owned by this session, keeping published user files.
     pub(crate) async fn remove_session(&self, session_id: &SessionId) {
         let victims = {
-            let mut entries = self.entries.lock().await;
-            let keys: Vec<_> = entries
+            let mut state = self.lock_state();
+            state.leases.remove(session_id);
+            let protected: HashSet<MetaKey> = state
+                .leases
+                .values()
+                .flat_map(|lease| lease.keys.iter().copied())
+                .collect();
+            let keys: Vec<_> = state
+                .entries
                 .keys()
-                .filter(|key| key.0 == *session_id)
+                .filter(|key| key.0 == *session_id && !protected.contains(key))
                 .copied()
                 .collect();
             keys.into_iter()
-                .filter_map(|key| entries.remove(&key))
+                .filter_map(|key| state.entries.remove(&key))
                 .collect()
         };
         self.delete_entries(victims).await;
     }
 
-    /// 当前暂存总字节数（单元测试观测辅助）。
+    /// 当前暂存总字节数（已登记 `.part` 的 `verified_offset` 之和，单元测试观测辅助）。
     #[cfg(test)]
     pub(crate) async fn total_bytes(&self) -> u64 {
-        self.entries
-            .lock()
-            .await
+        self.lock_state()
+            .entries
             .values()
             .map(|e| e.verified_offset)
             .sum()
     }
 
+    /// 当前已占与活跃租约预留字节合计（单元测试观测辅助）。
+    #[cfg(test)]
+    pub(crate) async fn accounted_bytes(&self) -> u64 {
+        let state = self.lock_state();
+        active_charge(&state, None, &HashSet::new())
+    }
+
+    /// 为活跃接收会话原子申请配额租约并保护其条目免受其他会话淘汰。
+    ///
+    /// 若剔除全部非活跃可恢复条目后仍无法满足配额，则返回 `DiskFull` 且**不**删除任何条目。
+    pub(crate) fn reserve_lease(
+        self: &Arc<Self>,
+        session_id: SessionId,
+        keep: &[MetaKey],
+        ceilings: HashMap<MetaKey, u64>,
+        now: u64,
+    ) -> Result<(StagingLease, Vec<StagedEntry>), NetError> {
+        let mut state = self.lock_state();
+        let mut protected: HashSet<MetaKey> = keep.iter().copied().collect();
+        protected.extend(ceilings.keys().copied());
+        for (sid, lease) in &state.leases {
+            if *sid != session_id {
+                protected.extend(lease.keys.iter().copied());
+            }
+        }
+        let expired: HashSet<MetaKey> = state
+            .entries
+            .values()
+            .filter(|e| {
+                !protected.contains(&e.key) && now.saturating_sub(e.updated_at_ms) > self.ttl_ms
+            })
+            .map(|e| e.key)
+            .collect();
+        let mut this_session_charge = 0u64;
+        for (key, ceiling) in &ceilings {
+            let existing = state
+                .entries
+                .get(key)
+                .filter(|_| !expired.contains(key))
+                .map_or(0, |entry| entry.verified_offset);
+            this_session_charge = this_session_charge.saturating_add((*ceiling).max(existing));
+        }
+        for (key, entry) in &state.entries {
+            if key.0 == session_id && !ceilings.contains_key(key) && !expired.contains(key) {
+                this_session_charge = this_session_charge.saturating_add(entry.verified_offset);
+            }
+        }
+        let mut base_used = active_charge(&state, Some(session_id), &expired);
+        let mut candidates: Vec<(u64, MetaKey, u64)> = state
+            .entries
+            .values()
+            .filter(|e| !protected.contains(&e.key) && !expired.contains(&e.key))
+            .map(|e| (e.updated_at_ms, e.key, e.verified_offset))
+            .collect();
+        candidates.sort();
+        let mut evict_keys: Vec<MetaKey> = Vec::new();
+        for (_, key, size) in candidates {
+            if base_used.saturating_add(this_session_charge) <= self.quota_bytes {
+                break;
+            }
+            base_used = base_used.saturating_sub(size);
+            evict_keys.push(key);
+        }
+        if base_used.saturating_add(this_session_charge) > self.quota_bytes {
+            return Err(NetError::new(ErrorCode::DiskFull, "staging_quota_exceeded"));
+        }
+        let mut victims: Vec<StagedEntry> = Vec::with_capacity(expired.len() + evict_keys.len());
+        for key in expired {
+            if let Some(entry) = state.entries.remove(&key) {
+                victims.push(entry);
+            }
+        }
+        for key in evict_keys {
+            if let Some(entry) = state.entries.remove(&key) {
+                victims.push(entry);
+            }
+        }
+        let lease_id = self.next_lease_id.fetch_add(1, Ordering::Relaxed);
+        let mut lease_keys: HashSet<MetaKey> = keep.iter().copied().collect();
+        lease_keys.extend(ceilings.keys().copied());
+        state.leases.insert(
+            session_id,
+            SessionLease {
+                lease_id,
+                keys: lease_keys,
+                ceilings,
+            },
+        );
+        Ok((
+            StagingLease {
+                store: Arc::clone(self),
+                session_id,
+                lease_id,
+            },
+            victims,
+        ))
+    }
+
     /// 为新到字节预留配额：先剔除超期记录，再按 LRU 剔除直至 `total + incoming ≤ quota`；
-    /// `keep` 中的键不剔。被剔除的记录已从索引移除，其文件由调用方在锁外删除。
+    /// `keep` 中的键与全部活跃租约键绝不剔除。无法满足配额时返回 `DiskFull` 且不删任何条目。
+    #[cfg(test)]
     pub(crate) async fn reserve(
         &self,
         keep: &[MetaKey],
         incoming: u64,
         now: u64,
-    ) -> Vec<StagedEntry> {
-        let mut entries = self.entries.lock().await;
-        let mut victims: Vec<StagedEntry> = Vec::new();
-        let expired: Vec<MetaKey> = entries
+    ) -> Result<Vec<StagedEntry>, NetError> {
+        let mut state = self.lock_state();
+        let mut protected: HashSet<MetaKey> = keep.iter().copied().collect();
+        for lease in state.leases.values() {
+            protected.extend(lease.keys.iter().copied());
+        }
+        let expired: HashSet<MetaKey> = state
+            .entries
             .values()
-            .filter(|e| !keep.contains(&e.key) && now.saturating_sub(e.updated_at_ms) > self.ttl_ms)
+            .filter(|e| {
+                !protected.contains(&e.key) && now.saturating_sub(e.updated_at_ms) > self.ttl_ms
+            })
             .map(|e| e.key)
             .collect();
+        let mut total = active_charge(&state, None, &expired);
+        let mut candidates: Vec<(u64, MetaKey, u64)> = state
+            .entries
+            .values()
+            .filter(|e| !protected.contains(&e.key) && !expired.contains(&e.key))
+            .map(|e| (e.updated_at_ms, e.key, e.verified_offset))
+            .collect();
+        candidates.sort();
+        let mut evict_keys: Vec<MetaKey> = Vec::new();
+        for (_, key, size) in candidates {
+            if total.saturating_add(incoming) <= self.quota_bytes {
+                break;
+            }
+            total = total.saturating_sub(size);
+            evict_keys.push(key);
+        }
+        if total.saturating_add(incoming) > self.quota_bytes {
+            return Err(NetError::new(ErrorCode::DiskFull, "staging_quota_exceeded"));
+        }
+        let mut victims: Vec<StagedEntry> = Vec::with_capacity(expired.len() + evict_keys.len());
         for key in expired {
-            if let Some(entry) = entries.remove(&key) {
+            if let Some(entry) = state.entries.remove(&key) {
                 victims.push(entry);
             }
         }
-        let mut total: u64 = entries.values().map(|e| e.verified_offset).sum();
-        let mut order: Vec<MetaKey> = {
-            let mut keys: Vec<(u64, MetaKey)> = entries
-                .values()
-                .filter(|e| !keep.contains(&e.key))
-                .map(|e| (e.updated_at_ms, e.key))
-                .collect();
-            keys.sort();
-            keys.into_iter().map(|(_, k)| k).collect()
-        };
-        while total.saturating_add(incoming) > self.quota_bytes {
-            let Some(key) = order.first().copied() else {
-                break;
-            };
-            let Some(entry) = entries.remove(&key) else {
-                order.remove(0);
-                continue;
-            };
-            order.remove(0);
-            total = total.saturating_sub(entry.verified_offset);
-            victims.push(entry);
+        for key in evict_keys {
+            if let Some(entry) = state.entries.remove(&key) {
+                victims.push(entry);
+            }
         }
-        victims
+        Ok(victims)
     }
 
     /// 删除一批受害记录的文件（阻塞 I/O，在锁外执行；登记到节点统一所有权树）。
@@ -928,9 +1131,17 @@ pub(crate) fn create_empty_dir(dest_dir: &Path, desired_name: &str) -> io::Resul
     ))
 }
 
-/// 目录 `fsync`（打开目录句柄并 `sync_all`）。
+/// 目录耐久化同步：Unix 刷新目录句柄，Windows 遵循 `fs-atomic` 的有记录平台边界。
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        File::open(dir)?.sync_all()
+    }
 }
 
 #[cfg(test)]
@@ -1138,17 +1349,99 @@ mod tests {
         assert!(files[1].exists() && files[2].exists());
         assert_eq!(store.total_bytes().await, 2_000);
         // 运行期 reserve：再要求 1000 B，再剔除一条。
-        let victims = store.reserve(&[], 1_000, now_ms()).await;
+        let victims = store.reserve(&[], 1_000, now_ms()).await.unwrap();
         assert_eq!(victims.len(), 1);
         assert_eq!(victims[0].key.0, SessionId::from_bytes([2u8; 16]));
         store.delete_entries(victims).await;
         assert!(!files[1].exists());
         // TTL：把时钟推到未来 → 全部超期。
-        let victims = store.reserve(&[], 0, now_ms() + DEFAULT_TTL_MS + 1).await;
+        let victims = store
+            .reserve(&[], 0, now_ms() + DEFAULT_TTL_MS + 1)
+            .await
+            .unwrap();
         assert_eq!(victims.len(), 1);
         store.delete_entries(victims).await;
         assert!(!files[2].exists());
         assert_eq!(store.total_bytes().await, 0);
+    }
+
+    #[tokio::test]
+    async fn staging_store_protects_active_lease_and_enforces_reservation_quota() {
+        let dir = TempDir::new("lease-quota");
+        let app = dir.path().join("app");
+        let meta_dir = app.join(STAGING_SUBDIR);
+        fs::create_dir_all(&meta_dir).unwrap();
+        let now = now_ms();
+        let part_a = dir.path().join("a.part.x");
+        fs::write(&part_a, vec![0u8; 400]).unwrap();
+        let mut ma = meta(1, 400);
+        ma.file_size = 1_000;
+        ma.part_path = part_a.to_string_lossy().into_owned();
+        ma.updated_at_ms = now.saturating_sub(10_000);
+        write_snapshot(&meta_dir, &ma, 1, None).unwrap();
+        let key_a = key_of(&ma);
+
+        let part_c = dir.path().join("c.part.x");
+        fs::write(&part_c, vec![0u8; 800]).unwrap();
+        let mut mc = meta(3, 800);
+        mc.file_size = 800;
+        mc.part_path = part_c.to_string_lossy().into_owned();
+        mc.updated_at_ms = now.saturating_sub(5_000);
+        write_snapshot(&meta_dir, &mc, 1, None).unwrap();
+
+        let owner = Arc::new(TaskOwner::new());
+        let (store, evicted) = StagingStore::open(&app, 2_000, DEFAULT_TTL_MS, owner)
+            .await
+            .unwrap();
+        assert_eq!(evicted, 0);
+        let store = Arc::new(store);
+
+        // 会话 A 续传并持有活跃租约：尽管只有 400 B 已落盘，仍须按 1000 B 上限预留并免受淘汰。
+        let (lease_a, victims_a) = store
+            .reserve_lease(
+                ma.session_id,
+                &[key_a],
+                HashMap::from([(key_a, 1_000)]),
+                now,
+            )
+            .unwrap();
+        assert!(victims_a.is_empty());
+        assert_eq!(store.accounted_bytes().await, 1_800);
+
+        // 会话 B 申请 1100 B：即使剔除非活跃 C (800 B)，A 的预留 (1000 B) + 1100 B = 2100 B > 2000 B，
+        // 必须明确报错且不得误删 C 或活跃 A。
+        let sid_b = SessionId::from_bytes([2u8; 16]);
+        let key_b = (sid_b, Hex64::from_bytes([0xbb; 32]), 0);
+        let err = store
+            .reserve_lease(sid_b, &[key_b], HashMap::from([(key_b, 1_100)]), now)
+            .err()
+            .expect("over-quota reservation must fail");
+        assert_eq!(err.code, ErrorCode::DiskFull);
+        assert!(store.get(&key_a).await.is_some());
+        assert!(store.get(&key_of(&mc)).await.is_some());
+
+        // 会话 B 申请 1000 B：只淘汰非活跃 C，绝不淘汰更旧但持有租约的 A。
+        let (lease_b, victims_b) = store
+            .reserve_lease(sid_b, &[key_b], HashMap::from([(key_b, 1_000)]), now)
+            .unwrap();
+        assert_eq!(victims_b.len(), 1);
+        assert_eq!(victims_b[0].key, key_of(&mc));
+        assert!(store.get(&key_a).await.is_some());
+        assert_eq!(store.accounted_bytes().await, 2_000);
+        store.delete_entries(victims_b).await;
+
+        // 释放 A 与 B 的租约后，预留归还，新会话可重新申请 1600 B。
+        drop(lease_b);
+        assert_eq!(store.accounted_bytes().await, 1_000);
+        drop(lease_a);
+        assert_eq!(store.accounted_bytes().await, 400);
+        let sid_d = SessionId::from_bytes([4u8; 16]);
+        let key_d = (sid_d, Hex64::from_bytes([0xdd; 32]), 0);
+        let (_lease_d, victims_d) = store
+            .reserve_lease(sid_d, &[key_d], HashMap::from([(key_d, 1_600)]), now)
+            .unwrap();
+        assert!(victims_d.is_empty());
+        assert_eq!(store.accounted_bytes().await, 2_000);
     }
 
     #[test]
