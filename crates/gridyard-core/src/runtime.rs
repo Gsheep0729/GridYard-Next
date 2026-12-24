@@ -13,6 +13,7 @@ use gridyard_net::api::{
     ConnectionInfo, NetCommand, NetEvent, NetHandle, PeerTarget, TransferSource, TrustGate,
 };
 use gridyard_net::config::NetConfig;
+use gridyard_proto::control::LinkTier;
 use gridyard_proto::error_code::ErrorCode;
 use gridyard_proto::json_scalar::{Hex64, SessionId};
 use gridyard_proto::state_machine::TransferState;
@@ -29,7 +30,7 @@ use crate::ledger::{LedgerChange, TransferLedger, rows, web_recv_rows};
 use crate::pairing_actor::PairingActor;
 use crate::{
     BackupSummaryDto, BackupSummaryPreferencesDto, CoreCommand, CoreConfig, CoreError, CoreEvent,
-    DtoTarget,
+    DtoFile, DtoTarget,
 };
 
 mod dispatch;
@@ -138,6 +139,7 @@ pub struct CoreRuntime {
     pub(super) net_handle: NetHandle,
     net_events: mpsc::Receiver<NetEvent>,
     pairing: PairingActor,
+    last_reported_tiers: HashMap<Hex64, LinkTier>,
     ledger: TransferLedger,
     receive_dir: Option<PathBuf>,
     device_name: String,
@@ -279,6 +281,7 @@ impl CoreRuntime {
                 net_handle,
                 net_events,
                 pairing,
+                last_reported_tiers: HashMap::new(),
                 ledger: TransferLedger::new(),
                 receive_dir: config.receive_dir,
                 device_name: config.device_name,
@@ -756,6 +759,9 @@ impl CoreRuntime {
 
     /// Route a native network event through trust authorization and SAS pairing. `Some(event)` is
     /// returned for event types owned by another Core subsystem.
+    ///
+    /// Callers that step this method directly instead of running [`Self::run`] (`drive`) do not
+    /// trigger `PeerConnectionChanged` snapshot-diff reconciliation (`sync_peer_connection_events`).
     pub async fn handle_net_event(
         &mut self,
         event: NetEvent,
@@ -1073,7 +1079,32 @@ async fn start_fanout_sessions(
             info.path_tier,
             created_at_ms,
         );
-        ledger.set_manifest(&session.session_id, start.request)?;
+        let request = start.request;
+        let event = CoreEvent::TransferStarted {
+            session_id: session.session_id.to_hex_string(),
+            peer_id: info.peer_id.to_hex_string(),
+            device_name: session.target.device_name.clone(),
+            root_name: request.root_name.clone(),
+            is_directory: request.is_directory,
+            total_files: request.total_files,
+            total_bytes: request.total_bytes,
+            files: request
+                .files
+                .iter()
+                .map(|file| DtoFile {
+                    index: file.index,
+                    rel_path: file.rel_path.clone(),
+                    size: file.size,
+                    chunk_size: file.chunk_size,
+                })
+                .collect(),
+            transfer_generation: start.transfer_generation,
+        };
+        ledger.set_manifest(&session.session_id, request)?;
+        events
+            .send(event)
+            .await
+            .map_err(|_| CoreError::new(ErrorCode::IoError, "core event channel is closed"))?;
     }
     Ok(())
 }
@@ -2087,6 +2118,81 @@ mod tests {
             event_rx.recv().await,
             Some(CoreEvent::Error { session_id: Some(id), .. }) if id == failed_id.to_hex_string()
         ));
+        assert!(matches!(
+            event_rx.recv().await,
+            Some(CoreEvent::TransferStarted {
+                session_id,
+                transfer_generation: 1,
+                ..
+            }) if session_id == accepted_id.to_hex_string()
+        ));
+    }
+
+    #[tokio::test]
+    async fn sync_peer_connection_events_tracks_open_dedup_tier_change_and_close() {
+        let directory = TestDirectory::new("sync-peer-tiers");
+        let receive = directory.path().join("receive");
+        fs::create_dir_all(&receive).expect("create receive directory");
+        let (mut runtime, _handle, mut events) =
+            CoreRuntime::start(config(directory.path().join("app"), receive))
+                .await
+                .expect("start runtime");
+        let _ = events.recv().await.expect("started event");
+
+        let peer = target(7);
+        let mut info = connection(&peer);
+        info.path_tier = LinkTier::Tier2PeerRelay;
+        runtime.pairing.record_connection(info.clone());
+        runtime
+            .sync_peer_connection_events()
+            .await
+            .expect("sync opened relay connection");
+        assert!(matches!(
+            events.recv().await,
+            Some(CoreEvent::PeerConnectionChanged {
+                peer_id,
+                path_tier: Some(tier),
+                connected: true,
+            }) if peer_id == peer.peer_id.to_hex_string() && tier == "Tier2PeerRelay"
+        ));
+
+        runtime
+            .sync_peer_connection_events()
+            .await
+            .expect("deduplicate identical tier");
+        assert!(events.try_recv().is_err());
+
+        info.conn_gen = 2;
+        info.path_tier = LinkTier::Tier0Direct;
+        runtime.pairing.record_connection(info);
+        runtime
+            .sync_peer_connection_events()
+            .await
+            .expect("sync tier upgrade");
+        assert!(matches!(
+            events.recv().await,
+            Some(CoreEvent::PeerConnectionChanged {
+                peer_id,
+                path_tier: Some(tier),
+                connected: true,
+            }) if peer_id == peer.peer_id.to_hex_string() && tier == "Tier0Direct"
+        ));
+
+        runtime.pairing.remove_connection(&peer.peer_id);
+        runtime
+            .sync_peer_connection_events()
+            .await
+            .expect("sync disconnect");
+        assert!(matches!(
+            events.recv().await,
+            Some(CoreEvent::PeerConnectionChanged {
+                peer_id,
+                path_tier: None,
+                connected: false,
+            }) if peer_id == peer.peer_id.to_hex_string()
+        ));
+
+        runtime.shutdown().await.expect("shutdown runtime");
     }
 
     #[tokio::test]

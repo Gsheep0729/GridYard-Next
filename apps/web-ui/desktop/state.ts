@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Pure desktop state store and reducer covering all 29 CoreEvent variants,
+// Pure desktop state store and reducer covering all 32 CoreEvent variants,
 // 12-select-10 fanout selection, per-peer chat draft preservation (DEC-016),
 // toast queue, portal lock/compat wall-clock timers, and R3 diagnostic reports.
 
@@ -51,6 +51,9 @@ export interface PeerEntry {
   readonly tier: ConnTier | null;
   readonly lastSeenMs: number;
   readonly pairingCode: string | null;
+  readonly pinnedFingerprint: string | null;
+  readonly receivedFingerprint: string | null;
+  readonly mismatchPersistFailed: boolean;
 }
 
 export type TransferPhase =
@@ -88,9 +91,15 @@ export interface TransferRecord {
   readonly incompleteCount: string;
   readonly errorCode: string | null;
   readonly decideDeadlineMs: string | null;
+  readonly transferGeneration?: string | null;
   readonly files: readonly TransferFileEntry[];
   readonly expanded: boolean;
   readonly updatedAtMs: number;
+}
+
+export interface PendingChatRef {
+  readonly peerId: string;
+  readonly tempMsgId: string;
 }
 
 export interface ChatMessageEntry {
@@ -102,6 +111,7 @@ export interface ChatMessageEntry {
   readonly tier: ConnTier | null;
   readonly status: "sending" | "sent" | "delivered" | "duplicate" | "failed" | "received";
   readonly errorCode: string | null;
+  readonly correlationId?: string | null;
 }
 
 export interface RelayInviteNotice {
@@ -160,6 +170,7 @@ export interface DesktopState {
   readonly chatMessagesByPeer: Readonly<Record<string, readonly ChatMessageEntry[]>>;
   readonly chatDraftsByPeer: Readonly<Record<string, string>>;
   readonly lastPendingChatMsgByPeer: Readonly<Record<string, string>>;
+  readonly pendingChatByCorrelationId: Readonly<Record<string, PendingChatRef>>;
   readonly diagnosticReport: R3DiagnosticReport | null;
   readonly relayHost: RelayHostState;
   readonly relayInvites: readonly RelayInviteNotice[];
@@ -205,6 +216,7 @@ export function createInitialDesktopState(isPreview: boolean): DesktopState {
     chatMessagesByPeer: {},
     chatDraftsByPeer: {},
     lastPendingChatMsgByPeer: {},
+    pendingChatByCorrelationId: {},
     diagnosticReport: null,
     relayHost: { listening: false, address: null, expiresAtMs: null },
     relayInvites: [],
@@ -237,7 +249,13 @@ export type DesktopAction =
   | { readonly type: "SET_BACKUP_MANIFEST"; readonly manifest: BackupManifest }
   | { readonly type: "SELECT_CHAT_PEER"; readonly peerId: string | null }
   | { readonly type: "SET_CHAT_DRAFT"; readonly peerId: string; readonly draft: string }
-  | { readonly type: "ADD_LOCAL_CHAT_SENDING"; readonly peerId: string; readonly body: string; readonly tier: ConnTier | null }
+  | {
+      readonly type: "ADD_LOCAL_CHAT_SENDING";
+      readonly peerId: string;
+      readonly body: string;
+      readonly tier: ConnTier | null;
+      readonly correlationId?: string;
+    }
   | { readonly type: "TOGGLE_FANOUT_PEER"; readonly peerId: string }
   | { readonly type: "SELECT_FIRST_TEN_FANOUT" }
   | { readonly type: "CLEAR_FANOUT" }
@@ -328,6 +346,111 @@ function upsertPeer(
   };
 }
 
+let nextLocalChatSeq = 0;
+
+function isTerminalTransferPhase(phase: TransferPhase): boolean {
+  return (
+    phase === "PeerSaved" ||
+    phase === "Cancelled" ||
+    phase === "Rejected" ||
+    phase === "Failed"
+  );
+}
+
+function removePendingCorrelationForMsg(
+  pendingByCid: Readonly<Record<string, PendingChatRef>>,
+  tempMsgId: string,
+): Readonly<Record<string, PendingChatRef>> {
+  let changed = false;
+  const next: Record<string, PendingChatRef> = {};
+  for (const [cid, ref] of Object.entries(pendingByCid)) {
+    if (ref.tempMsgId === tempMsgId) {
+      changed = true;
+    } else {
+      next[cid] = ref;
+    }
+  }
+  return changed ? next : pendingByCid;
+}
+
+function updateLastPendingAfterConsume(
+  lastByPeer: Readonly<Record<string, string>>,
+  peerId: string,
+  consumedTempMsgId: string,
+  updatedList: readonly ChatMessageEntry[] | undefined,
+): Readonly<Record<string, string>> {
+  if (lastByPeer[peerId] !== consumedTempMsgId) {
+    return lastByPeer;
+  }
+  let fallbackId: string | null = null;
+  if (updatedList !== undefined) {
+    for (let i = updatedList.length - 1; i >= 0; i -= 1) {
+      const msg = updatedList[i];
+      if (msg !== undefined && msg.direction === "out" && msg.status === "sending") {
+        fallbackId = msg.msgId;
+        break;
+      }
+    }
+  }
+  if (fallbackId !== null) {
+    return { ...lastByPeer, [peerId]: fallbackId };
+  }
+  const { [peerId]: _removed, ...rest } = lastByPeer;
+  return rest;
+}
+
+function resolvePendingChatAck(
+  state: DesktopState,
+  peerId: string,
+  tempMsgId: string,
+  serverMsgId: string,
+  consumedCorrelationId?: string,
+): DesktopState {
+  const list = state.chatMessagesByPeer[peerId];
+  if (list === undefined || !list.some((m) => m.msgId === tempMsgId && m.status === "sending")) {
+    return state;
+  }
+  const updatedList = list.map((message) =>
+    message.msgId === tempMsgId
+      ? { ...message, msgId: serverMsgId, status: "sent" as const }
+      : message,
+  );
+  let remainingByCid: Readonly<Record<string, PendingChatRef>> = state.pendingChatByCorrelationId;
+  if (consumedCorrelationId !== undefined) {
+    const { [consumedCorrelationId]: _cid, ...restCid } = remainingByCid;
+    remainingByCid = restCid;
+  }
+  remainingByCid = removePendingCorrelationForMsg(remainingByCid, tempMsgId);
+  return {
+    ...state,
+    chatMessagesByPeer: {
+      ...state.chatMessagesByPeer,
+      [peerId]: updatedList,
+    },
+    lastPendingChatMsgByPeer: updateLastPendingAfterConsume(
+      state.lastPendingChatMsgByPeer,
+      peerId,
+      tempMsgId,
+      updatedList,
+    ),
+    pendingChatByCorrelationId: remainingByCid,
+  };
+}
+
+function countPendingOutgoingMessages(
+  chatMessagesByPeer: Readonly<Record<string, readonly ChatMessageEntry[]>>,
+): number {
+  let count = 0;
+  for (const list of Object.values(chatMessagesByPeer)) {
+    for (const msg of list) {
+      if (msg.direction === "out" && msg.status === "sending") {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
 function makeDefaultPeer(peerId: string, nowMs: number): PeerEntry {
   return {
     peerId,
@@ -338,6 +461,9 @@ function makeDefaultPeer(peerId: string, nowMs: number): PeerEntry {
     tier: null,
     lastSeenMs: nowMs,
     pairingCode: null,
+    pinnedFingerprint: null,
+    receivedFingerprint: null,
+    mismatchPersistFailed: false,
   };
 }
 
@@ -388,12 +514,16 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
     }
 
     case "trust_changed": {
+      const clearMismatch = event.visual_state !== "MismatchLocked";
       const updated = upsertPeer(state, event.peer_id, (existing) => {
         const base = existing ?? makeDefaultPeer(event.peer_id, nowMs);
         return {
           ...base,
           trustState: event.visual_state,
           pairingCode: event.visual_state === "Pending" ? base.pairingCode : null,
+          pinnedFingerprint: clearMismatch ? null : base.pinnedFingerprint,
+          receivedFingerprint: clearMismatch ? null : base.receivedFingerprint,
+          mismatchPersistFailed: clearMismatch ? false : base.mismatchPersistFailed,
         };
       });
       const shouldClosePairing =
@@ -414,6 +544,68 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
               nowMs,
             )
           : state.toasts,
+      };
+    }
+
+    case "trust_mismatch_detected": {
+      const updated = upsertPeer(state, event.peer_id, (existing) => {
+        const base = existing ?? makeDefaultPeer(event.peer_id, nowMs);
+        return {
+          ...base,
+          trustState: "MismatchLocked",
+          pairingCode: null,
+          pinnedFingerprint: event.pinned_fingerprint,
+          receivedFingerprint: event.received_fingerprint,
+          mismatchPersistFailed: event.persist_failed,
+          lastSeenMs: nowMs,
+        };
+      });
+      const shouldClosePairing = state.pairingModal?.peerId === event.peer_id;
+      const persistNotice: CoreErrorNotice | null = event.persist_failed
+        ? {
+            code: "TrustMismatchPersistFailed",
+            detail: formatErrorCopy("TrustMismatchPersistFailed"),
+            sessionId: null,
+            timestampMs: nowMs,
+          }
+        : null;
+      return {
+        ...state,
+        ...updated,
+        pairingModal: shouldClosePairing ? null : state.pairingModal,
+        trustStoreState: event.persist_failed ? "corrupt_or_unreadable" : state.trustStoreState,
+        lastError: persistNotice ?? state.lastError,
+        persistentError: persistNotice ?? state.persistentError,
+        toasts: pushToast(
+          state.toasts,
+          {
+            id: `mismatch-${event.peer_id}`,
+            message: event.persist_failed
+              ? "对方指纹与已钉扎记录不符，且锁定持久化失败（TrustMismatchPersistFailed）"
+              : "对方指纹与已钉扎记录不符，已进入锁定状态",
+            tone: "danger",
+          },
+          nowMs,
+        ),
+      };
+    }
+
+    case "peer_connection_changed": {
+      const nextTier: ConnTier | null =
+        !event.connected || event.path_tier === null
+          ? null
+          : connTierEnumToNumber(event.path_tier);
+      const updated = upsertPeer(state, event.peer_id, (existing) => {
+        const base = existing ?? makeDefaultPeer(event.peer_id, nowMs);
+        return {
+          ...base,
+          tier: nextTier,
+          lastSeenMs: nowMs,
+        };
+      });
+      return {
+        ...state,
+        ...updated,
       };
     }
 
@@ -440,6 +632,9 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           ...base,
           trustState: "Trusted",
           pairingCode: null,
+          pinnedFingerprint: null,
+          receivedFingerprint: null,
+          mismatchPersistFailed: false,
         };
       });
       return {
@@ -533,18 +728,79 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       };
     }
 
+    case "transfer_started": {
+      const existing = state.transfers[event.session_id];
+      if (existing !== undefined && isTerminalTransferPhase(existing.phase)) {
+        return state;
+      }
+      if (
+        existing !== undefined &&
+        existing.direction === "recv" &&
+        existing.phase === "Offering"
+      ) {
+        return state;
+      }
+      if (
+        existing !== undefined &&
+        existing.transferGeneration !== null &&
+        existing.transferGeneration !== undefined
+      ) {
+        const prevGen = BigInt(existing.transferGeneration);
+        const nextGen = BigInt(event.transfer_generation);
+        if (nextGen < prevGen) {
+          return state;
+        }
+        if (nextGen === prevGen && existing.phase !== "Offering") {
+          return state;
+        }
+      }
+      const files: TransferFileEntry[] = event.files.map((f: DtoFile) => ({
+        index: f.index,
+        relPath: f.rel_path,
+        size: f.size,
+        bytesDone: "0",
+        progressRatio: 0,
+        savedFinalName: null,
+      }));
+      const record: TransferRecord = {
+        sessionId: event.session_id,
+        peerId: event.peer_id,
+        deviceName: event.device_name,
+        direction: "send",
+        rootName: event.root_name,
+        isDirectory: event.is_directory,
+        totalFiles: event.total_files,
+        totalBytes: event.total_bytes,
+        phase: "Transferring",
+        progressRatio: 0,
+        savedCount: "0",
+        failedCount: "0",
+        incompleteCount: String(event.total_files),
+        errorCode: null,
+        decideDeadlineMs: null,
+        transferGeneration: event.transfer_generation,
+        files,
+        expanded: false,
+        updatedAtMs: nowMs,
+      };
+      const transferOrder = [
+        event.session_id,
+        ...state.transferOrder.filter((id) => id !== event.session_id),
+      ];
+      return {
+        ...state,
+        transfers: { ...state.transfers, [event.session_id]: record },
+        transferOrder,
+      };
+    }
+
     case "transfer_progress": {
       const existing = state.transfers[event.session_id];
       if (existing === undefined) {
         return state;
       }
       // Guard terminal state against late progress callbacks (generation/terminal integrity).
-      if (
-        existing.phase === "PeerSaved" ||
-        existing.phase === "Cancelled" ||
-        existing.phase === "Rejected" ||
-        existing.phase === "Failed"
-      ) {
+      if (isTerminalTransferPhase(existing.phase)) {
         return state;
       }
       const ratio = ratioFromDecimalStrings(event.bytes_done, event.bytes_total);
@@ -718,13 +974,47 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
     }
 
     case "chat_sent": {
+      // 1) Preferred DEC-023 path: match exact correlation_id, fail-closed on prototype keys or peer_id disagreement.
+      if (event.correlation_id !== undefined) {
+        if (!Object.hasOwn(state.pendingChatByCorrelationId, event.correlation_id)) {
+          return state;
+        }
+        const ref = state.pendingChatByCorrelationId[event.correlation_id];
+        if (ref === undefined) {
+          return state;
+        }
+        if (event.peer_id !== undefined && event.peer_id !== ref.peerId) {
+          return state;
+        }
+        return resolvePendingChatAck(
+          state,
+          ref.peerId,
+          ref.tempMsgId,
+          event.msg_id,
+          event.correlation_id,
+        );
+      }
+
+      // 2) Secondary DEC-023 path: match peer_id only against that peer's pending send.
+      if (event.peer_id !== undefined) {
+        const pendingId = state.lastPendingChatMsgByPeer[event.peer_id];
+        if (pendingId === undefined) {
+          return state;
+        }
+        return resolvePendingChatAck(state, event.peer_id, pendingId, event.msg_id);
+      }
+
+      // 3) Legacy v1 fallback: resolve only a globally unique pending send across all peers.
       const pendingEntries = Object.entries(state.lastPendingChatMsgByPeer).filter(
         ([peerId, pendingId]) =>
-          state.chatMessagesByPeer[peerId]?.some((message) => message.msgId === pendingId) === true,
+          state.chatMessagesByPeer[peerId]?.some(
+            (message) => message.msgId === pendingId && message.status === "sending",
+          ) === true,
       );
-      // The frozen ChatSent event has no peer_id. Resolve only a globally unique pending send;
-      // with multiple peers, keep every pending message unchanged instead of guessing.
       if (pendingEntries.length !== 1) {
+        return state;
+      }
+      if (countPendingOutgoingMessages(state.chatMessagesByPeer) !== 1) {
         return state;
       }
       const pendingPeer = pendingEntries[0];
@@ -732,21 +1022,7 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         return state;
       }
       const [peerId, pendingId] = pendingPeer;
-      const nextByPeer: Record<string, readonly ChatMessageEntry[]> = {
-        ...state.chatMessagesByPeer,
-      };
-      const list = nextByPeer[peerId];
-      if (list !== undefined) {
-        nextByPeer[peerId] = list.map((message) =>
-          message.msgId === pendingId ? { ...message, msgId: event.msg_id, status: "sent" } : message,
-        );
-      }
-      const { [peerId]: _consumed, ...remainingPending } = state.lastPendingChatMsgByPeer;
-      return {
-        ...state,
-        chatMessagesByPeer: nextByPeer,
-        lastPendingChatMsgByPeer: remainingPending,
-      };
+      return resolvePendingChatAck(state, peerId, pendingId, event.msg_id);
     }
 
     case "chat_delivered": {
@@ -766,25 +1042,48 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
 
     case "chat_failed": {
       const nextByPeer: Record<string, readonly ChatMessageEntry[]> = {};
-      for (const [peerId, list] of Object.entries(state.chatMessagesByPeer)) {
-        nextByPeer[peerId] = list.map((m) => {
-          if (event.msg_id !== null && m.msgId === event.msg_id) {
-            return { ...m, status: "failed", errorCode: event.code };
+      let nextLastPending = state.lastPendingChatMsgByPeer;
+      let nextPendingByCid = state.pendingChatByCorrelationId;
+      if (event.msg_id !== null) {
+        for (const [peerId, list] of Object.entries(state.chatMessagesByPeer)) {
+          let matched = false;
+          const updatedList = list.map((m) => {
+            if (m.msgId === event.msg_id) {
+              matched = true;
+              return { ...m, status: "failed" as const, errorCode: event.code };
+            }
+            return m;
+          });
+          nextByPeer[peerId] = updatedList;
+          if (matched) {
+            nextLastPending = updateLastPendingAfterConsume(
+              nextLastPending,
+              peerId,
+              event.msg_id,
+              updatedList,
+            );
+            nextPendingByCid = removePendingCorrelationForMsg(nextPendingByCid, event.msg_id);
           }
-          if (
-            event.msg_id === null &&
-            state.lastPendingChatMsgByPeer[peerId] === m.msgId
-          ) {
-            return { ...m, status: "failed", errorCode: event.code };
-          }
-          return m;
-        });
+        }
+      } else if (countPendingOutgoingMessages(state.chatMessagesByPeer) === 1) {
+        // Unattributed failure: mark pending only when globally unique so unrelated peers stay intact.
+        for (const [peerId, list] of Object.entries(state.chatMessagesByPeer)) {
+          nextByPeer[peerId] = list.map((m) =>
+            m.direction === "out" && m.status === "sending"
+              ? { ...m, status: "failed" as const, errorCode: event.code }
+              : m,
+          );
+        }
+        nextLastPending = {};
+        nextPendingByCid = {};
+      } else {
+        Object.assign(nextByPeer, state.chatMessagesByPeer);
       }
       return {
         ...state,
         chatMessagesByPeer: nextByPeer,
-        lastPendingChatMsgByPeer:
-          event.msg_id === null ? {} : state.lastPendingChatMsgByPeer,
+        lastPendingChatMsgByPeer: nextLastPending,
+        pendingChatByCorrelationId: nextPendingByCid,
         lastError: {
           code: event.code,
           detail: formatErrorCopy(event.code),
@@ -1076,8 +1375,10 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
       };
 
     case "ADD_LOCAL_CHAT_SENDING": {
-      const msgId = `local-${state.nowMs}-${Math.random().toString(16).slice(2, 8)}`;
+      nextLocalChatSeq += 1;
+      const msgId = `local-${state.nowMs}-${nextLocalChatSeq}-${Math.random().toString(16).slice(2, 8)}`;
       const existing = state.chatMessagesByPeer[action.peerId] ?? [];
+      const correlationId = action.correlationId ?? null;
       const entry: ChatMessageEntry = {
         msgId,
         peerId: action.peerId,
@@ -1087,6 +1388,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         tier: action.tier,
         status: "sending",
         errorCode: null,
+        correlationId,
       };
       return {
         ...state,
@@ -1098,6 +1400,13 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
           ...state.lastPendingChatMsgByPeer,
           [action.peerId]: msgId,
         },
+        pendingChatByCorrelationId:
+          correlationId !== null
+            ? {
+                ...state.pendingChatByCorrelationId,
+                [correlationId]: { peerId: action.peerId, tempMsgId: msgId },
+              }
+            : state.pendingChatByCorrelationId,
         chatDraftsByPeer: {
           ...state.chatDraftsByPeer,
           [action.peerId]: "",

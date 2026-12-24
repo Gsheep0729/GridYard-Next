@@ -6,7 +6,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -170,6 +170,144 @@ describe("core_dtos.v1.json <-> Zod v4 bidirectional parity", () => {
       }).success,
       false,
     );
+  });
+});
+
+describe("core_dtos.v1_2_ext.json <-> Zod v4 DEC-023 parity", () => {
+  const extPath = resolve(repoRoot, "crates/gridyard-core/tests/fixtures/core_dtos.v1_2_ext.json");
+  const hex32 = "c".repeat(32);
+  const hex64A = "a".repeat(64);
+  const hex64B = "b".repeat(64);
+
+  it("validates DEC-023 v1.2 command and event schemas directly", () => {
+    const target = { peer_id: hex64A, addresses: ["192.168.1.10"], tcp_port: 35200 };
+    assert.equal(
+      schemas.coreCommandSchema.safeParse({
+        type: "send_chat",
+        target,
+        body: "hi",
+        correlation_id: "cid_1-abc",
+      }).success,
+      true,
+    );
+    assert.equal(
+      schemas.coreCommandSchema.safeParse({
+        type: "send_chat",
+        target,
+        body: "hi",
+        correlation_id: "bad space!",
+      }).success,
+      false,
+    );
+    assert.equal(
+      schemas.coreCommandSchema.safeParse({
+        type: "send_chat",
+        target,
+        body: "hi",
+        correlation_id: "x".repeat(129),
+      }).success,
+      false,
+    );
+
+    assert.equal(
+      schemas.coreEventSchema.safeParse({
+        type: "transfer_started",
+        session_id: hex32,
+        peer_id: hex64A,
+        device_name: "Peer-A",
+        root_name: "report.pdf",
+        is_directory: false,
+        total_files: 1,
+        total_bytes: "1024",
+        files: [{ index: 0, rel_path: "report.pdf", size: "1024", chunk_size: 262144 }],
+        transfer_generation: "1",
+      }).success,
+      true,
+    );
+    assert.equal(
+      schemas.coreEventSchema.safeParse({
+        type: "chat_sent",
+        msg_id: "srv-1",
+        peer_id: hex64A,
+        correlation_id: "cid-1",
+      }).success,
+      true,
+    );
+    assert.equal(
+      schemas.coreEventSchema.safeParse({
+        type: "peer_connection_changed",
+        peer_id: hex64A,
+        path_tier: null,
+        connected: false,
+      }).success,
+      true,
+    );
+    assert.equal(
+      schemas.coreEventSchema.safeParse({
+        type: "peer_connection_changed",
+        peer_id: hex64A,
+        path_tier: "Tier2PeerRelay",
+        connected: true,
+      }).success,
+      true,
+    );
+    assert.equal(
+      schemas.coreEventSchema.safeParse({
+        type: "trust_mismatch_detected",
+        peer_id: hex64A,
+        pinned_fingerprint: hex64A,
+        received_fingerprint: hex64B,
+        persist_failed: false,
+      }).success,
+      true,
+    );
+    assert.equal(
+      schemas.coreEventSchema.safeParse({
+        type: "trust_mismatch_detected",
+        peer_id: hex64A,
+        pinned_fingerprint: "BAD",
+        received_fingerprint: hex64B,
+        persist_failed: false,
+      }).success,
+      false,
+    );
+  });
+
+  it("accepts every valid command/event vector and rejects every invalid vector from core_dtos.v1_2_ext.json", () => {
+    assert.ok(
+      existsSync(extPath),
+      `missing DEC-023 fixture ${extPath} (awaiting gridyard-core generation)`,
+    );
+    const ext = JSON.parse(readFileSync(extPath, "utf8"));
+    assert.ok(Array.isArray(ext.commands) && ext.commands.length >= 1);
+    assert.ok(Array.isArray(ext.events) && ext.events.length >= 3);
+    assert.ok(Array.isArray(ext.invalid) && ext.invalid.length >= 1);
+
+    for (const vec of ext.commands) {
+      const parsed = schemas.coreCommandSchema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        true,
+        `v1.2 command vector "${vec.name}" rejected: ${parsed.success ? "" : JSON.stringify(parsed.error.issues)}`,
+      );
+    }
+    for (const vec of ext.events) {
+      const parsed = schemas.coreEventSchema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        true,
+        `v1.2 event vector "${vec.name}" rejected: ${parsed.success ? "" : JSON.stringify(parsed.error.issues)}`,
+      );
+    }
+    for (const vec of ext.invalid) {
+      const schema = vec.kind === "command" ? schemas.coreCommandSchema : schemas.coreEventSchema;
+      const parsed = schema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        false,
+        `v1.2 invalid vector "${vec.name}" (${vec.stage}) must be rejected`,
+      );
+    }
   });
 });
 
