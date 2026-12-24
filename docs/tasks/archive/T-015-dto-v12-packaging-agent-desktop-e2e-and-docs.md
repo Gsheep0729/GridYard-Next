@@ -124,3 +124,12 @@
 1. `docs/handoffs/T-015-handoff.md`（≤180 行）：四波次矩阵、`DEC-023` 接线与新测试、`scripts/` 实跑结果与新发行物 SHA、`agent-desktop` 实窗 E2E 明细（含诚实 `Blocked`/`NotRun`）、`README.md` / `docs/guides/` 清单与链接核查、全栈门禁退出码、两维度审查结论、剩余外部实机/校园实网与 `Phase 2` 边界。
 2. 仅更新 `docs/STATUS.md` 顶部写入者（`空闲`）与 §1.3 索引（严禁改 §2/§3）。
 3. 停手汇报，**严禁执行 `git commit / push / merge`**。
+
+
+---
+
+## 总架构师验收与归档评语（2026-12-25）
+
+- **验收结论**：`Pass`（`0 BLOCKING`，`0` 编译警告，合并提交 `b90c498`，分支 `feat/t015-dec023-packaging-desktop-e2e-and-docs` → `main`）。
+- **独立复验摘要**：只读禁区 `READONLY_CLEAN`、`P0-SETUP` 6/6 SHA-256 `mismatch=0`、`replace_owned_state_file()` 严格保持 3 处生产调用点、`ZERO_ADDED_UNSAFE`、`ZERO_STRAY`、`130G` 可用；重跑 `scripts/generate_sbom.py --self-test`（`5/5 OK`）、`scripts/render_brand_icons.py --check`（`Pass`，5 图标 `0o644`）、`build.mjs --check-portal`（字节级零漂移）、`node --test`（`41/41`, `169.74 ms`）；核验 `03-root-test.log` `suites=72 raw_passed=573 failed=0 ignored=0`（去重 `571`）、`w4-fix/*.log` 均 `0` 警告、磁盘 `target/dist/linux/*` SHA-256 与交接完全一致（`.deb` `2018e35a...fc`、`gridyard-server` `1468db2d...23`、`sbom.json` `d5e65c5e...91`）；`README.md` + `docs/guides/*.md` `DEAD_LINKS=[]`；核验 `agent-desktop-e2e.json`（诚实记录 `agent-desktop 1.3.1` 在 WebKitGTK/dbusmenu 的限制，直连 `AT-SPI` + `gdbus` 跑通最终 `.deb` 6 标签/动效/HTTP 弹窗焦点与 `Esc`/托盘菜单/单实例/`SIGTERM`）。
+- **转交 `T-016`**：制备 `.ico`/`.icns`、跨平台 `generate_sbom.py`、`scripts/package_windows.ps1`、`scripts/package_macos.sh` 与 GitHub Actions 三端原生 CI/Release 矩阵（Linux 不直接硬交叉打 Win/macOS 安装包）。
