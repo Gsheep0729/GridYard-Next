@@ -181,7 +181,10 @@ export function RelaySection({
             return (
               <div className="gy-stack-sm" key={role}>
                 <div className="gy-row-between gy-wrap">
-                  <span className="gy-label">{roleLabel}</span>
+                  <div className="gy-stack-xs">
+                    <span className="gy-label">{roleLabel}</span>
+                    <span className="gy-muted-text">已生成一次性邀请码，为防旁观不直接回显</span>
+                  </div>
                   <div className="gy-row">
                     <button
                       type="button"

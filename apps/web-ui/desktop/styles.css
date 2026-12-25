@@ -268,8 +268,29 @@ body {
   min-width: 0;
   min-height: 0;
   display: flex;
+  flex-direction: column;
   overflow: hidden;
   position: relative;
+}
+
+@keyframes gy-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes gy-view-enter-reduced {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .gy-view-panel {
@@ -278,6 +299,21 @@ body {
   min-height: 0;
   display: flex;
   overflow: hidden;
+  animation: gy-view-enter var(--gy-dur-fast) var(--gy-ease-standard) both;
+}
+
+.gy-clipboard-card-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gy-space-3);
+  padding: var(--gy-space-2) var(--gy-space-4);
+  font-size: var(--gy-text-sm);
+  background: var(--gy-bg-elevated);
+  border-bottom: 1px solid var(--gy-border-subtle);
+  color: var(--gy-text-primary);
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 /* ===== Layout Helpers ===== */
@@ -306,6 +342,13 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--gy-space-1);
+}
+
+.gy-stack-xs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gy-space-0-5);
+  min-width: 0;
 }
 
 .gy-grid-2 {
@@ -454,6 +497,71 @@ body {
   font-size: var(--gy-text-sm);
   color: var(--gy-text-tertiary);
   border-top: 1px solid var(--gy-border-subtle);
+}
+
+.gy-empty-inline-geo {
+  display: flex;
+  align-items: center;
+  gap: var(--gy-space-3);
+}
+
+.gy-empty-geo {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gy-text-secondary);
+}
+
+.gy-empty-geo-compact {
+  width: 36px;
+  height: 36px;
+}
+
+.gy-empty-geo-frame {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--gy-radius-md);
+  border: 1px solid var(--gy-border-strong);
+  background: var(--gy-surface-muted);
+}
+
+.gy-empty-geo-grid {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--gy-radius-md);
+  border: 1px dashed var(--gy-border-subtle);
+  transform: scale(0.76) rotate(45deg);
+  opacity: 0.7;
+}
+
+.gy-empty-geo-node {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--gy-radius-pill);
+  border: 1px solid var(--gy-border-strong);
+  background: var(--gy-bg-elevated);
+}
+
+.gy-empty-geo-node-a {
+  top: -2px;
+  right: -2px;
+}
+
+.gy-empty-geo-node-b {
+  bottom: -2px;
+  left: -2px;
+}
+
+.gy-empty-geo-core {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .gy-flat-section {
@@ -786,6 +894,18 @@ body {
   font-family: var(--gy-font-sans);
   font-size: var(--gy-text-sm);
   min-width: 132px;
+}
+
+.gy-quota-input-group {
+  display: flex;
+  align-items: stretch;
+  gap: var(--gy-space-2);
+  flex-wrap: nowrap;
+}
+
+.gy-quota-unit-select {
+  min-width: 84px;
+  flex-shrink: 0;
 }
 
 .gy-checkbox-row {
@@ -1139,6 +1259,12 @@ body {
   gap: var(--gy-space-5);
 }
 
+.gy-empty-onboard-brand-row {
+  display: flex;
+  align-items: center;
+  gap: var(--gy-space-4);
+}
+
 .gy-empty-onboard-head {
   display: flex;
   flex-direction: column;
@@ -1181,6 +1307,22 @@ body {
 }
 
 /* ===== Main Timeline Pane ===== */
+.gy-timeline-slot {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.gy-inquiry-dock {
+  padding: var(--gy-space-3) var(--gy-space-4);
+  border-bottom: 1px solid var(--gy-border-subtle);
+  background: var(--gy-bg-elevated);
+  flex-shrink: 0;
+}
+
 .gy-timeline-pane {
   flex: 1;
   min-width: 0;
@@ -1678,6 +1820,11 @@ body {
   text-overflow: ellipsis;
 }
 
+.gy-files-dir-hint {
+  font-size: var(--gy-text-xs);
+  line-height: var(--gy-leading-normal);
+}
+
 .gy-files-dir-actions {
   display: flex;
   align-items: center;
@@ -2047,7 +2194,8 @@ body {
   .gy-conversations-view.gy-show-timeline .gy-peer-list-pane {
     display: none;
   }
-  .gy-conversations-view:not(.gy-show-timeline) .gy-timeline-pane {
+  .gy-conversations-view:not(.gy-show-timeline) .gy-timeline-pane,
+  .gy-conversations-view:not(.gy-show-timeline) .gy-timeline-slot {
     display: none;
   }
   .gy-back-btn {
@@ -2103,6 +2251,10 @@ body {
   .gy-drop-overlay {
     transition-duration: var(--gy-dur-fade-reduced);
   }
+  .gy-view-panel {
+    animation-name: gy-view-enter-reduced;
+    animation-duration: var(--gy-dur-fade-reduced);
+  }
 }
 
 :root[data-reduced-motion="true"] .gy-btn:active:not(:disabled),
@@ -2110,4 +2262,9 @@ body {
 :root[data-reduced-motion="true"] .gy-drop-overlay,
 :root[data-reduced-motion="true"] .gy-drop-overlay-active {
   transform: none;
+}
+
+:root[data-reduced-motion="true"] .gy-view-panel {
+  animation-name: gy-view-enter-reduced;
+  animation-duration: var(--gy-dur-fade-reduced);
 }

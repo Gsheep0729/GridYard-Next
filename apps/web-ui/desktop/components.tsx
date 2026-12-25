@@ -149,7 +149,7 @@ interface FingerprintGridProps {
 export function FingerprintGrid({
   hex,
   compareHex = null,
-  title = "完整 64 位 DER SHA-256 指纹",
+  title = "完整 64 位设备指纹（SHA-256）",
   onCopy,
 }: FingerprintGridProps): JSX.Element {
   const normalized = hex.toLowerCase();
@@ -834,5 +834,31 @@ export function MismatchRevokeDialog({
         </div>
       </div>
     </div>
+  );
+}
+
+export type EmptyGeoVariant = "conversations" | "fanout" | "files";
+
+export function EmptyGeoMark({
+  variant,
+  compact = false,
+}: {
+  readonly variant: EmptyGeoVariant;
+  readonly compact?: boolean;
+}): JSX.Element {
+  const iconName = variant === "conversations" ? "brand" : variant === "fanout" ? "queue" : "folder";
+  return (
+    <span
+      className={`gy-empty-geo gy-empty-geo-${variant}${compact ? " gy-empty-geo-compact" : ""}`}
+      aria-hidden="true"
+    >
+      <span className="gy-empty-geo-frame" />
+      <span className="gy-empty-geo-grid" />
+      <span className="gy-empty-geo-node gy-empty-geo-node-a" />
+      <span className="gy-empty-geo-node gy-empty-geo-node-b" />
+      <span className="gy-empty-geo-core">
+        <Icon name={iconName} size={compact ? 18 : 22} />
+      </span>
+    </span>
   );
 }

@@ -1,6 +1,6 @@
 # UI/UX 深化改进清单（`docs/design/04-ui-polish-backlog.md`）
 
-- **状态**：待执行（规划于 2026-12-25，隶属 [T-017](../tasks/active/T-017-cross-platform-bringup-and-ui-polish.md) UI 专项）
+- **状态**：已由 `T-017`–`T-024` 全量闭环（2026-12-25；Linux 软件与三视口视觉项全 `Pass`，Win/macOS 实机截图诚实标 `NotRun/Blocked`）
 - **约束前提**：继续严格遵守 [docs/design/README.md](README.md) 的 6 条视觉/动效强制红线（全 Token 化、零外链/零 Tailwind、仅合成层 `transform`/`opacity`/`clip-path`、`solid` 降级与 `60000ms` 锁定倒计时、图标+文字双表达、高对比度与热区达标）以及 `apps/web-ui/tests/static_hygiene.test.mjs`（零 `"安全"` 绝对化措辞、零 `any`、零裸色值）。
 
 ---
@@ -54,3 +54,18 @@
 - 如改到门户样式或脚本：先跑 `node scripts/build.mjs --sync-portal`，再 `--check-portal`；
 - 如改到视觉 Tokens：保持 `docs/design/tokens.json`、`tokens.css` 与 `tokens.generated.ts` 同步；
 - 最终必须重新运行对应平台的打包脚本及核心测试，确保不因 UI 改动引入回归。
+
+---
+
+## 4. 闭环对照表（`T-017`–`T-024`，2026-12-25 归档）
+
+| 优先级 / 条目 | 落地位置与关键证据 | 诚实状态 |
+| :--- | :--- | :--- |
+| P0 #1 渐进式披露（设备/群发/门户主卡 + 离线 SVG 二维码 + 粘贴邀请串） | `T-019`–`T-022`：`ConversationsView.tsx`、`FanoutQueueView.tsx`、`PhonePortalView.tsx`、`shared/qr.ts`、`shared/relay_invite.ts`、`desktop/clipboard_card.ts` | `Pass`（Linux） |
+| P0 #2 用户文案人话化（零源码泄漏、零「安全」、HTTPS 带端口提示） | `T-017`/`T-020`/`T-023`/`T-024`：`copy_hygiene.test.mjs`、`static_hygiene.test.mjs`（G1–G14=0）、`components.tsx`、`portal/{index.html,portal.ts}` | `Pass` |
+| P1 #1 拆分 `views.tsx`（1,939 行） | `apps/web-ui/desktop/views/{Conversations,FanoutQueue,Files,PhonePortal,Settings}View.tsx`（5 文件均 `≤471` 行） | `Pass` |
+| P1 #2 指纹对比 4×4 等宽列对齐（移除 `[≠]`） | `components.tsx` `FingerprintGrid` + G9 单测 | `Pass` |
+| P1 #3 几何空状态与品牌融合 | `T-024`：`components.tsx` `EmptyGeoMark`（纯 CSS 语义 Token 几何线框 + 单源 `Icon`，零外链/零 Emoji/G5=G6=0），接入会话/群发/文件管理空态 | `Pass`（Linux） |
+| P1 #4 桌面壳 chrome 与合成层动效节奏 | `T-020`/`T-024`：56px 左侧 5 入口导航轨、单主按钮、`styles.css` `.gy-view-panel` `opacity + translateY(4px)`（`prefers-reduced-motion` 与 `data-reduced-motion="true"` 自动降级） | `Pass`（Linux） |
+| P2 Linux `solid` + 门户 `390×844` 三视口截图闭环 | `T-021`–`T-024` 独立只读读图复评（`target/p1-meta/t024/screenshots/`） | `Pass`（Linux） |
+| P2 Windows WebView2（`balanced`）/ macOS WKWebView（`glass`）实机截图 | 缺 Win/macOS 实机，待跨平台切机 `platform/windows` 与 `1.x` macOS 验收 | `NotRun` / `Blocked` |

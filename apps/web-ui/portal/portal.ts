@@ -1024,7 +1024,7 @@ function connectSocket(): void {
       clearSession("会话已过期、被撤销或未通过校验，请重新输入 PIN。");
       showUploadErrorBanner(
         "会话已失效，临时文件已清理",
-        "会话已过期或被桌面端撤销。若有进行中的上传，服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传）。",
+        "会话已过期或被桌面端撤销。若有进行中的上传，服务端已自动清理未完成的 .part 临时文件（当前版本不支持浏览器断点续传）。",
       );
       return;
     }
@@ -1033,7 +1033,7 @@ function connectSocket(): void {
       setWsStatus("桌面端已停止门户", "warn");
       showUploadErrorBanner(
         "桌面端服务已停止",
-        "本地桌面端正在停止或已关闭 Web 门户。未完成的 .part 临时文件会被自动清理（一期不支持浏览器断点续传）。",
+        "本地桌面端正在停止或已关闭 Web 门户。未完成的 .part 临时文件会被自动清理（当前版本不支持浏览器断点续传）。",
       );
       renderControls();
       return;
@@ -1405,7 +1405,7 @@ function uploadSelectedFile(): void {
     setProgress(0, "0 B", formatBytes(file.size), true);
     showUploadErrorBanner(
       "上传已取消，结果待确认",
-      "已中止发送，但浏览器未收到服务端清理回执，请在桌面端核查正式文件与 .part 临时文件（一期不支持浏览器断点续传，如需发送请重新开始）。",
+      "已中止发送，但浏览器未收到服务端清理回执，请在桌面端核查正式文件与 .part 临时文件（当前版本不支持浏览器断点续传，如需发送请重新开始）。",
     );
     setText("upload-status", "上传已取消。");
   };
@@ -1466,7 +1466,7 @@ function uploadSelectedFile(): void {
       clearSession("会话已过期或已被撤销，请重新输入 PIN。");
       showUploadErrorBanner(
         "会话已过期，结果待确认",
-        "会话令牌已失效，浏览器未收到服务端终态回执，请在桌面端核查正式文件与 .part 临时文件后重新输入 PIN。",
+        "当前登录已失效，浏览器未收到服务端终态回执，请在桌面端核查正式文件与 .part 临时文件后重新输入 PIN。",
       );
       return;
     }
@@ -1590,7 +1590,7 @@ async function restoreSession(): Promise<void> {
     // Transient network error: preserve sessionStorage token and allow retry.
     state.restorePending = false;
     setText("transient-title", "暂时无法连接到桌面端");
-    setText("transient-text", "网络抖动或桌面端暂未响应，已保留本页会话令牌，不会清除登录状态。");
+    setText("transient-text", "网络抖动或桌面端暂未响应，已保留当前登录状态，请稍后重试。");
     setHidden("transient-banner", false);
     renderControls();
     return;
@@ -1610,7 +1610,7 @@ async function restoreSession(): Promise<void> {
   }
   // 500 / 503 / other transient server errors: do NOT wipe session!
   setText("transient-title", `桌面端暂时不可用（HTTP ${response.status}）`);
-  setText("transient-text", "已保留本页会话令牌，请稍后点击「重试连接」。");
+  setText("transient-text", "已保留当前登录状态，请稍后点击「重试连接」。");
   setHidden("transient-banner", false);
   renderControls();
 }
