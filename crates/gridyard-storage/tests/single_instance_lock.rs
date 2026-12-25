@@ -50,7 +50,10 @@ async fn second_instance_is_rejected_before_any_store_file_is_opened_or_modified
     #[cfg(unix)]
     {
         assert!(names_before.contains(&"gridyard.lock".to_owned()));
-        assert_eq!(storage.lock_path(), dir.path().join("gridyard.lock"));
+        assert_eq!(
+            storage.lock_path(),
+            dir.path().canonicalize().unwrap().join("gridyard.lock")
+        );
         assert_eq!(mode_of(storage.lock_path()), 0o600);
     }
     #[cfg(windows)]
@@ -174,7 +177,10 @@ async fn missing_directory_is_created_owner_only_and_lock_is_per_directory() {
     }
     assert_eq!(storage.app_data_dir(), first.canonicalize().unwrap());
     #[cfg(unix)]
-    assert_eq!(storage.lock_path(), first.join("gridyard.lock"));
+    assert_eq!(
+        storage.lock_path(),
+        first.canonicalize().unwrap().join("gridyard.lock")
+    );
     #[cfg(windows)]
     assert_eq!(
         storage.lock_path(),

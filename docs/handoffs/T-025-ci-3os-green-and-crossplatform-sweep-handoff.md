@@ -136,3 +136,9 @@
 - **新暴露的 2 个精确根因与顺手预修**：
   1. **Windows `clippy::needless_return`**：`crates/gridyard-net/src/identity.rs:299` 与 `crates/gridyard-net/src/transfer/meta.rs:1139` 的 `#[cfg(windows)]` 末行 `return Ok(());` 改为 `Ok(())`；全仓 `#[cfg(windows)]` 复扫再预修 `crates/gridyard-core/src/wave2.rs:180` 末行多余 `return`。
   2. **macOS `crates/gridyard-net/tests/relay_tickets.rs:59` `listen_candidates_exhausted`**：测试原先从 macOS 临时端口段（`49152..=65535`，顺序递增分配）拿 `preferred`，随后同进程 `host`/`a`/`b`/`direct()` 与并行用例 `unjoined_invites_...` 连续占满 `preferred + 1..=8` → 新增 `reserve_occupied_port_with_free_window()` 在非临时段 `20_000..=30_000` 挑选连续空闲窗口并保持 `127.0.0.1:preferred` 占用。
+
+## 7. Run `#19`（`80cfa23`）实测复盘与五次修绿
+- **Run `#19`（ID `51806193192`，`main @ 80cfa23`）**：**Linux 连续全绿（`success`，10m 42s）**；**macOS 已全过 `gridyard-net`（含 `relay_tickets`）、`gridyard-proto`、`gridyard-server`、`gridyard-fs-atomic`、`gridyard-core` 与 `gridyard-storage` 单测**；**Windows 已全过 `gridyard-net`/`core`/`proto`/`fs-atomic`/`web-portal`/`server` 库与前后端门禁**。
+- **新暴露的 2 个精确根因与顺手预修**：
+  1. **Windows `crates/gridyard-storage/tests/common/mod.rs:78` `unused_variables`**：`make_writable(dir: &Path)` 仅在 `#[cfg(unix)]` 分支使用 `dir`（阻断 `trust_store`/`corrupt_isolation`/`history_schema` 三个测试目标编译）→ 补 `#[cfg(not(unix))] let _ = dir;`。
+  2. **macOS `crates/gridyard-storage/tests/compat_journal.rs:49` `/var` → `/private/var` 符号链接不一致**：`Storage::open` 对 `app_data_dir` 调用了 `fs::canonicalize`，因此 `journal.path` 与 `storage.lock_path()` 均为 `/private/var/...`，而测试用未规范化的 `dir.path()` → `compat_journal.rs:49` 与预查到的同款隐患 `single_instance_lock.rs:{53,177}` 统一补 `.canonicalize().unwrap()`。
