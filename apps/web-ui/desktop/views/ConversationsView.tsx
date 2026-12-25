@@ -4,13 +4,13 @@
 // and delegates timeline rendering to ConversationTimelinePane & inspector to DeviceInspector.
 
 import { useState } from "react";
-import type { JSX, KeyboardEvent } from "react";
+import type { JSX } from "react";
 
 import { decodeCard } from "../../shared/connect_card.js";
 import { lanOrLoopbackIpSchema } from "../../shared/schemas.js";
-import { EmptyGeoMark, QrCodeSvg } from "../components.js";
+import { EmptyGeoMark, QrCodeSvg, useImeSubmit } from "../components.js";
 import { Icon } from "../icons.js";
-import { getPeerDisplayLabel, peerToDtoTarget } from "../state.js";
+import { getPeerDisplayLabel, inquiryBlock, peerToDtoTarget } from "../state.js";
 import type { DesktopState, PeerEntry } from "../state.js";
 import { ConversationTimelinePane } from "../timeline/ConversationTimelinePane.js";
 import { DeviceInspector } from "../timeline/DeviceInspector.js";
@@ -21,6 +21,13 @@ import {
   sanitizeHostDisplayName,
 } from "../timeline/timeline_model.js";
 import type { ViewActions } from "./types.js";
+
+const INQUIRY_FAILURE = {
+  no_reply: "未收到回应，请核对地址或改用连接名片。",
+  invalid_address: "地址无效，请输入对方的局域网地址。",
+  rate_limited: "询问过于频繁，请稍后重试。",
+  discovery_unavailable: "设备发现暂时不可用，请粘贴连接名片。",
+};
 
 const RESCAN_COOLDOWN_MS = 10_000;
 const PRESENCE_COOLDOWN_MS = 5_000;
@@ -115,7 +122,9 @@ export function ConversationsView({
     }
   };
 
+  const inquiryWait = inquiryBlock(state, addrInput);
   const handleLookupInput = (): void => {
+    if (inquiryWait !== 0) return;
     const trimmed = addrInput.trim();
     if (trimmed.length === 0) {
       setAddrError("请输入对方 IP 地址或粘贴连接名片");
@@ -124,6 +133,10 @@ export function ConversationsView({
     if (trimmed.toUpperCase().startsWith("GY1-")) {
       try {
         const decoded = decodeCard(trimmed);
+        if (decoded.peer_id === state.deviceId) {
+          setAddrError("这是本机的名片，请粘贴对方的名片。");
+          return;
+        }
         setAddrError(null);
         actions.dispatch({
           type: "SET_INQUIRY_PREVIEW",
@@ -147,9 +160,10 @@ export function ConversationsView({
       return;
     }
     setAddrError(null);
-    void actions.runCommand({ type: "inquire_peer", address: parsedIp.data }, "正在询问该地址");
+    void actions.runCommand({ type: "inquire_peer", address: parsedIp.data });
   };
 
+  const submitLookup = useImeSubmit(handleLookupInput);
   const renderFallbackInput = (inputId: string): JSX.Element => (
     <div className="gy-stack-sm">
       <div className="gy-row">
@@ -158,22 +172,24 @@ export function ConversationsView({
           className="gy-input gy-input-grow"
           placeholder="输入对方 IP 或粘贴连接名片"
           value={addrInput}
-          onChange={(ev) => setAddrInput(ev.target.value)}
-          onKeyDown={(ev: KeyboardEvent<HTMLInputElement>) => {
-            if (ev.key === "Enter" && !ev.nativeEvent.isComposing && ev.keyCode !== 229) {
-              ev.preventDefault();
-              handleLookupInput();
-            }
+          aria-label="输入对方 IP 或粘贴连接名片"
+          onChange={(ev) => {
+            setAddrError(null);
+            if (state.lastInquiryFailure) actions.dispatch({ type: "CLEAR_INQUIRY_FAILURE" });
+            setAddrInput(ev.target.value);
           }}
+          {...submitLookup}
         />
-        <button type="button" className="gy-btn" onClick={handleLookupInput}>
-          询问
+        <button type="button" className="gy-btn" onClick={handleLookupInput} disabled={inquiryWait !== 0}>
+          {inquiryWait === "pending" ? "询问中" : inquiryWait === "waiting" ? "等待上次回应" :
+            inquiryWait > 0 ? <span className="gy-mono gy-tabular">{inquiryWait} 秒后询问</span> :
+              addrInput.trim().toUpperCase().startsWith("GY1-") ? "查看名片" : "询问"}
         </button>
       </div>
       {addrError !== null && <span className="gy-error-text">{addrError}</span>}
       {state.lastInquiryFailure !== null && (
-        <span className="gy-muted-text">
-          上次询问 <span className="gy-mono">{state.lastInquiryFailure.address}</span> 未收到应答
+        <span role="status" className="gy-muted-text">
+          <span className="gy-mono">{state.lastInquiryFailure.address}</span> {INQUIRY_FAILURE[state.lastInquiryFailure.reason]}
         </span>
       )}
     </div>
@@ -186,7 +202,6 @@ export function ConversationsView({
           <EmptyGeoMark variant="conversations" />
           <div className="gy-empty-onboard-head">
             <h1 className="gy-view-title">开始传文件</h1>
-            <p className="gy-view-subtitle">选择任意一种方式建立第一次连接，无需记住长编号。</p>
           </div>
         </div>
         <div className="gy-empty-onboard-grid">
@@ -250,7 +265,7 @@ export function ConversationsView({
   );
 
   return (
-    <div className={`gy-conversations-view ${selectedPeer !== null ? "gy-show-timeline" : ""}`}>
+    <div className={`gy-conversations-view${selectedPeer ? " gy-show-timeline" : state.inquiryPreview ? " gy-previewing" : state.conversationsTab === "known" && state.peerOrder.length === 0 ? " gy-begin" : ""}`}>
       <aside className="gy-peer-list-pane" aria-label="设备通讯录">
         <button
           type="button"
@@ -351,7 +366,7 @@ export function ConversationsView({
                 </div>
                 {regularPeers.length === 0 && actionPeers.length === 0 ? (
                   <div className="gy-empty-list-state">
-                    <span>还没有已配对设备，可在「附近」查找或使用右侧引导添加。</span>
+                    <span>还没有已配对设备，可在「附近」查找。</span>
                   </div>
                 ) : (
                   regularPeers.map((peer) => {
@@ -405,7 +420,7 @@ export function ConversationsView({
               <div className="gy-nearby-list-items">
                 {nearbyPeers.length === 0 ? (
                   <div className="gy-empty-list-state">
-                    <span>暂未发现未配对设备，可能是对方未打开或网络禁止互见。</span>
+                    <span>还没找到其他设备，可重新扫描或输入对方的 IP。</span>
                   </div>
                 ) : (
                   nearbyPeers.map((peer) => (

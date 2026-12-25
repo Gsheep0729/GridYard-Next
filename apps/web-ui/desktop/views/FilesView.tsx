@@ -12,7 +12,7 @@ import type {
   ReceivedFileCategory,
   ReceivedFileSort,
 } from "../../shared/schemas.js";
-import { EmptyGeoMark } from "../components.js";
+import { EmptyGeoMark, useImeSubmit } from "../components.js";
 import { Icon } from "../icons.js";
 import type { DesktopIconName } from "../icons.js";
 import { getPeerDisplayName, parseMsString } from "../state.js";
@@ -81,6 +81,8 @@ export function FilesView({
     setConfirmClearMissing(false);
     void actions.loadReceivedFiles({ append: false, override: patch });
   };
+
+  const submitSearch = useImeSubmit(() => applyFilter({ query: searchDraft.trim() }));
 
   const handleConfirmRemove = (itemId: string): void => {
     setConfirmRemoveId(null);
@@ -155,7 +157,7 @@ export function FilesView({
               </button>
               <button
                 type="button"
-                className="gy-btn gy-btn-ghost gy-btn-sm"
+                className="gy-btn gy-btn-link gy-btn-sm"
                 disabled={state.isPreview}
                 onClick={() => setConfirmRemoveId(item.item_id)}
               >
@@ -185,14 +187,14 @@ export function FilesView({
               disabled={state.isPreview}
               onClick={() => setConfirmClearMissing(true)}
             >
-              清除失效记录
+              清除全部失效记录
             </button>
           )}
         </header>
 
         {confirmClearMissing && (
           <div className="gy-notice-bar gy-notice-warning gy-wrap" role="alert">
-            <span>仅移除记录，不删除硬盘文件；将清理当前列表中已移动或删除的记录。</span>
+            <span>将清除所有失效记录，包括其他分页和未显示的筛选结果。不会删除硬盘文件。</span>
             <div className="gy-row">
               <button
                 type="button"
@@ -228,14 +230,10 @@ export function FilesView({
               <span className="gy-files-dir-path gy-mono gy-tabular">
                 {receiveDir ?? "尚未设置接收目录"}
               </span>
-              {state.portal.running && (
-                <span className="gy-muted-text gy-files-dir-hint">
-                  手机传文件运行中，请先停止后再更改接收目录。
-                </span>
-              )}
             </div>
           </div>
-          <div className="gy-files-dir-actions gy-wrap">
+          <div className="gy-files-dir-controls">
+            <div className="gy-files-dir-actions gy-wrap">
             <button
               type="button"
               className="gy-btn gy-btn-sm"
@@ -257,12 +255,19 @@ export function FilesView({
             <button
               type="button"
               className="gy-btn gy-btn-link gy-btn-sm"
-              disabled={state.portal.running}
+              disabled={state.portal.running || state.isPreview}
+              aria-describedby={state.portal.running ? "gy-files-dir-hint" : undefined}
               title={state.portal.running ? "请先关闭手机传文件后再更换目录" : "更换本地接收目录"}
               onClick={() => void actions.pickReceiveDir()}
             >
               更改目录
             </button>
+            </div>
+            {state.portal.running && (
+              <span id="gy-files-dir-hint" className="gy-muted-text gy-files-dir-hint">
+                请先关闭手机传文件，再更改目录。
+              </span>
+            )}
           </div>
         </section>
 
@@ -286,11 +291,7 @@ export function FilesView({
                         applyFilter({ query: "" });
                       }
                     }}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Enter") {
-                        applyFilter({ query: searchDraft.trim() });
-                      }
-                    }}
+                    {...submitSearch}
                   />
                 </div>
                 <button
@@ -360,16 +361,13 @@ export function FilesView({
             <div className="gy-files-empty">
               <span>正在读取已保存文件记录</span>
             </div>
-          ) : state.receivedFiles.length === 0 ? (
+          ) : state.receivedFiles.length === 0 ? state.historyDegradedNotice === null && (
             <div className="gy-files-empty">
               <EmptyGeoMark variant="files" />
               <span>
                 {filter.query.length > 0 || filter.category !== "all" || filter.source !== "all"
                   ? "没有符合当前筛选条件的文件"
                   : "暂无已完整保存的接收记录"}
-              </span>
-              <span className="gy-muted-text">
-                所有接收文件均直接保存在接收目录中，移除记录不会删除硬盘文件。
               </span>
             </div>
           ) : (

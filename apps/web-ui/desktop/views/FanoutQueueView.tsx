@@ -39,6 +39,41 @@ function phaseText(phase: TransferRecord["phase"]): string {
   }
 }
 
+export async function submitFanout(state: DesktopState, actions: ViewActions): Promise<void> {
+  const trustReadable = state.trustStoreState === "healthy";
+  const selectedCount = state.fanoutSelectedPeerIds.length;
+  const sourceCount = state.pendingSources.length;
+  if (state.fanoutSending || sourceCount === 0 || selectedCount === 0 || !trustReadable) return;
+  const targets = state.fanoutSelectedPeerIds
+    .map((id) => state.peers[id])
+    .filter(
+      (p): p is NonNullable<typeof p> =>
+        p !== undefined && canSelectFanoutPeer(p.trustState, trustReadable),
+    )
+    .slice(0, MAX_FANOUT_RECIPIENTS)
+    .map((p) => peerToDtoTarget(p));
+  if (targets.length !== selectedCount) return;
+  actions.dispatch({ type: "SET_FANOUT_SENDING", busy: true });
+
+  const firstTarget = targets[0];
+  const ok =
+    targets.length === 1 && firstTarget !== undefined
+      ? await actions.runCommand(
+          { type: "send_files", target: firstTarget, sources: [...state.pendingSources] },
+          "已发起文件发送",
+          "fanout",
+        )
+      : await actions.runCommand(
+          { type: "broadcast_files", targets, sources: [...state.pendingSources] },
+          "已提交群发，请在队列中查看各设备的进度。",
+          "fanout",
+        );
+  actions.dispatch({ type: "SET_FANOUT_SENDING", busy: false });
+  if (ok) {
+    for (const path of state.pendingSources) actions.dispatch({ type: "REMOVE_PENDING_SOURCE", path });
+  }
+}
+
 export function FanoutQueueView({
   state,
   actions,
@@ -53,6 +88,7 @@ export function FanoutQueueView({
   const peers = state.peerOrder
     .map((id) => state.peers[id])
     .filter((p): p is NonNullable<typeof p> => p !== undefined);
+  const selectableCount = peers.filter((peer) => canSelectFanoutPeer(peer.trustState, trustReadable)).length;
 
   const actionQueue: TransferRecord[] = [];
   const activeQueue: TransferRecord[] = [];
@@ -69,34 +105,6 @@ export function FanoutQueueView({
       finishedQueue.push(rec);
     }
   }
-
-  const handleSendFanout = async (): Promise<void> => {
-    if (sourceCount === 0 || selectedCount === 0 || !trustReadable) return;
-    const targets = state.fanoutSelectedPeerIds
-      .map((id) => state.peers[id])
-      .filter(
-        (p): p is NonNullable<typeof p> =>
-          p !== undefined && canSelectFanoutPeer(p.trustState, trustReadable),
-      )
-      .slice(0, MAX_FANOUT_RECIPIENTS)
-      .map((p) => peerToDtoTarget(p));
-    if (targets.length === 0) return;
-
-    const firstTarget = targets[0];
-    const ok =
-      targets.length === 1 && firstTarget !== undefined
-        ? await actions.runCommand(
-            { type: "send_files", target: firstTarget, sources: [...state.pendingSources] },
-            "已发起文件发送",
-          )
-        : await actions.runCommand(
-            { type: "broadcast_files", targets, sources: [...state.pendingSources] },
-            `已发起群发（${targets.length} 台设备）`,
-          );
-    if (ok) {
-      actions.dispatch({ type: "CLEAR_PENDING_SOURCES" });
-    }
-  };
 
   const renderQueueRow = (rec: TransferRecord): JSX.Element => {
     const rate =
@@ -151,7 +159,8 @@ export function FanoutQueueView({
             </button>
           </>
         )}
-        {rec.phase === "Interrupted" && (
+        {rec.phase === "Interrupted" && rec.direction !== "send" && <span className="gy-muted-text">等待发送方继续传输</span>}
+        {rec.phase === "Interrupted" && rec.direction === "send" && (
           <button
             type="button"
             className="gy-btn gy-btn-sm"
@@ -185,11 +194,11 @@ export function FanoutQueueView({
           <button
             type="button"
             className="gy-btn gy-btn-primary"
-            disabled={selectedCount === 0 || sourceCount === 0 || !trustReadable}
-            onClick={() => void handleSendFanout()}
+            disabled={state.fanoutSending || selectedCount === 0 || sourceCount === 0 || !trustReadable}
+            onClick={() => void submitFanout(state, actions)}
           >
             <Icon name="send" size={14} />
-            <span>发送给 {selectedCount} 台设备</span>
+            <span>{state.fanoutSending ? "正在发起传输" : `发送给 ${selectedCount} 台设备`}</span>
           </button>
         </header>
 
@@ -209,6 +218,7 @@ export function FanoutQueueView({
                 <button
                   type="button"
                   className="gy-btn gy-btn-ghost gy-btn-sm"
+                  disabled={state.fanoutSending}
                   onClick={() => actions.dispatch({ type: "CLEAR_PENDING_SOURCES" })}
                 >
                   清空
@@ -229,6 +239,7 @@ export function FanoutQueueView({
                   <button
                     type="button"
                     className="gy-btn gy-btn-ghost gy-btn-sm"
+                    disabled={state.fanoutSending}
                     onClick={() => actions.dispatch({ type: "REMOVE_PENDING_SOURCE", path: src })}
                   >
                     移除
@@ -245,14 +256,17 @@ export function FanoutQueueView({
               接收设备（<span className="gy-tabular">{selectedCount} / {MAX_FANOUT_RECIPIENTS}</span>）
             </h2>
             <div className="gy-row">
-              <button
-                type="button"
-                className="gy-btn gy-btn-ghost gy-btn-sm"
-                disabled={!trustReadable}
-                onClick={() => actions.dispatch({ type: "SELECT_FIRST_TEN_FANOUT" })}
-              >
-                全选前 {MAX_FANOUT_RECIPIENTS} 台
-              </button>
+              {selectableCount > 0 && (
+                <button
+                  type="button"
+                  className="gy-btn gy-btn-ghost gy-btn-sm"
+                  onClick={() => actions.dispatch({ type: "SELECT_FIRST_TEN_FANOUT" })}
+                >
+                  {selectableCount > MAX_FANOUT_RECIPIENTS
+                    ? `全选前 ${MAX_FANOUT_RECIPIENTS} 台`
+                    : `全选 ${selectableCount} 台`}
+                </button>
+              )}
               {selectedCount > 0 && (
                 <button
                   type="button"

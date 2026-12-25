@@ -177,10 +177,6 @@ pub struct AppState {
     pub dmabuf_disabled: bool,
     /// 宿主默认材质档位。
     pub default_material: &'static str,
-    /// 启动期回退接收目录路径文本（仅在 `CoreHandle::receive_dir` 不可读时兜底）。
-    pub receive_dir: String,
-    /// 本机设备名。
-    pub device_name: String,
     /// 局域网候选地址（物理网卡四档排序快照）。
     pub lan_candidates: Vec<LanCandidateDto>,
     /// 环境变量 `GY_DISABLE_PORTAL=1/true` 强制禁用门户标记。
@@ -277,20 +273,20 @@ pub async fn core_command(state: State<'_, AppState>, command: CoreCommand) -> R
 /// 获取桌面宿主环境快照（读取动态 `receive_dir` 与环境变量覆盖标记）。
 #[tauri::command]
 pub async fn host_env(state: State<'_, AppState>) -> Result<HostEnvDto, String> {
-    let live_dir = state
+    // 前端先订阅 core-event。由同一 Core 队列补送当前身份与发现状态，重连不重放启动时的旧信任。
+    let (device_name, receive_dir) = state
         .core
-        .receive_dir()
+        .refresh_host_state()
         .await
-        .map(|p| p.to_string_lossy().into_owned())
-        .or_else(|| Some(state.receive_dir.clone()));
+        .map_err(|err| err.to_string())?;
     Ok(HostEnvDto {
         platform: platform_name(),
         dmabuf_disabled: state.dmabuf_disabled,
         default_material: state.default_material,
         tray_available: state.tray_available.load(Ordering::SeqCst),
-        receive_dir: live_dir,
+        receive_dir: receive_dir.map(|p| p.to_string_lossy().into_owned()),
         compat_publish_mode: state.core.compat_publish_mode(),
-        device_name: state.device_name.clone(),
+        device_name,
         app_version: env!("CARGO_PKG_VERSION"),
         lan_candidates: state.lan_candidates.clone(),
         portal_disabled_by_env: state.portal_disabled_by_env,
@@ -353,7 +349,7 @@ pub async fn export_backup_summary(
         .receive_dir()
         .await
         .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| state.receive_dir.clone());
+        .unwrap_or_default();
     let summary = state
         .core
         .export_backup_summary()

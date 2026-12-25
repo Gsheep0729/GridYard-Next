@@ -17,7 +17,7 @@ use gridyard_proto::generation::SessionRegistry;
 use gridyard_proto::json_scalar::{Hex64, SessionId};
 use gridyard_proto::state_machine::{TransferEvent, TransferState};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -125,6 +125,7 @@ pub(crate) struct TransferResumeState {
 /// 所有连接只共享不可变配置、短小索引和通信句柄，不共享跨 I/O 的巨型锁。
 pub(crate) struct NodeCtx {
     pub config: NetConfig,
+    device_name: watch::Receiver<String>,
     pub identity: Identity,
     pub listen_port: u16,
     pub staging: Arc<StagingStore>,
@@ -147,6 +148,11 @@ pub(crate) struct NodeCtx {
 }
 
 impl NodeCtx {
+    /// Clone the current name before doing any network I/O.
+    pub(crate) fn device_name(&self) -> String {
+        self.device_name.borrow().clone()
+    }
+
     /// 查询一个传输会话的跨连接续传事实。
     pub(crate) async fn transfer_resume_state(
         &self,
@@ -212,6 +218,7 @@ impl NodeCtx {
 /// 节点拥有者；调用方必须保留它并显式调用 `shutdown()` 或 `wait()` 汇合。
 #[must_use = "保留节点拥有者并显式 shutdown/wait，不能丢弃后台任务"]
 pub struct NetNode {
+    device_name: watch::Sender<String>,
     local_addr: SocketAddr,
     disco_local_addr: Option<SocketAddr>,
     peer_id: PeerId,
@@ -268,7 +275,21 @@ impl NetNode {
     pub async fn start(
         config: NetConfig,
     ) -> Result<(Self, NetHandle, mpsc::Receiver<NetEvent>), NetError> {
-        Self::start_with_disco_targets_inner(config, None).await
+        Self::start_with_resume_limits(
+            config,
+            transfer::meta::DEFAULT_QUOTA_BYTES,
+            transfer::meta::DEFAULT_TTL_MS,
+        )
+        .await
+    }
+
+    /// 按宿主在启动时读回的续传配额及保留毫秒数打开暂存区，运行中不更改清理策略。
+    pub async fn start_with_resume_limits(
+        config: NetConfig,
+        quota_bytes: u64,
+        ttl_ms: u64,
+    ) -> Result<(Self, NetHandle, mpsc::Receiver<NetEvent>), NetError> {
+        Self::start_inner(config, None, quota_bytes, ttl_ms).await
     }
 
     /// 以显式有界发现宣告目标启动节点（仅允许回环 / LAN / IPv4 广播 / IPv6 链路本地组播）。
@@ -283,12 +304,20 @@ impl NetNode {
         {
             return Err(NetError::violation("invalid_disco_targets"));
         }
-        Self::start_with_disco_targets_inner(config, Some(disco_targets)).await
+        Self::start_inner(
+            config,
+            Some(disco_targets),
+            transfer::meta::DEFAULT_QUOTA_BYTES,
+            transfer::meta::DEFAULT_TTL_MS,
+        )
+        .await
     }
 
-    async fn start_with_disco_targets_inner(
+    async fn start_inner(
         config: NetConfig,
         explicit_disco_targets: Option<Vec<SocketAddr>>,
+        quota_bytes: u64,
+        ttl_ms: u64,
     ) -> Result<(Self, NetHandle, mpsc::Receiver<NetEvent>), NetError> {
         if config.device_name.len() > 64
             || !config.params.is_within_probe_politeness()
@@ -309,8 +338,8 @@ impl NetNode {
             .await?;
         let (staging, _) = StagingStore::open(
             &config.app_data_dir,
-            transfer::meta::DEFAULT_QUOTA_BYTES,
-            transfer::meta::DEFAULT_TTL_MS,
+            quota_bytes,
+            ttl_ms,
             Arc::clone(&owner),
         )
         .await?;
@@ -341,7 +370,9 @@ impl NetNode {
         let (event_tx, event_rx) = mpsc::channel(QUEUE);
         let (hub_tx, hub_rx) = mpsc::channel(QUEUE);
         let initial_relay_authorized = config.relay_host_enabled;
+        let (device_name, name_rx) = watch::channel(config.device_name.clone());
         let ctx = Arc::new(NodeCtx {
+            device_name: name_rx,
             config,
             identity,
             listen_port: local_addr.port(),
@@ -390,6 +421,7 @@ impl NetNode {
         );
         Ok((
             Self {
+                device_name,
                 local_addr,
                 disco_local_addr,
                 peer_id,
@@ -402,6 +434,15 @@ impl NetNode {
             NetHandle::new(command_tx),
             event_rx,
         ))
+    }
+
+    /// Apply the persisted device name to future discovery and connection handshakes.
+    pub fn update_device_name(&self, name: String) -> Result<(), NetError> {
+        if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
+            return Err(NetError::violation("invalid_device_name"));
+        }
+        self.device_name.send_replace(name);
+        Ok(())
     }
 
     /// 实际监听地址（通配地址需由调用方替换成选定 LAN/回环地址后告知对端）。
@@ -2412,6 +2453,9 @@ mod tests {
             assert_eq!(err.detail, "invalid_address");
         }
 
+        // The next discovery reply must use the committed name, without rotating identity.
+        assert!(node_b.update_device_name("改名的电脑".to_owned()).is_ok());
+        assert!(node_b.update_device_name("机".repeat(22)).is_err());
         // InquirePeer to node B returns DiscoverySource::Inquiry with matching peer_id.
         let (reply, rx) = oneshot::channel();
         handle_a
@@ -2429,6 +2473,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(found.peer_id, node_b.peer_id());
+        assert_eq!(found.device_name, "改名的电脑");
         assert_eq!(found.tcp_port, node_b.local_addr().port());
         assert_eq!(found.source, crate::api::DiscoverySource::Inquiry);
 
@@ -2522,6 +2567,7 @@ mod tests {
         .unwrap();
         let identity = Identity::load_or_create(&dir.0).unwrap().0;
         let ctx = Arc::new(NodeCtx {
+            device_name: watch::channel(dir.config().device_name).1,
             config: dir.config(),
             identity,
             listen_port: 35_100,
@@ -2665,6 +2711,7 @@ mod tests {
         .unwrap();
         let identity = Identity::load_or_create(&dir.0).unwrap().0;
         let ctx = Arc::new(NodeCtx {
+            device_name: watch::channel(dir.config().device_name).1,
             config: dir.config(),
             identity,
             listen_port: 35_100,

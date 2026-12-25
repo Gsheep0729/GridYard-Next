@@ -1505,7 +1505,7 @@ fn validate_sources(sources: &[String]) -> Result<(), CoreError> {
 }
 
 /// 绝对路径、不含 `..`、无空前缀（符号链接在真正读取时由传输层拒绝）。
-fn is_safe_absolute_source(path: &Path) -> bool {
+pub(crate) fn is_safe_absolute_source(path: &Path) -> bool {
     if !path.is_absolute() {
         return false;
     }

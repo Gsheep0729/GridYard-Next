@@ -187,8 +187,8 @@ pub(crate) enum HistoryCommand {
         reply: Reply<bool>,
     },
     /// 写入封闭键集内的偏好。
-    SetPreference {
-        value: PreferenceValue,
+    SetPreferences {
+        values: Vec<PreferenceValue>,
         reply: Reply<()>,
     },
     /// 更新对端展示缓存。
@@ -304,7 +304,7 @@ impl HistoryCommand {
                 | Self::UpsertTransferItem { .. }
                 | Self::InsertChatMessage { .. }
                 | Self::UpdateChatDelivery { .. }
-                | Self::SetPreference { .. }
+                | Self::SetPreferences { .. }
                 | Self::UpsertPeerCache { .. }
                 | Self::UpsertKnownPeer { .. }
                 | Self::SetPeerAlias { .. }
@@ -330,7 +330,7 @@ impl HistoryCommand {
             UpsertTransferItem,
             InsertChatMessage,
             UpdateChatDelivery,
-            SetPreference,
+            SetPreferences,
             UpsertPeerCache,
             ListSessions,
             GetSession,
@@ -521,9 +521,24 @@ impl HistoryHandle {
 
     /// 写入封闭键集内的偏好（严格类型）。
     pub async fn set_preference(&self, value: PreferenceValue) -> Result<(), StorageError> {
+        self.write_preferences(vec![value]).await
+    }
+
+    /// B7: only an explicit port is saved, atomically with enabled=true.
+    pub async fn save_portal_start(&self, port: Option<u16>) -> Result<(), StorageError> {
+        let mut values = vec![PreferenceValue::WebPortalEnabled(true)];
+        if let Some(port) = port {
+            values.push(PreferenceValue::WebPortalPort(port));
+        }
+        self.write_preferences(values).await
+    }
+
+    async fn write_preferences(&self, values: Vec<PreferenceValue>) -> Result<(), StorageError> {
         self.writable()?;
-        value.validate()?;
-        self.request(move |reply| HistoryCommand::SetPreference { value, reply })
+        for value in &values {
+            value.validate()?;
+        }
+        self.request(move |reply| HistoryCommand::SetPreferences { values, reply })
             .await
     }
 
@@ -897,8 +912,8 @@ fn execute(connection: &mut Connection, command: HistoryCommand) -> Outcome {
             let _ = reply.send(result);
             outcome
         }
-        HistoryCommand::SetPreference { value, reply } => {
-            let result = set_preference(connection, &value);
+        HistoryCommand::SetPreferences { values, reply } => {
+            let result = set_preferences(connection, &values);
             let outcome = Outcome::from_result(&result);
             let _ = reply.send(result);
             outcome
@@ -1121,17 +1136,19 @@ fn update_chat_delivery(
     Ok(changed == 1)
 }
 
-fn set_preference(
+fn set_preferences(
     connection: &mut Connection,
-    value: &PreferenceValue,
+    values: &[PreferenceValue],
 ) -> Result<(), StorageError> {
-    value.validate()?;
     let transaction = begin(connection)?;
-    transaction.execute(
-        "INSERT INTO app_preferences (key, value_json) VALUES (?1, ?2) \
+    for value in values {
+        value.validate()?;
+        transaction.execute(
+            "INSERT INTO app_preferences (key, value_json) VALUES (?1, ?2) \
          ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-        rusqlite::params![value.key().as_str(), value.to_json().to_string()],
-    )?;
+            rusqlite::params![value.key().as_str(), value.to_json().to_string()],
+        )?;
+    }
     transaction.commit()?;
     Ok(())
 }
@@ -1386,4 +1403,29 @@ fn meta(connection: &Connection) -> Result<HistoryMeta, StorageError> {
             .map(|(_, max, _)| max),
         pragmas: schema::read_pragmas(connection)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portal_start_uses_one_transaction_even_when_port_write_fails() -> Result<(), StorageError> {
+        let mut db = Connection::open_in_memory()?;
+        for (_, ddl) in schema::MIGRATIONS {
+            db.execute_batch(ddl)?;
+        }
+        db.execute_batch(
+            "CREATE TRIGGER reject_port BEFORE INSERT ON app_preferences
+              WHEN NEW.key = 'web_portal_port' BEGIN SELECT RAISE(ABORT, 'test error'); END;",
+        )?;
+        let values = [
+            PreferenceValue::WebPortalEnabled(true),
+            PreferenceValue::WebPortalPort(8444),
+        ];
+        assert!(set_preferences(&mut db, &values).is_err());
+        assert_eq!(get_preference(&db, PreferenceKey::WebPortalEnabled)?, None);
+        assert_eq!(get_preference(&db, PreferenceKey::WebPortalPort)?, None);
+        Ok(())
+    }
 }

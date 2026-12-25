@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Pure timeline merging, file categorization, time bucketing, and local GY1- card helpers.
 
-import { encodeCard } from "../../shared/connect_card.js";
+import { CARD_MAX_NAME_BYTES, encodeCard } from "../../shared/connect_card.js";
 import { formatBytes } from "../../shared/format.js";
 import type { LanCandidate } from "../../shared/schemas.js";
 import type { DesktopIconName } from "../icons.js";
@@ -55,7 +55,7 @@ export function buildPeerTimeline(
       continue;
     }
     seen.add(id);
-    items.push({ kind: "transfer", id, timestampMs: rec.updatedAtMs, record: rec });
+    items.push({ kind: "transfer", id, timestampMs: rec.transferStartedAtMs, record: rec });
   }
 
   for (const ev of systemEvents) {
@@ -153,7 +153,10 @@ export function partitionLanCandidates(
 ): PartitionedLanCandidates {
   const list = candidates ?? [];
   const recommended = list.find((c) => c.kind === "recommended") ?? null;
-  const secondary = list.filter((c) => c.kind === "secondary");
+  const secondary = [
+    ...list.filter((c) => c.kind === "recommended" && c !== recommended),
+    ...list.filter((c) => c.kind === "secondary"),
+  ];
   const folded = list.filter((c) => c.kind === "virtual" || c.kind === "link_local");
   return { recommended, secondary, folded };
 }
@@ -183,12 +186,20 @@ export function buildLocalConnectCard(state: DesktopState): string | null {
   if (selectedAddrs.length === 0) {
     return null;
   }
+  // Local display names may occupy 64 bytes. The optional card label has a
+  // smaller byte budget, so only trim between whole Unicode code points.
+  let label = "";
+  const encoder = new TextEncoder();
+  for (const char of state.hostEnv.device_name) {
+    if (encoder.encode(label + char).length > CARD_MAX_NAME_BYTES) break;
+    label += char;
+  }
   try {
     return encodeCard({
       peer_id: state.deviceId,
       addresses: selectedAddrs,
       tcp_port: state.listenPort,
-      device_name: state.hostEnv.device_name,
+      device_name: label,
     });
   } catch {
     return null;
@@ -219,7 +230,7 @@ export function computeTransferRate(rec: TransferRecord, nowMs: number): Transfe
   const percent = Math.max(0, Math.min(100, Math.round(rec.progressRatio * 100)));
   const done = BigInt(rec.bytesDoneTotal ?? "0");
   const elapsedMs = nowMs - rec.transferStartedAtMs;
-  if (done <= 0n || elapsedMs < 300) {
+  if (done <= 0n || elapsedMs < 300 || rec.phase === "Verifying") {
     return { percentText: `${percent}%`, speedText: null, etaText: null };
   }
   const bytesPerMs = Number(done) / elapsedMs;
@@ -239,13 +250,21 @@ export function computeTransferRate(rec: TransferRecord, nowMs: number): Transfe
 }
 
 export function humanizeDiagnosticFact(outcome: string): string {
-  if (/握手|直连/.test(outcome)) return "连接正常（已打通）";
-  if (/UDP|响应/.test(outcome)) return "网络应答正常";
-  return outcome.replace(/NAT/g, "跨网段地址转换");
+  switch (outcome) {
+    case "response": return "对方已回应设备询问";
+    case "no_response": return "未收到设备询问的回应";
+    case "send_failed": return "未能发出设备询问";
+    case "established": return "连接已建立";
+    case "not_established": return "未能建立连接";
+    case "identity_mismatch": return "设备身份不一致";
+    case "timeout": return "等待回应超时";
+    default: return "暂时无法判断连接结果";
+  }
 }
 
 export function humanizeDiagnosticUnknown(item: string): string {
-  return item
-    .replace(/NAT/g, "不同网络之间的地址转换方式")
-    .replace(/未实测/g, "暂未测到结果");
+  if (item.includes("物理路径")) return "无法确认数据经过了哪些网络。";
+  if (item.includes("未应答")) return "无法确定未收到回应的原因。";
+  if (item.includes("授权目标")) return "没有检查其他设备或连接方式。";
+  return "这项检查没有足够的信息。";
 }

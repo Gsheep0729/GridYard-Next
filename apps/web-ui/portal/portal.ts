@@ -65,8 +65,6 @@ interface PortalState {
   mode: PortalMode;
   boot: PortalBoot | null;
   verifyState: VerifyState;
-  verifiedFirst16: string | null;
-  verifiedLast16: string | null;
   token: string | null;
   lockedUntilMs: number | null;
   compatExpiresAtMs: number | null;
@@ -136,15 +134,23 @@ function byIdButton(id: string): HTMLButtonElement | null {
 
 function setText(id: string, text: string): void {
   const el = byId(id);
-  if (el) {
+  if (el && el.textContent !== text) {
     el.textContent = text;
   }
 }
 
 function setHidden(id: string, hidden: boolean): void {
   const el = byId(id);
-  if (el) {
+  if (el && el.hidden !== hidden) {
     el.hidden = hidden;
+  }
+}
+
+function focusWarning(id: string): void {
+  const banner = byId(id);
+  if (banner && !banner.hidden) {
+    banner.focus({ preventScroll: true });
+    banner.scrollIntoView({ block: "center", behavior: "auto" });
   }
 }
 
@@ -252,8 +258,8 @@ function hydrateStaticIcons(): void {
     if (!iconName || !isIconName(iconName)) {
       return;
     }
-    const rawSize = Number(slot.dataset.iconSize ?? "18");
-    const size = Number.isFinite(rawSize) && rawSize > 0 ? rawSize : 18;
+    const rawSize = Number(slot.dataset.iconSize);
+    const size = rawSize === 20 || rawSize === 24 ? rawSize : 16;
     setSlotIcon(slot, iconName, size);
   });
 }
@@ -364,9 +370,7 @@ function createInitialState(): PortalState {
     mode,
     boot,
     verifyState: "unverified",
-    verifiedFirst16: null,
-    verifiedLast16: null,
-    token: sessionStore.get(TOKEN_KEY),
+    token: null,
     lockedUntilMs: readPersistedLockUntilMs(Date.now()),
     compatExpiresAtMs: parseDecimalMs(boot?.compatExpiresAtMs),
     compatPort: null,
@@ -456,9 +460,11 @@ function renderBadge(): void {
     icon = "shield-check";
   }
 
-  badge.className = className;
-  textEl.textContent = label;
-  setSlotIcon(iconSlot, icon, 15);
+  if (badge.className !== className || !iconSlot?.firstChild) {
+    badge.className = className;
+    setSlotIcon(iconSlot, icon, 16);
+  }
+  setText("badge-text", label);
 }
 
 function renderFingerprintGrid(): void {
@@ -556,6 +562,9 @@ function updateCompatCountdown(): void {
 function showCompatBanner(port: string | null, expiresAtMs: number | null): void {
   state.compatPort = port;
   state.compatExpiresAtMs = expiresAtMs;
+  if (state.mode === "https") {
+    setText("compat-title", "警告：电脑还开启了明文 HTTP 兼容模式（未加密）");
+  }
   renderCompatHttpsLinks();
   setHidden("compat-banner", false);
   stopCompatTimer();
@@ -581,17 +590,12 @@ function stopLockTimer(): void {
 
 function formatLockRemainingLabel(remainingMs: number): string {
   const secs = Math.max(0, Math.ceil(remainingMs / 1000));
-  if (secs <= 60) {
-    return `剩余 ${secs} 秒`;
-  }
-  return `剩余 ${formatCountdownMs(remainingMs)}`;
+  return `剩余 ${secs} 秒`;
 }
 
 function updateLockCountdown(): void {
   if (state.lockedUntilMs === null) {
     stopLockTimer();
-    setHidden("lock-banner", true);
-    setHidden("pin-attempts", false);
     return;
   }
   const remaining = state.lockedUntilMs - Date.now();
@@ -599,33 +603,43 @@ function updateLockCountdown(): void {
     clearPinLock();
     return;
   }
-  setHidden("lock-banner", false);
-  setHidden("pin-attempts", true);
   setText("lock-countdown", formatLockRemainingLabel(remaining));
-  setText("lock-until", formatLocalClock(state.lockedUntilMs));
 }
 
 function applyPinLock(untilMs: number): void {
-  const safeUntil = Math.max(untilMs, Date.now() + 1_000);
-  state.lockedUntilMs = safeUntil;
-  persistLockUntilMs(safeUntil);
-  clearSession("PIN 连续错误 5 次，已锁定 60 秒，请等待解锁后重新输入。");
-  setHidden("pin-attempts", true);
+  const now = Date.now();
+  // If the two devices' clocks disagree, never turn a fresh lock into a one-second wait.
+  state.lockedUntilMs = untilMs > now && untilMs <= now + PIN_LOCK_DURATION_MS
+    ? untilMs : now + PIN_LOCK_DURATION_MS;
+  persistLockUntilMs(state.lockedUntilMs);
   clearPinInputs();
+  clearSession("");
+  triggerPinShake();
+  startLockCountdown(state.lockedUntilMs);
+  focusWarning("lock-banner");
+}
+
+function startLockCountdown(untilMs: number): void {
   stopLockTimer();
-  updateLockCountdown();
+  setText("lock-until", formatLocalClock(untilMs));
   state.lockTimer = setInterval(updateLockCountdown, 1_000);
-  renderControls();
+  updateLockCountdown();
 }
 
 function clearPinLock(): void {
+  const returnFocus = document.activeElement === byId("lock-banner");
   stopLockTimer();
   state.lockedUntilMs = null;
   clearPersistedLock();
-  setHidden("lock-banner", true);
-  setHidden("pin-attempts", false);
-  setText("pin-attempts", "最多连续尝试 5 次，错 5 次锁定 60 秒");
+  clearPinErrorVisual();
+  if (state.verifyState !== "mismatch") {
+    setText("pin-status", "现在可重试，请输入电脑上的新 PIN。");
+  }
   renderControls();
+  const first = byIdInput("pin-0");
+  if (returnFocus && first && !first.disabled) {
+    first.focus();
+  }
 }
 
 function renderSessionMeta(): void {
@@ -671,6 +685,7 @@ function renderControls(): void {
     verifySection.hidden = state.mode === "http_compat";
   }
   const verifyLocked = preview || mismatch || state.mode !== "https";
+  setHidden("verify-empty-hint", mismatch);
   setDisabled(byIdInput("fp-first"), verifyLocked);
   setDisabled(byIdInput("fp-last"), verifyLocked);
   setDisabled(byIdButton("verify-btn"), verifyLocked);
@@ -681,14 +696,18 @@ function renderControls(): void {
     setDisabled(clearVerifyBtn, verifyLocked);
   }
 
-  const pinBlocked = preview || mismatch || locked || stopBlocked || state.pinSubmitting;
+  const pinBlocked = preview || mismatch || locked || stopBlocked ||
+    state.pinSubmitting || state.restorePending || state.token !== null;
   for (const input of getPinInputs()) {
     setDisabled(input, pinBlocked);
   }
   setDisabled(byIdButton("pin-btn"), pinBlocked);
+  setDisabled(byIdButton("retry-restore-btn"), pinBlocked);
 
   const canShowUpload = !preview && !mismatch && state.token !== null && !locked && !state.restorePending;
   setHidden("upload-panel", !canShowUpload);
+  setHidden("pin-panel", canShowUpload || (state.mode === "http_compat" && stopBlocked));
+  setHidden("pin-heading", mismatch || locked);
 
   const uploadBusy = state.activeXhr !== null;
   const uploadBlocked = preview || mismatch || locked || stopBlocked || state.token === null;
@@ -708,9 +727,8 @@ function renderControls(): void {
 
   setHidden("cert-alert-banner", !state.certChangedAlert || mismatch);
   setHidden("mismatch-banner", !mismatch);
-  if (mismatch || locked) {
-    setHidden("pin-attempts", true);
-  }
+  setHidden("lock-banner", !locked || mismatch);
+  setHidden("pin-attempts", mismatch || locked || Boolean(byId("pin-status")?.textContent));
   renderSessionMeta();
   renderBadge();
 }
@@ -781,23 +799,15 @@ function showReceipt(fileName: string, bytesDec: string, sha256Hex: string, orig
   setHidden("upload-receipt", false);
 }
 
-function enterMismatch(message: string): void {
-  const fullMessage = message.includes("关闭本页")
-    ? message
-    : `${message}请关闭本页并回到电脑端核对地址与证书指纹，切勿输入 PIN。`;
+function enterMismatch(): void {
   state.verifyState = "mismatch";
-  state.verifiedFirst16 = null;
-  state.verifiedLast16 = null;
   state.certChangedAlert = false;
   clearPersistedVerification();
-  setText("mismatch-text", fullMessage);
   setText("verify-status", "");
-  if (state.activeXhr) {
-    state.activeXhr.abort();
-    state.activeXhr = null;
-  }
+  clearPinInputs();
+  clearPinErrorVisual();
   clearSession("");
-  renderControls();
+  focusWarning("mismatch-banner");
 }
 
 function cancelReconnectTimer(): void {
@@ -828,8 +838,9 @@ function closeSocket(): void {
   }
 }
 
-function clearSession(message?: string): void {
+function clearSession(message: string): void {
   state.token = null;
+  state.pinSubmitting = false;
   state.restorePending = false;
   state.reconnectAttempts = 0;
   sessionStore.remove(TOKEN_KEY);
@@ -840,9 +851,8 @@ function clearSession(message?: string): void {
     xhr.abort();
   }
   setWsStatus("未连接", "neutral");
-  if (message) {
-    setText("pin-status", message);
-  }
+  setHidden("transient-banner", true);
+  setText("pin-status", message);
   renderControls();
 }
 
@@ -878,8 +888,6 @@ function handleWsEvent(event: PortalMiniWsEvent): void {
       // Never upgrade an unverified client badge purely from server/WS session state.
       if (!event.verified && state.verifyState === "verified") {
         state.verifyState = "unverified";
-        state.verifiedFirst16 = null;
-        state.verifiedLast16 = null;
         clearPersistedVerification();
       }
       renderControls();
@@ -899,8 +907,6 @@ function handleWsEvent(event: PortalMiniWsEvent): void {
         };
       }
       state.verifyState = "unverified";
-      state.verifiedFirst16 = null;
-      state.verifiedLast16 = null;
       state.certChangedAlert = true;
       clearPersistedVerification();
       const firstInput = byIdInput("fp-first");
@@ -926,8 +932,7 @@ function handleWsEvent(event: PortalMiniWsEvent): void {
       return;
     }
     case "pin_unlocked": {
-      clearPinLock();
-      setText("pin-status", "PIN 锁定已解除，请在桌面端查看最新 6 位 PIN。");
+      updateLockCountdown();
       return;
     }
     case "compat_enabled": {
@@ -938,8 +943,12 @@ function handleWsEvent(event: PortalMiniWsEvent): void {
       if (state.mode === "https") {
         hideCompatBanner();
       } else {
-        setText("compat-countdown", "0s");
-        setText("pin-status", "明文 HTTP 兼容模式已关闭，请切回 HTTPS 地址继续。");
+        stopCompatTimer();
+        state.serverStopping = true;
+        setHidden("compat-countdown-line", true);
+        setText("compat-title", "电脑已关闭明文 HTTP 兼容模式");
+        setText("compat-action", "请切回电脑上的 HTTPS 地址继续。");
+        clearSession("");
       }
       return;
     }
@@ -1048,64 +1057,73 @@ function connectSocket(): void {
   };
 }
 
-function handleVerifyFingerprint(): void {
-  if (state.mode !== "https" || state.verifyState === "mismatch") {
-    return;
-  }
+// Only a completely blank pair opts into an unverified connection. Both actions
+// check current inputs so editing a verified value cannot reuse an old match.
+function checkFingerprintInputs(): { fingerprint: string; first: string; last: string } | "empty" | null {
   const firstInput = byIdInput("fp-first");
   const lastInput = byIdInput("fp-last");
   const first = normalizeHexSegment(firstInput?.value ?? "");
   const last = normalizeHexSegment(lastInput?.value ?? "");
-
-  if (first.length === 0 && last.length === 0) {
-    state.verifyState = "unverified";
-    state.verifiedFirst16 = null;
-    state.verifiedLast16 = null;
-    clearPersistedVerification();
-    setText("verify-status", "未核验：连接仍为加密状态，但尚未完成指纹比对。");
-    renderControls();
-    return;
-  }
-  if (first.length === 0 || last.length === 0) {
-    setText("verify-status", "请同时填写前 16 位与末 16 位，或全部留空保持「加密·未核验」。");
-    return;
+  if (!firstInput?.value.trim() && !lastInput?.value.trim()) {
+    return "empty";
   }
   if (!HEX16_RE.test(first) || !HEX16_RE.test(last)) {
-    setText("verify-status", "格式提示：每栏须为 16 位十六进制字符（0-9、a-f，可含空格分隔）。");
-    return;
+    setText("verify-status", "请填全两栏，每栏 16 位（0–9、a–f），或全部留空。");
+    (HEX16_RE.test(first) ? lastInput : firstInput)?.focus();
+    return null;
   }
 
   const parts = getBootFingerprintParts(state.boot);
   if (!parts.fingerprint || !parts.first16 || !parts.last16) {
-    setText("verify-status", "当前缺少服务端指纹，无法核对。");
+    setText("verify-status", "缺少证书指纹，请从电脑重新打开链接。");
+    firstInput?.focus();
+    return null;
+  }
+  if (first !== parts.first16 || last !== parts.last16) {
+    enterMismatch();
+    return null;
+  }
+  return { fingerprint: parts.fingerprint, first, last };
+}
+
+function handleVerifyFingerprint(): void {
+  if (state.mode !== "https" || state.verifyState === "mismatch") {
     return;
   }
-  if (first === parts.first16 && last === parts.last16) {
-    state.verifyState = "verified";
-    state.verifiedFirst16 = first;
-    state.verifiedLast16 = last;
-    state.certChangedAlert = false;
-    persistVerification(parts.fingerprint, first, last);
-    setText("verify-status", "已核验：与桌面端展示的前 16 位与末 16 位一致（请确认浏览器证书详情同样一致）。");
-    renderControls();
-  } else {
-    enterMismatch(
-      getLocalizedErrorMessage(
-        "CertificateFingerprintMismatch",
-        "证书指纹与桌面端展示不一致，已禁用本页输入与上传。请关闭本页并回到电脑端核对地址与证书指纹，切勿输入 PIN。",
-      ),
-    );
+  const inputs = checkFingerprintInputs();
+  if (!inputs) {
+    return;
   }
+  if (inputs === "empty") {
+    setText("verify-status", "请填写电脑上显示的前 16 位和末 16 位。");
+    byIdInput("fp-first")?.focus();
+    return;
+  }
+  state.verifyState = "verified";
+  state.certChangedAlert = false;
+  persistVerification(inputs.fingerprint, inputs.first, inputs.last);
+  setText("verify-status", "首尾两行一致，请确认浏览器证书详情也与电脑一致。");
+  renderControls();
+}
+
+function invalidateVerification(): void {
+  if (state.verifyState === "mismatch" || state.mode !== "https") {
+    return;
+  }
+  setText("verify-status", "");
+  if (state.verifyState !== "verified") {
+    return;
+  }
+  state.verifyState = "unverified";
+  clearPersistedVerification();
+  renderControls();
 }
 
 function handleResetVerification(): void {
   if (state.verifyState === "mismatch" || state.mode !== "https") {
     return;
   }
-  state.verifyState = "unverified";
-  state.verifiedFirst16 = null;
-  state.verifiedLast16 = null;
-  clearPersistedVerification();
+  invalidateVerification();
   const firstInput = byIdInput("fp-first");
   const lastInput = byIdInput("fp-last");
   if (firstInput) {
@@ -1115,7 +1133,7 @@ function handleResetVerification(): void {
     lastInput.value = "";
   }
   setText("verify-status", "已重置为「加密·未核验」。");
-  renderControls();
+  firstInput?.focus();
 }
 
 async function handleCopyFingerprint(): Promise<void> {
@@ -1146,26 +1164,26 @@ async function handleCopyFingerprint(): Promise<void> {
 }
 
 function parseLockedUntilFromResponse(response: Response, body: PortalErrorBody | null): number {
-  const fromBody = parseDecimalMs(body?.locked_until_ms);
-  if (fromBody !== null) {
-    return fromBody;
+  const now = Date.now();
+  const deadline = parseDecimalMs(body?.locked_until_ms);
+  const retrySeconds = parseDecimalMs(body?.retry_after_seconds) ??
+    parseDecimalMs(response.headers.get("Retry-After")?.trim());
+  const relative = retrySeconds === null ? null : now + retrySeconds * 1_000;
+  if (deadline !== null && deadline > now && deadline <= now + PIN_LOCK_DURATION_MS) {
+    return Math.max(deadline, relative ?? deadline);
   }
-  const retryBody = parseDecimalMs(body?.retry_after_seconds);
-  if (retryBody !== null) {
-    return Date.now() + retryBody * 1_000;
-  }
-  const retryHeader = response.headers.get("Retry-After");
-  if (retryHeader && /^[0-9]+$/.test(retryHeader.trim())) {
-    const secs = Number(retryHeader.trim());
-    if (Number.isFinite(secs) && secs > 0) {
-      return Date.now() + secs * 1_000;
-    }
-  }
-  return Date.now() + PIN_LOCK_DURATION_MS;
+  return relative ?? now + PIN_LOCK_DURATION_MS;
 }
 
 async function submitPin(): Promise<void> {
-  if (state.mode === "preview" || state.verifyState === "mismatch" || isPinLocked() || state.pinSubmitting) {
+  if (
+    state.mode === "preview" || state.verifyState === "mismatch" || isPinLocked() ||
+    state.pinSubmitting || state.restorePending || state.serverStopping || state.token !== null
+  ) {
+    return;
+  }
+  const inputs = state.mode === "https" ? checkFingerprintInputs() : "empty";
+  if (!inputs) {
     return;
   }
   clearPinErrorVisual();
@@ -1174,8 +1192,9 @@ async function submitPin(): Promise<void> {
   if (!pinCheck.success) {
     triggerPinShake();
     setText("pin-status", "请输入完整的 6 位数字 PIN。");
-    const inputs = getPinInputs();
-    const firstEmpty = inputs.find((input) => sanitizeDigits(input.value).length === 0) ?? inputs[0];
+    setHidden("pin-attempts", true);
+    const cells = getPinInputs();
+    const firstEmpty = cells.find((input) => sanitizeDigits(input.value).length === 0) ?? cells[0];
     firstEmpty?.focus();
     return;
   }
@@ -1183,25 +1202,14 @@ async function submitPin(): Promise<void> {
   const payload: { pin: string; fingerprint_first16?: string; fingerprint_last16?: string } = {
     pin: pinCheck.data,
   };
-  if (state.mode === "https") {
-    const typedFirst = normalizeHexSegment(byIdInput("fp-first")?.value ?? "");
-    const typedLast = normalizeHexSegment(byIdInput("fp-last")?.value ?? "");
-    if (HEX16_RE.test(typedFirst) && HEX16_RE.test(typedLast)) {
-      payload.fingerprint_first16 = typedFirst;
-      payload.fingerprint_last16 = typedLast;
-    } else if (
-      state.verifyState === "verified" &&
-      state.verifiedFirst16 &&
-      state.verifiedLast16
-    ) {
-      payload.fingerprint_first16 = state.verifiedFirst16;
-      payload.fingerprint_last16 = state.verifiedLast16;
-    }
+  if (inputs !== "empty") {
+    payload.fingerprint_first16 = inputs.first;
+    payload.fingerprint_last16 = inputs.last;
   }
 
   state.pinSubmitting = true;
-  renderControls();
   setText("pin-status", "正在向桌面端校验 PIN…");
+  renderControls();
 
   let response: Response;
   try {
@@ -1211,26 +1219,28 @@ async function submitPin(): Promise<void> {
       body: JSON.stringify(payload),
     });
   } catch {
+    if (!state.pinSubmitting) {
+      return;
+    }
     state.pinSubmitting = false;
-    renderControls();
     setText("pin-status", "无法连接本地桌面端，请确认桌面端门户仍在运行。");
+    renderControls();
     return;
   }
 
+  const rawJson: unknown = await response.json().catch(() => null);
+  // A mismatch can end the session while the request or its body is still pending.
+  if (!state.pinSubmitting) {
+    return;
+  }
   state.pinSubmitting = false;
   clearPinInputs();
 
-  const rawJson: unknown = await response.json().catch(() => null);
   const errorBody = parseErrorBody(rawJson);
 
   if (response.status === 403) {
     if (errorBody?.error_code === "CertificateFingerprintMismatch") {
-      enterMismatch(
-        getLocalizedErrorMessage(
-          "CertificateFingerprintMismatch",
-          "证书指纹与桌面端展示不一致，已禁用本页输入与上传。请关闭本页并回到电脑端核对地址与证书指纹，切勿输入 PIN。",
-        ),
-      );
+      enterMismatch();
       return;
     }
     setText(
@@ -1256,7 +1266,6 @@ async function submitPin(): Promise<void> {
         ? Math.max(0, Math.trunc(errorBody.remaining_attempts))
         : null;
     if (remaining !== null) {
-      setText("pin-attempts", `剩余可尝试次数：${remaining} 次`);
       setText("pin-status", `PIN 不正确，还可以尝试 ${remaining} 次。`);
     } else {
       setText("pin-status", getLocalizedErrorMessage("PinInvalidOrWrong", "PIN 不正确，请重新输入。"));
@@ -1310,16 +1319,15 @@ async function submitPin(): Promise<void> {
   // Never auto-upgrade unverified HTTPS solely from PIN success; respect server downgrade if false.
   if (!parsedSuccess.data.verified && state.verifyState === "verified") {
     state.verifyState = "unverified";
-    state.verifiedFirst16 = null;
-    state.verifiedLast16 = null;
     clearPersistedVerification();
   }
 
   setHidden("transient-banner", true);
   hideUploadErrorBanner();
-  setText("pin-attempts", "PIN 验证成功（一次性 PIN 已由桌面端换发）");
-  setText("pin-status", "已连接：本地桌面端即本次 Web 互传终点。");
+  setText("pin-status", "");
+  setText("upload-status", "PIN 已验证，电脑已换发新 PIN。");
   renderControls();
+  byIdInput("file")?.focus();
   connectSocket();
 }
 
@@ -1359,6 +1367,9 @@ function uploadSelectedFile(): void {
   ) {
     return;
   }
+  if (state.mode === "https" && !checkFingerprintInputs()) {
+    return;
+  }
   const file = state.selectedFile;
   if (file.size === 0) {
     showUploadErrorBanner("文件不可上传", "不能上传 0 字节空文件，请选择有效文件。");
@@ -1393,15 +1404,17 @@ function uploadSelectedFile(): void {
     setProgress(ratio, formatBytes(progressEvent.loaded), formatBytes(total), false);
   };
 
-  const finishXhr = (): void => {
-    if (state.activeXhr === xhr) {
-      state.activeXhr = null;
+  const finishXhr = (): boolean => {
+    if (state.activeXhr !== xhr) {
+      return false;
     }
+    state.activeXhr = null;
     renderControls();
+    return true;
   };
 
   xhr.onabort = () => {
-    finishXhr();
+    if (!finishXhr()) return;
     setProgress(0, "0 B", formatBytes(file.size), true);
     showUploadErrorBanner(
       "上传已取消，结果待确认",
@@ -1411,7 +1424,7 @@ function uploadSelectedFile(): void {
   };
 
   xhr.onerror = () => {
-    finishXhr();
+    if (!finishXhr()) return;
     setProgress(0, "0 B", formatBytes(file.size), true);
     showUploadErrorBanner(
       "连接中断，结果待确认",
@@ -1421,7 +1434,7 @@ function uploadSelectedFile(): void {
   };
 
   xhr.ontimeout = () => {
-    finishXhr();
+    if (!finishXhr()) return;
     setProgress(0, "0 B", formatBytes(file.size), true);
     showUploadErrorBanner(
       "上传超时，结果待确认",
@@ -1431,7 +1444,7 @@ function uploadSelectedFile(): void {
   };
 
   xhr.onload = () => {
-    finishXhr();
+    if (!finishXhr()) return;
     let parsedJson: unknown = null;
     try {
       parsedJson = xhr.responseText ? JSON.parse(xhr.responseText) : null;
@@ -1472,12 +1485,7 @@ function uploadSelectedFile(): void {
     }
 
     if (xhr.status === 403 && errBody?.error_code === "CertificateFingerprintMismatch") {
-      enterMismatch(
-        getLocalizedErrorMessage(
-          "CertificateFingerprintMismatch",
-          "证书指纹与桌面端展示不一致，已禁用本页输入与上传。请关闭本页并回电脑核对，切勿输入 PIN。",
-        ),
-      );
+      enterMismatch();
       return;
     }
 
@@ -1511,7 +1519,7 @@ function uploadSelectedFile(): void {
   try {
     xhr.send(file);
   } catch {
-    finishXhr();
+    if (!finishXhr()) return;
     showUploadErrorBanner(
       "发送失败，结果待确认",
       "浏览器无法读取或发送所选文件，未收到服务端终态回执；请在桌面端核查正式文件与 .part 临时文件。",
@@ -1526,7 +1534,10 @@ function handleCancelUpload(): void {
 }
 
 async function restoreSession(): Promise<void> {
-  if (state.mode === "preview") {
+  if (
+    state.mode === "preview" || state.verifyState === "mismatch" || state.restorePending ||
+    state.pinSubmitting || state.token !== null || state.serverStopping
+  ) {
     renderControls();
     return;
   }
@@ -1545,8 +1556,6 @@ async function restoreSession(): Promise<void> {
       savedLast === parts.last16
     ) {
       state.verifyState = "verified";
-      state.verifiedFirst16 = savedFirst;
-      state.verifiedLast16 = savedLast;
       const firstInput = byIdInput("fp-first");
       const lastInput = byIdInput("fp-last");
       if (firstInput) {
@@ -1560,35 +1569,36 @@ async function restoreSession(): Promise<void> {
     }
   }
 
-  if (isPinLocked()) {
-    stopLockTimer();
-    updateLockCountdown();
-    state.lockTimer = setInterval(updateLockCountdown, 1_000);
-    // Keep any stale token cleared while locked.
-    if (state.token) {
-      sessionStore.remove(TOKEN_KEY);
-      state.token = null;
-    }
-    renderControls();
+  if (state.lockedUntilMs !== null && isPinLocked()) {
+    clearSession("");
+    byId("pin-cells")?.classList.add("gy-pin-grid-error");
+    startLockCountdown(state.lockedUntilMs);
     return;
   }
 
-  if (!state.token) {
+  // Keep the cached credential out of the active upload path until /authorized succeeds.
+  const token = sessionStore.get(TOKEN_KEY);
+  if (!token) {
     renderControls();
     return;
   }
 
   state.restorePending = true;
+  setText("pin-status", "正在恢复连接…");
   renderControls();
   let response: Response;
   try {
     response = await fetch("/authorized", {
       method: "GET",
-      headers: { Authorization: `Bearer ${state.token}` },
+      headers: { Authorization: `Bearer ${token}` },
     });
   } catch {
+    if (!state.restorePending) {
+      return;
+    }
     // Transient network error: preserve sessionStorage token and allow retry.
     state.restorePending = false;
+    setText("pin-status", "");
     setText("transient-title", "暂时无法连接到桌面端");
     setText("transient-text", "网络抖动或桌面端暂未响应，已保留当前登录状态，请稍后重试。");
     setHidden("transient-banner", false);
@@ -1596,8 +1606,13 @@ async function restoreSession(): Promise<void> {
     return;
   }
 
+  if (!state.restorePending) {
+    return;
+  }
   state.restorePending = false;
+  setText("pin-status", "");
   if (response.status === 204) {
+    state.token = token;
     setHidden("transient-banner", true);
     renderControls();
     connectSocket();
@@ -1730,6 +1745,13 @@ function bindPinInputs(): void {
 }
 
 function bindEvents(): void {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.lockedUntilMs !== null) {
+      updateLockCountdown();
+    }
+  });
+  byIdInput("fp-first")?.addEventListener("input", invalidateVerification);
+  byIdInput("fp-last")?.addEventListener("input", invalidateVerification);
   byIdButton("verify-btn")?.addEventListener("click", handleVerifyFingerprint);
   byIdButton("verify-clear-btn")?.addEventListener("click", handleResetVerification);
   byIdButton("copy-fp-btn")?.addEventListener("click", () => {
@@ -1743,6 +1765,7 @@ function bindEvents(): void {
   byIdButton("logout-btn")?.addEventListener("click", () => {
     clearSession("已退出本页会话。如需重新上传，请在桌面端查看新 PIN。");
     handleSelectedFile(null);
+    byIdInput("pin-0")?.focus();
   });
   byIdButton("retry-restore-btn")?.addEventListener("click", () => {
     void restoreSession();
@@ -1784,6 +1807,8 @@ function init(): void {
   renderFingerprintGrid();
 
   if (state.mode === "http_compat") {
+    setHidden("pin-step", true);
+    setText("pin-title", "输入明文 HTTP 专用的 6 位 PIN");
     showCompatBanner(location.port || null, state.compatExpiresAtMs);
   } else {
     hideCompatBanner();

@@ -438,8 +438,8 @@ fn main() -> ExitCode {
     let dmabuf_disabled = is_dmabuf_disabled();
     let initial_material = default_material(dmabuf_disabled);
     let app_data_dir = resolve_app_data_dir();
-    let receive_dir = resolve_receive_dir(&app_data_dir);
-    let device_name = resolve_device_name();
+    let (receive_dir, receive_dir_overridden) = resolve_receive_dir(&app_data_dir);
+    let (device_name, device_name_overridden) = resolve_device_name();
     let lan_candidates = detect_lan_candidates();
     let lan_addrs = detect_lan_addrs();
     if lan_addrs.iter().all(std::net::IpAddr::is_loopback) {
@@ -467,8 +467,6 @@ fn main() -> ExitCode {
         .ok()
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
 
-    let _ = std::fs::create_dir_all(&receive_dir);
-
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("gy-core-rt")
@@ -480,7 +478,7 @@ fn main() -> ExitCode {
 
     let core_config = CoreConfig {
         app_data_dir: app_data_dir.clone(),
-        device_name: device_name.clone(),
+        device_name,
         listen: ListenConfig {
             preferred_port: listen_port,
         },
@@ -491,13 +489,15 @@ fn main() -> ExitCode {
         announced_addrs: lan_addrs,
         relay_host_enabled: false,
         params: Default::default(),
-        receive_dir: Some(receive_dir.clone()),
+        receive_dir: Some(receive_dir),
         auto_accept_incoming: false,
         web_portal: None,
         outbound_tap: None,
     };
 
     let desktop_options = DesktopStartOptions {
+        receive_dir_overridden,
+        device_name_overridden,
         persist_listen_port: true,
         persist_portal_preferences: true,
         portal_port_override,
@@ -559,8 +559,6 @@ fn main() -> ExitCode {
         shutdown_started: Arc::new(AtomicBool::new(false)),
         dmabuf_disabled,
         default_material: initial_material,
-        receive_dir: receive_dir.to_string_lossy().into_owned(),
-        device_name,
         lan_candidates,
         portal_disabled_by_env: disable_portal,
         portal_port_override,
@@ -655,7 +653,7 @@ fn main() -> ExitCode {
                                 .on_offer(session_id.clone());
                             sync_tray_pending(&tray_for_events, count);
                             if is_main_window_hidden(&events_app) {
-                                let privacy = core_for_events.notification_privacy().await;
+                                let privacy = core_for_events.notification_privacy();
                                 let (title, body) = format_notification(
                                     privacy,
                                     NotificationKind::TransferOffer {
@@ -680,7 +678,7 @@ fn main() -> ExitCode {
                                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                                 .on_chat_hidden();
                             sync_tray_pending(&tray_for_events, total_count);
-                            let privacy = core_for_events.notification_privacy().await;
+                            let privacy = core_for_events.notification_privacy();
                             let (title, body) = format_notification(
                                 privacy,
                                 NotificationKind::ChatMessage { unread_count },

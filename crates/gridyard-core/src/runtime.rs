@@ -10,16 +10,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gridyard_net::NetNode;
 use gridyard_net::api::{
-    ConnectionInfo, NetCommand, NetEvent, NetHandle, PeerTarget, TransferSource, TrustGate,
+    ConnectionInfo, NetCommand, NetEvent, NetHandle, PeerTarget, RelayHostInfo, TransferSource,
+    TrustGate,
 };
 use gridyard_net::config::NetConfig;
 use gridyard_proto::control::LinkTier;
 use gridyard_proto::error_code::ErrorCode;
 use gridyard_proto::json_scalar::{Hex64, SessionId};
 use gridyard_proto::state_machine::TransferState;
-use gridyard_storage::{OpenReport, SessionDirection, Storage, StorageError};
+use gridyard_storage::{
+    NotificationPrivacy, OpenReport, PreferenceKey, PreferenceValue, SessionDirection, Storage,
+    StorageError,
+};
 use gridyard_web_portal::{
-    Portal, PortalConfig, PortalError, PortalEvent, PortalHandle, start_portal,
+    Portal, PortalConfig, PortalError, PortalEvent, PortalHandle, PortalInfo, start_portal,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -35,10 +39,15 @@ use crate::{
 
 mod dispatch;
 mod wave2_handlers;
+use wave2_handlers::{PortalChange, StopIntent};
 
 /// Desktop-shell startup options for B7/B13 persisted preferences without altering `CoreConfig`.
 #[derive(Debug, Clone, Default)]
 pub struct DesktopStartOptions {
+    /// An explicit GY_RECEIVE_DIR has precedence over the saved directory.
+    pub receive_dir_overridden: bool,
+    /// An explicit GY_DEVICE_NAME has precedence over the saved name.
+    pub device_name_overridden: bool,
     /// Persist OS-assigned/fallback `listen_port` into `app_preferences.listen_port`.
     pub persist_listen_port: bool,
     /// Read `web_portal_enabled` (default `false`) and `web_portal_port` (default `8443`) on start.
@@ -54,6 +63,8 @@ pub struct DesktopStartOptions {
 /// Core command/event channel capacity; sends wait rather than dropping commands or events.
 pub const CORE_CHANNEL_CAPACITY: usize = 256;
 
+type HostState = (String, Option<PathBuf>);
+
 /// Non-IPC host-only queries routed through the Core actor (never enter `CoreCommand` / DTOs).
 enum HostQuery {
     ResolveSavedItem {
@@ -61,8 +72,8 @@ enum HostQuery {
         item_index: u32,
         reply: oneshot::Sender<Result<PathBuf, CoreError>>,
     },
-    NotificationPrivacy {
-        reply: oneshot::Sender<gridyard_storage::NotificationPrivacy>,
+    RefreshState {
+        reply: oneshot::Sender<Result<HostState, CoreError>>,
     },
 }
 
@@ -108,6 +119,7 @@ impl CoreRequest {
 pub struct CoreHandle {
     commands: mpsc::Sender<CoreRequest>,
     compat_publish_mode: Arc<AtomicBool>,
+    show_sender_and_count: Arc<AtomicBool>,
     portal_handle_slot: Arc<tokio::sync::RwLock<Option<PortalHandle>>>,
     live_receive_dir: Arc<tokio::sync::RwLock<Option<PathBuf>>>,
 }
@@ -218,25 +230,33 @@ impl CoreHandle {
         Ok(canonical)
     }
 
-    /// Non-IPC B15 helper: read `notification_privacy` with fail-safe fallback to `HideContent`.
-    pub async fn notification_privacy(&self) -> gridyard_storage::NotificationPrivacy {
+    /// Non-IPC snapshot requested *after* the host subscribes to events.
+    /// Re-publish live startup, discovery, listener and connection status, never old trust or invitations.
+    pub async fn refresh_host_state(&self) -> Result<(String, Option<PathBuf>), CoreError> {
         let (reply, _ack) = oneshot::channel();
         let (q_tx, q_rx) = oneshot::channel();
-        if self
-            .commands
+        self.commands
             .send(CoreRequest {
                 command: CoreCommand::GetPreferences,
                 reply,
                 summary_reply: None,
-                host_query: Some(HostQuery::NotificationPrivacy { reply: q_tx }),
+                host_query: Some(HostQuery::RefreshState { reply: q_tx }),
             })
             .await
-            .is_err()
-        {
-            return gridyard_storage::NotificationPrivacy::HideContent;
+            .map_err(|_| CoreError::new(ErrorCode::IoError, "core command channel is closed"))?;
+        q_rx.await.map_err(|_| {
+            CoreError::new(ErrorCode::IoError, "host snapshot acknowledgement dropped")
+        })?
+    }
+
+    /// B15: the event consumer must never wait for the producer to run another command.
+    #[must_use]
+    pub fn notification_privacy(&self) -> NotificationPrivacy {
+        if !self.commands.is_closed() && self.show_sender_and_count.load(Ordering::Acquire) {
+            NotificationPrivacy::ShowSenderAndCount
+        } else {
+            NotificationPrivacy::HideContent
         }
-        q_rx.await
-            .unwrap_or(gridyard_storage::NotificationPrivacy::HideContent)
     }
 }
 
@@ -247,17 +267,23 @@ impl CoreHandle {
 pub struct CoreRuntime {
     pub(super) storage: Option<Storage>,
     open_report: OpenReport,
+    history_warning_sent: bool,
+    desktop: bool,
     pub(super) net: Option<NetNode>,
     pub(super) net_handle: NetHandle,
     net_events: mpsc::Receiver<NetEvent>,
     pairing: PairingActor,
     last_reported_tiers: HashMap<Hex64, LinkTier>,
+    // Public address and ticket-time reference only. The listener has no ticket TTL.
+    relay_host: Option<RelayHostInfo>,
+    relay_change_pending: bool,
     disco_inquiry_port: u16,
     known_target_hints: HashMap<Hex64, (Vec<String>, u16)>,
     ledger: TransferLedger,
     receive_dir: Option<PathBuf>,
     device_name: String,
     compat_publish_mode: Arc<AtomicBool>,
+    show_sender_and_count: Arc<AtomicBool>,
     auto_accept_incoming: bool,
     incoming_decisions: HashMap<SessionId, oneshot::Sender<gridyard_net::TransferDecision>>,
     outgoing_sources: HashMap<SessionId, (PeerTarget, Vec<TransferSource>)>,
@@ -281,7 +307,7 @@ impl CoreRuntime {
     pub async fn start(
         config: CoreConfig,
     ) -> Result<(Self, CoreHandle, mpsc::Receiver<CoreEvent>), CoreError> {
-        Self::start_inner(config, DesktopStartOptions::default()).await
+        Self::start_inner(config, DesktopStartOptions::default(), false).await
     }
 
     /// Start Core with persistent `app_preferences.listen_port` binding/fallback/write-back
@@ -296,6 +322,7 @@ impl CoreRuntime {
                 persist_listen_port: true,
                 ..DesktopStartOptions::default()
             },
+            false,
         )
         .await
     }
@@ -306,12 +333,13 @@ impl CoreRuntime {
         config: CoreConfig,
         options: DesktopStartOptions,
     ) -> Result<(Self, CoreHandle, mpsc::Receiver<CoreEvent>), CoreError> {
-        Self::start_inner(config, options).await
+        Self::start_inner(config, options, true).await
     }
 
     async fn start_inner(
-        config: CoreConfig,
+        mut config: CoreConfig,
         options: DesktopStartOptions,
+        desktop: bool,
     ) -> Result<(Self, CoreHandle, mpsc::Receiver<CoreEvent>), CoreError> {
         let persist_listen_port = options.persist_listen_port;
         if config.web_portal.is_some() && config.receive_dir.is_none() {
@@ -331,6 +359,21 @@ impl CoreRuntime {
                 .await
                 .map_err(|_| CoreError::new(ErrorCode::IoError, "storage startup task failed"))?
                 .map_err(storage_error)?;
+
+        let resume_limits = if desktop {
+            Some(restore_desktop_preferences(&mut config, &options, storage.history()).await)
+        } else {
+            None
+        };
+        let show_sender_and_count = Arc::new(AtomicBool::new(matches!(
+            storage
+                .history()
+                .get_preference(PreferenceKey::NotificationPrivacy)
+                .await,
+            Ok(Some(PreferenceValue::NotificationPrivacy(
+                NotificationPrivacy::ShowSenderAndCount
+            )))
+        )));
 
         let saved_listen_port = if persist_listen_port
             && config.listen.preferred_port == 0
@@ -363,14 +406,18 @@ impl CoreRuntime {
             params: config.params,
             outbound_tap: config.outbound_tap.clone(),
         };
-        let started_net = match NetNode::start(net_config.clone()).await {
+        let start_net = async |config| match resume_limits {
+            Some((quota, ttl_ms)) => NetNode::start_with_resume_limits(config, quota, ttl_ms).await,
+            None => NetNode::start(config).await,
+        };
+        let started_net = match start_net(net_config.clone()).await {
             Ok(started) => Ok(started),
             Err(error)
                 if saved_listen_port.is_some() && error.detail == "listen_candidates_exhausted" =>
             {
                 let mut fallback = net_config;
                 fallback.listen = gridyard_net::config::ListenConfig { preferred_port: 0 };
-                NetNode::start(fallback).await
+                start_net(fallback).await
             }
             Err(error) => Err(error),
         };
@@ -485,35 +532,15 @@ impl CoreRuntime {
             None
         };
 
-        let trust_store_state = match &open_report.trust {
-            gridyard_storage::TrustStatus::Healthy => "healthy",
-            gridyard_storage::TrustStatus::StoreCorruptOrUnreadable { .. } => {
-                "corrupt_or_unreadable"
-            }
-        };
-        let device_id = net.peer_id().to_string();
-        let listen_port = net.local_addr().port();
-        let receive_dir_set = config.receive_dir.is_some();
-        let history_available = open_report.history.is_available();
-        let _ = events
-            .send(CoreEvent::Started {
-                device_id,
-                listen_port,
-                history_available,
-                trust_store_state: trust_store_state.to_owned(),
-                receive_dir_set,
-            })
-            .await;
+        let [started, discovery] = host_events(
+            &net,
+            matches!(open_report.trust, gridyard_storage::TrustStatus::Healthy),
+            !open_report.history.is_read_only(),
+            config.receive_dir.is_some(),
+        );
+        let _ = events.send(started).await;
         if config.disco_bind.is_some() {
-            let disco_addr = net.disco_local_addr();
-            let _ = events
-                .send(CoreEvent::DiscoveryStateChanged {
-                    listening: disco_addr.is_some(),
-                    port_is_default: disco_addr.is_some_and(|addr| {
-                        addr.port() == gridyard_net::config::DEFAULT_DISCO_PORT
-                    }),
-                })
-                .await;
+            let _ = events.send(discovery).await;
         }
         if open_report.compat_journal_scan_failed {
             let _ = events
@@ -548,17 +575,22 @@ impl CoreRuntime {
             Self {
                 storage: Some(storage),
                 open_report,
+                history_warning_sent: false,
+                desktop,
                 net: Some(net),
                 net_handle,
                 net_events,
                 pairing,
                 last_reported_tiers: HashMap::new(),
+                relay_host: None,
+                relay_change_pending: false,
                 disco_inquiry_port,
                 known_target_hints: HashMap::new(),
                 ledger: TransferLedger::new(),
                 receive_dir: config.receive_dir,
                 device_name: config.device_name,
                 compat_publish_mode: Arc::clone(&compat_publish_mode),
+                show_sender_and_count: Arc::clone(&show_sender_and_count),
                 auto_accept_incoming: config.auto_accept_incoming,
                 incoming_decisions: HashMap::new(),
                 outgoing_sources: HashMap::new(),
@@ -579,12 +611,42 @@ impl CoreRuntime {
             },
             CoreHandle {
                 commands: command_tx,
+                show_sender_and_count,
                 compat_publish_mode,
                 portal_handle_slot,
                 live_receive_dir,
             },
             event_rx,
         ))
+    }
+
+    async fn refresh_host_state(&mut self) -> Result<HostState, CoreError> {
+        let net = self
+            .net
+            .as_ref()
+            .ok_or_else(|| CoreError::new(ErrorCode::IoError, "network is shut down"))?;
+        let storage = self.storage_ref()?;
+        let trust_healthy = storage.trust().inspect().await.is_ok();
+        for event in host_events(
+            net,
+            trust_healthy,
+            !self.history_warning_sent && history_writable(storage.history()),
+            self.receive_dir.is_some(),
+        ) {
+            self.publish_event(event).await?;
+        }
+        self.publish_relay_state().await?;
+        self.publish_peer_connections(true).await?;
+        Ok((self.device_name.clone(), self.receive_dir.clone()))
+    }
+
+    async fn publish_relay_state(&self) -> Result<(), CoreError> {
+        self.publish_event(CoreEvent::RelayHostChanged {
+            listening: self.relay_host.is_some(),
+            address: self.relay_host.as_ref().map(|info| info.addr.to_string()),
+            expires_at_ms: self.relay_host.as_ref().map(|info| info.expires_at_ms),
+        })
+        .await
     }
 
     /// Receive the next core command request; the caller must invoke `CoreRequest::reply`.
@@ -663,16 +725,14 @@ impl CoreRuntime {
             ));
         };
         match action {
-            crate::WebPortalAction::Start { port } => return self.start_portal_inner(port).await,
-            crate::WebPortalAction::Stop => return self.stop_portal_inner().await,
+            crate::WebPortalAction::Start { port } => {
+                return self.change_portal(PortalChange::Start(port)).await;
+            }
+            crate::WebPortalAction::Stop => {
+                return self.stop_portal_inner(StopIntent::Explicit).await;
+            }
             crate::WebPortalAction::ChangePort { port } => {
-                if let Some(portal) = self.portal_handle() {
-                    let _ = portal.change_port(port).await.map_err(portal_error)?;
-                }
-                let _ = self
-                    .persist_preference(gridyard_storage::PreferenceValue::WebPortalPort(port))
-                    .await;
-                return Ok(());
+                return self.change_portal(PortalChange::Port(port)).await;
             }
             other => {
                 let portal = self.portal_handle().ok_or_else(|| {
@@ -801,6 +861,12 @@ impl CoreRuntime {
     pub async fn handle_portal_event(&mut self, event: PortalEvent) -> Result<(), CoreError> {
         match event {
             PortalEvent::Started { info } | PortalEvent::ControlApplied { info } => {
+                // A rebind and its rollback may both be queued. Never advertise the discarded port.
+                if let Some(portal) = self.portal_handle()
+                    && !matches!(portal.info().await, Ok(live) if live.port == info.port)
+                {
+                    return Ok(());
+                }
                 self.publish_event(CoreEvent::WebPortalStarted {
                     urls: info.urls,
                     fingerprint_hex: info.fingerprint_hex,
@@ -959,6 +1025,7 @@ impl CoreRuntime {
         let net_events = &mut self.net_events;
         let mut connected = HashMap::new();
         let mut candidates = Vec::new();
+        let mut first_error = None;
         for target in targets {
             match pairing
                 .connect_target_for_transfer(target.clone(), trust, net, events, net_events)
@@ -988,10 +1055,11 @@ impl CoreRuntime {
                     // Offline candidates are excluded before session allocation and history.
                 }
                 Err(error) => {
+                    first_error.get_or_insert(error.code.clone());
                     events
                         .send(CoreEvent::Error {
                             code: error.code.code().to_owned(),
-                            detail: "a selected transfer target could not be authorized".to_owned(),
+                            detail: "a selected transfer target was unavailable".to_owned(),
                             session_id: None,
                         })
                         .await
@@ -1011,7 +1079,7 @@ impl CoreRuntime {
             Ok(bytes)
         })
         .map_err(|detail| CoreError::new(ErrorCode::IoError, detail))?;
-        start_fanout_sessions(
+        let dispatch = start_fanout_sessions(
             self.net_handle.command_tx(),
             &self.events,
             &mut self.ledger,
@@ -1020,9 +1088,13 @@ impl CoreRuntime {
             &sources,
             now_ms(),
         )
-        .await?;
+        .await;
+        // Once Net has started any target, a later event-channel failure must not make
+        // the caller retry the whole batch. Keep its resume sources in the ledger.
+        let mut started = false;
         for session in sessions {
             if self.ledger.get(&session.session_id).is_some() {
+                started = true;
                 self.outgoing_sources.insert(
                     session.session_id,
                     (
@@ -1036,7 +1108,14 @@ impl CoreRuntime {
                 );
             }
         }
-        Ok(())
+        if started {
+            Ok(())
+        } else {
+            dispatch.map_err(|err| match first_error {
+                Some(code) => CoreError::new(code, "no selected transfer target started"),
+                None => err,
+            })
+        }
     }
 
     /// Dispatch one pairing-related Core command through the serialized pairing state machine.
@@ -1303,6 +1382,82 @@ fn is_safe_portal_file_name(file_name: &str) -> bool {
             .any(|character| character == '/' || character == '\\' || character.is_control())
 }
 
+fn host_events(
+    net: &NetNode,
+    trust_healthy: bool,
+    history_available: bool,
+    receive_dir_set: bool,
+) -> [CoreEvent; 2] {
+    let disco = net.disco_local_addr();
+    [
+        CoreEvent::Started {
+            device_id: net.peer_id().to_string(),
+            listen_port: net.local_addr().port(),
+            history_available,
+            trust_store_state: if trust_healthy {
+                "healthy"
+            } else {
+                "corrupt_or_unreadable"
+            }
+            .to_owned(),
+            receive_dir_set,
+        },
+        CoreEvent::DiscoveryStateChanged {
+            listening: disco.is_some(),
+            port_is_default: disco
+                .is_some_and(|addr| addr.port() == gridyard_net::config::DEFAULT_DISCO_PORT),
+        },
+    ]
+}
+
+fn history_writable(history: &gridyard_storage::HistoryHandle) -> bool {
+    history.is_available() && !history.is_read_only()
+}
+
+/// Only desktop startup opts in. A missing or invalid saved directory is never re-created.
+async fn restore_desktop_preferences(
+    config: &mut CoreConfig,
+    options: &DesktopStartOptions,
+    history: &gridyard_storage::HistoryHandle,
+) -> (u64, u64) {
+    let mut quota = gridyard_storage::DEFAULT_RESUME_QUOTA_BYTES;
+    let mut hours = gridyard_storage::DEFAULT_RESUME_TTL_HOURS;
+    if !options.device_name_overridden
+        && let Ok(Some(PreferenceValue::DeviceName(name))) =
+            history.get_preference(PreferenceKey::DeviceName).await
+    {
+        config.device_name = name;
+    }
+    if let Ok(Some(PreferenceValue::ResumeQuotaBytes(saved))) = history
+        .get_preference(PreferenceKey::ResumeQuotaBytes)
+        .await
+    {
+        quota = saved;
+    }
+    if let Ok(Some(PreferenceValue::ResumeTtlHours(saved))) =
+        history.get_preference(PreferenceKey::ResumeTtlHours).await
+    {
+        hours = saved;
+    }
+
+    if !options.receive_dir_overridden
+        && let Ok(Some(PreferenceValue::ReceiveDir(path))) =
+            history.get_preference(PreferenceKey::ReceiveDir).await
+        && dispatch::validate_receive_dir(std::path::Path::new(&path))
+            .await
+            .is_ok()
+    {
+        config.receive_dir = Some(PathBuf::from(path));
+    } else if let Some(fallback) = &config.receive_dir
+        && (!crate::dto::is_safe_absolute_source(fallback)
+            || tokio::fs::create_dir_all(fallback).await.is_err()
+            || dispatch::validate_receive_dir(fallback).await.is_err())
+    {
+        config.receive_dir = None;
+    }
+    (quota, u64::from(hours) * 3_600_000)
+}
+
 fn is_sha256_hex(digest: &str) -> bool {
     digest.len() == 64
         && digest
@@ -1337,6 +1492,49 @@ async fn transfer_sources(paths: &[String]) -> Result<Vec<TransferSource>, CoreE
     Ok(sources)
 }
 
+async fn start_fanout_target<'a>(
+    net: &mpsc::Sender<NetCommand>,
+    session: &FanoutSession,
+    connected: &'a HashMap<Hex64, ConnectionInfo>,
+    sources: &[TransferSource],
+) -> Result<(&'a ConnectionInfo, gridyard_net::api::TransferStart), ErrorCode> {
+    let info = connected
+        .get(&session.target.peer_id)
+        .ok_or(ErrorCode::NoReachablePath)?;
+    match info.trust {
+        TrustGate::TrustedMatch => {}
+        TrustGate::NotPaired { .. } => return Err(ErrorCode::TrustRequired),
+        TrustGate::TrustedMismatch => return Err(ErrorCode::TrustMismatch),
+        TrustGate::StoreCorrupt => return Err(ErrorCode::TrustPinsCorrupted),
+    }
+    let target = PeerTarget {
+        peer_id: session.target.peer_id,
+        addrs: session.target.addresses.clone(),
+        relay: None,
+    };
+    let (reply, response) = oneshot::channel();
+    net.send(NetCommand::SendTransferWithSession {
+        target,
+        session_id: session.session_id,
+        sources: sources.to_vec(),
+        reply,
+    })
+    .await
+    .map_err(|_| ErrorCode::IoError)?;
+    let start = response
+        .await
+        .map_err(|_| ErrorCode::IoError)?
+        .map_err(|err| err.code)?;
+    if start.session_id != session.session_id
+        || start.transfer_generation != 1
+        || start.request.session_id != session.session_id
+        || start.request.transfer_generation != 1
+    {
+        return Err(ErrorCode::ProtocolViolation);
+    }
+    Ok((info, start))
+}
+
 async fn start_fanout_sessions(
     net: &mpsc::Sender<NetCommand>,
     events: &mpsc::Sender<CoreEvent>,
@@ -1346,59 +1544,18 @@ async fn start_fanout_sessions(
     sources: &[TransferSource],
     created_at_ms: u64,
 ) -> Result<(), CoreError> {
+    let mut first_error = None;
+    let mut started = false;
     for session in sessions {
-        let Some(info) = connected.get(&session.target.peer_id) else {
-            report_start_error(events, ErrorCode::NoReachablePath, Some(session.session_id))
-                .await?;
-            continue;
-        };
-        if info.trust != TrustGate::TrustedMatch {
-            report_start_error(events, ErrorCode::TrustRequired, Some(session.session_id)).await?;
-            continue;
-        }
-        let target = PeerTarget {
-            peer_id: session.target.peer_id,
-            addrs: session.target.addresses.clone(),
-            relay: None,
-        };
-        let (reply, response) = oneshot::channel();
-        if net
-            .send(NetCommand::SendTransferWithSession {
-                target,
-                session_id: session.session_id,
-                sources: sources.to_vec(),
-                reply,
-            })
-            .await
-            .is_err()
-        {
-            report_start_error(events, ErrorCode::IoError, Some(session.session_id)).await?;
-            continue;
-        }
-        let start = match response.await {
-            Ok(Ok(start)) => start,
-            Ok(Err(error)) => {
-                report_start_error(events, error.code, Some(session.session_id)).await?;
-                continue;
-            }
-            Err(_) => {
-                report_start_error(events, ErrorCode::IoError, Some(session.session_id)).await?;
+        let (info, start) = match start_fanout_target(net, session, connected, sources).await {
+            Ok(started) => started,
+            Err(code) => {
+                first_error.get_or_insert(code.clone());
+                report_start_error(events, code, Some(session.session_id)).await?;
                 continue;
             }
         };
-        if start.session_id != session.session_id
-            || start.transfer_generation != 1
-            || start.request.session_id != session.session_id
-            || start.request.transfer_generation != 1
-        {
-            report_start_error(
-                events,
-                ErrorCode::ProtocolViolation,
-                Some(session.session_id),
-            )
-            .await?;
-            continue;
-        }
+        started = true;
         ledger.register_outgoing(
             session.session_id,
             info.peer_id,
@@ -1433,6 +1590,12 @@ async fn start_fanout_sessions(
             .send(event)
             .await
             .map_err(|_| CoreError::new(ErrorCode::IoError, "core event channel is closed"))?;
+    }
+    if !started {
+        return Err(CoreError::new(
+            first_error.unwrap_or(ErrorCode::NoReachablePath),
+            "no selected transfer target started",
+        ));
     }
     Ok(())
 }
@@ -1762,6 +1925,158 @@ mod tests {
         });
         assert_eq!(run_result.unwrap().orphan_tasks, 0);
         assert!(handle.command(CoreCommand::RepairTrustStore).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn t026_desktop_boot_restores_validated_preferences_and_respects_overrides()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = TestDirectory::new("boot-prefs");
+        let app = directory.path().join("app");
+        let saved = directory.path().join("chosen");
+        let default = directory.path().join("default");
+        fs::create_dir_all(&saved)?;
+        let make_config = || config(app.clone(), default.clone());
+        let options = DesktopStartOptions::default();
+        let (mut runtime, handle, mut events) =
+            CoreRuntime::start_desktop(make_config(), options.clone()).await?;
+        runtime
+            .handle_command(CoreCommand::SetReceiveDir {
+                path: saved.to_string_lossy().into_owned(),
+            })
+            .await?;
+        assert_eq!(
+            handle.notification_privacy(),
+            NotificationPrivacy::HideContent
+        );
+        for value in [
+            PreferenceValue::DeviceName("校内设备".to_owned()),
+            PreferenceValue::ResumeQuotaBytes(987_654),
+            PreferenceValue::ResumeTtlHours(73),
+            PreferenceValue::NotificationPrivacy(NotificationPrivacy::ShowSenderAndCount),
+        ] {
+            runtime
+                .handle_command(CoreCommand::SetPreference {
+                    key: value.key().as_str().to_owned(),
+                    value: value.to_json(),
+                })
+                .await?;
+        }
+        // No Core actor is consuming commands, and the event channel has no capacity left.
+        while runtime.events.capacity() > 0 {
+            runtime.publish_event(CoreEvent::WebPortalStopped).await?;
+        }
+        assert_eq!(
+            handle.notification_privacy(),
+            NotificationPrivacy::ShowSenderAndCount
+        );
+        while events.try_recv().is_ok() {}
+        runtime.shutdown().await?;
+        assert_eq!(
+            handle.notification_privacy(),
+            NotificationPrivacy::HideContent
+        );
+
+        let (mut runtime, handle, mut events) =
+            CoreRuntime::start_desktop(make_config(), options.clone()).await?;
+        assert_eq!(handle.receive_dir().await.as_ref(), Some(&saved));
+        assert_eq!(
+            handle.notification_privacy(),
+            NotificationPrivacy::ShowSenderAndCount
+        );
+        let limits = restore_desktop_preferences(
+            &mut make_config(),
+            &options,
+            runtime.storage_ref()?.history(),
+        )
+        .await;
+        assert_eq!(limits, (987_654, 73 * 3_600_000));
+        let _ = events.try_recv()?;
+        runtime.handle_command(CoreCommand::GetPreferences).await?;
+        assert!(
+            matches!(events.try_recv()?, CoreEvent::PreferencesSnapshot {values}
+            if values["receive_dir"] == saved.to_string_lossy().as_ref() && values["device_name"] == "校内设备")
+        );
+        runtime.shutdown().await?;
+
+        let overrides = DesktopStartOptions {
+            receive_dir_overridden: true,
+            device_name_overridden: true,
+            ..DesktopStartOptions::default()
+        };
+        let (mut runtime, handle, mut events) =
+            CoreRuntime::start_desktop(make_config(), overrides).await?;
+        assert_eq!(handle.receive_dir().await.as_ref(), Some(&default));
+        let _ = events.try_recv()?;
+        runtime.handle_command(CoreCommand::GetPreferences).await?;
+        assert!(
+            matches!(events.try_recv()?, CoreEvent::PreferencesSnapshot {values}
+            if values["receive_dir"] == default.to_string_lossy().as_ref() && values["device_name"] == "runtime-test")
+        );
+        runtime.shutdown().await?;
+
+        let (runtime, handle, _) = CoreRuntime::start(make_config()).await?;
+        assert_eq!(handle.receive_dir().await.as_ref(), Some(&default));
+        assert_eq!(runtime.device_name, "runtime-test");
+        runtime.shutdown().await?;
+
+        fs::rename(&saved, directory.path().join("moved"))?;
+        let (runtime, handle, _) = CoreRuntime::start_desktop(make_config(), options).await?;
+        assert_eq!(handle.receive_dir().await.as_ref(), Some(&default));
+        assert!(!saved.exists());
+        runtime.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn t026_late_subscriber_gets_live_trust_and_discovery_after_repair()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = TestDirectory::new("live-host");
+        let app = directory.path().join("app");
+        let dest = directory.path().join("recv");
+        fs::create_dir_all(&app)?;
+        fs::write(app.join("trust_pins.json"), b"invalid")?;
+        let mut cfg = config(app, dest.clone());
+        cfg.disco_bind = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        let (runtime, handle, mut events) =
+            CoreRuntime::start_desktop(cfg, DesktopStartOptions::default()).await?;
+        let CoreEvent::Started {
+            device_id,
+            listen_port,
+            trust_store_state,
+            ..
+        } = events.try_recv()?
+        else {
+            return Err("missing startup event".into());
+        };
+        assert_eq!(trust_store_state, "corrupt_or_unreadable");
+        let discovery = events.try_recv()?;
+        assert!(matches!(
+            discovery,
+            CoreEvent::DiscoveryStateChanged {
+                listening: true,
+                ..
+            }
+        ));
+        let actor = tokio::spawn(runtime.run());
+        handle.command(CoreCommand::RepairTrustStore).await?;
+        let (name, dir) = handle.refresh_host_state().await?;
+        assert_eq!(name, "runtime-test");
+        assert_eq!(dir.as_ref(), Some(&dest));
+        assert_eq!(
+            events.try_recv()?,
+            CoreEvent::Started {
+                device_id,
+                listen_port,
+                trust_store_state: "healthy".to_owned(),
+                history_available: true,
+                receive_dir_set: true,
+            }
+        );
+        assert_eq!(events.try_recv()?, discovery);
+        handle.command(CoreCommand::Shutdown).await?;
+        assert_eq!(actor.await??.orphan_tasks, 0);
+        assert!(handle.refresh_host_state().await.is_err());
+        Ok(())
     }
 
     #[tokio::test]
@@ -2330,7 +2645,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fanout_command_skips_offline_target_without_history() {
+    async fn fanout_command_reports_all_offline_without_history() {
         let directory = TestDirectory::new("offline-fanout");
         let app_data = directory.path().join("app");
         let receive = directory.path().join("receive");
@@ -2361,10 +2676,11 @@ mod tests {
             .process_next_transfer_command()
             .await
             .expect("receive broadcast command");
-        command
-            .await
-            .expect("command task")
-            .expect("offline skip is not a command error");
+        let result = command.await;
+        assert!(
+            matches!(&result, Ok(Err(error)) if matches!(error.code, ErrorCode::IoError | ErrorCode::NoReachablePath)),
+            "{result:?}"
+        );
         assert!(runtime.ledger.active().is_empty());
         assert_eq!(
             runtime
@@ -2378,6 +2694,40 @@ mod tests {
             0
         );
         runtime.shutdown().await.expect("runtime shutdown");
+    }
+
+    #[tokio::test]
+    async fn fanout_no_authorized_targets_preserves_first_failure() {
+        let peer = target(7);
+        let mut info = connection(&peer);
+        info.trust = TrustGate::TrustedMismatch;
+        let connected = HashMap::from([(peer.peer_id, info)]);
+        let sessions = [
+            FanoutSession {
+                target: peer,
+                session_id: SessionId::from_bytes([7; 16]),
+            },
+            FanoutSession {
+                target: target(8),
+                session_id: SessionId::from_bytes([8; 16]),
+            },
+        ];
+        let (net_tx, mut net_rx) = mpsc::channel(1);
+        let (event_tx, _events) = mpsc::channel(2);
+        let mut ledger = TransferLedger::new();
+        let result = start_fanout_sessions(
+            &net_tx,
+            &event_tx,
+            &mut ledger,
+            &sessions,
+            &connected,
+            &[],
+            123,
+        )
+        .await;
+        assert!(matches!(result, Err(err) if err.code == ErrorCode::TrustMismatch));
+        assert!(net_rx.try_recv().is_err());
+        assert!(ledger.active().is_empty());
     }
 
     #[tokio::test]
@@ -2456,6 +2806,80 @@ mod tests {
                 ..
             }) if session_id == accepted_id.to_hex_string()
         ));
+    }
+
+    #[tokio::test]
+    async fn t026_reconnect_replays_live_peer_tiers_only() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let directory = TestDirectory::new("reconnect-live-peers");
+        let receive = directory.path().join("receive");
+        fs::create_dir_all(&receive)?;
+        let (mut runtime, handle, mut events) =
+            CoreRuntime::start(config(directory.path().join("app"), receive)).await?;
+        let _ = events.try_recv()?;
+        let mut relay = connection(&target(7));
+        relay.path_tier = LinkTier::Tier2PeerRelay;
+        let direct = connection(&target(8));
+        runtime.pairing.record_connection(relay.clone());
+        runtime.pairing.record_connection(direct.clone());
+        runtime.sync_peer_connection_events().await?;
+        let relay_event = events.try_recv()?;
+        let direct_event = events.try_recv()?;
+        assert!(matches!(&relay_event, CoreEvent::PeerConnectionChanged {
+            connected: true, path_tier: Some(tier), ..
+        } if tier == "Tier2PeerRelay"));
+        assert!(matches!(&direct_event, CoreEvent::PeerConnectionChanged {
+            connected: true, path_tier: Some(tier), ..
+        } if tier == "Tier0Direct"));
+
+        // Simulate losing the first subscription. The third refresh must not
+        // recover a peer from earlier events or the persisted last_tier cache.
+        for remaining in (0..=2).rev() {
+            let (snapshot, _) = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(handle.refresh_host_state(), runtime.process_next_command())
+            })
+            .await?;
+            snapshot?;
+            assert!(matches!(events.try_recv()?, CoreEvent::Started { .. }));
+            assert!(matches!(
+                events.try_recv()?,
+                CoreEvent::DiscoveryStateChanged { .. }
+            ));
+            assert!(matches!(
+                events.try_recv()?,
+                CoreEvent::RelayHostChanged {
+                    listening: false,
+                    ..
+                }
+            ));
+            if remaining > 0 {
+                assert_eq!(events.try_recv()?, relay_event);
+            }
+            if remaining == 2 {
+                assert_eq!(events.try_recv()?, direct_event);
+            }
+            runtime.sync_peer_connection_events().await?;
+            assert!(events.try_recv().is_err());
+            if remaining > 0 {
+                let peer_id = if remaining == 2 {
+                    direct.peer_id
+                } else {
+                    relay.peer_id
+                };
+                runtime.pairing.remove_connection(&peer_id);
+                runtime.sync_peer_connection_events().await?;
+                assert_eq!(
+                    events.try_recv()?,
+                    CoreEvent::PeerConnectionChanged {
+                        peer_id: peer_id.to_hex_string(),
+                        path_tier: None,
+                        connected: false,
+                    }
+                );
+            }
+        }
+        runtime.shutdown().await?;
+        Ok(())
     }
 
     #[tokio::test]

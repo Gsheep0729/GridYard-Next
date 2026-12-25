@@ -128,13 +128,19 @@ impl CoreRuntime {
     }
 
     pub(super) async fn sync_peer_connection_events(&mut self) -> Result<(), CoreError> {
-        let current: HashMap<Hex64, LinkTier> =
-            self.pairing.connection_tiers().into_iter().collect();
+        self.publish_peer_connections(false).await
+    }
+
+    /// A newly subscribed WebView has no previous connection state. Replay every
+    /// live tier without treating unchanged connections as new peer activity.
+    pub(super) async fn publish_peer_connections(&mut self, replay: bool) -> Result<(), CoreError> {
+        let live = self.pairing.connection_tiers(); // already sorted by peer id
+        let current: std::collections::HashSet<_> = live.iter().map(|(peer, _)| *peer).collect();
         let mut closed: Vec<Hex64> = self
             .last_reported_tiers
             .keys()
             .copied()
-            .filter(|peer_id| !current.contains_key(peer_id))
+            .filter(|peer_id| !current.contains(peer_id))
             .collect();
         closed.sort_by_key(Hex64::to_hex_string);
         for peer_id in closed {
@@ -147,14 +153,13 @@ impl CoreRuntime {
             })
             .await?;
         }
-        let mut changed: Vec<(Hex64, LinkTier)> = current
-            .into_iter()
-            .filter(|(peer_id, tier)| self.last_reported_tiers.get(peer_id) != Some(tier))
-            .collect();
-        changed.sort_by_key(|(peer_id, _)| peer_id.to_hex_string());
-        for (peer_id, tier) in changed {
-            self.last_reported_tiers.insert(peer_id, tier);
-            self.sync_paired_peer_from_live(peer_id, false).await;
+        for (peer_id, tier) in live {
+            if self.last_reported_tiers.get(&peer_id) != Some(&tier) {
+                self.last_reported_tiers.insert(peer_id, tier);
+                self.sync_paired_peer_from_live(peer_id, false).await;
+            } else if !replay {
+                continue;
+            }
             self.publish_event(CoreEvent::PeerConnectionChanged {
                 peer_id: peer_id.to_hex_string(),
                 path_tier: Some(crate::pairing_actor::link_tier_name(tier).to_owned()),
@@ -190,25 +195,8 @@ impl CoreRuntime {
                     };
                     let _ = reply.send(result);
                 }
-                HostQuery::NotificationPrivacy { reply } => {
-                    let privacy = match self.storage.as_ref() {
-                        Some(storage) if storage.history().is_available() => {
-                            match storage
-                                .history()
-                                .get_preference(
-                                    gridyard_storage::PreferenceKey::NotificationPrivacy,
-                                )
-                                .await
-                            {
-                                Ok(Some(
-                                    gridyard_storage::PreferenceValue::NotificationPrivacy(p),
-                                )) => p,
-                                _ => gridyard_storage::NotificationPrivacy::HideContent,
-                            }
-                        }
-                        _ => gridyard_storage::NotificationPrivacy::HideContent,
-                    };
-                    let _ = reply.send(privacy);
+                HostQuery::RefreshState { reply } => {
+                    let _ = reply.send(self.refresh_host_state().await);
                 }
             }
             request.reply(Ok(()));
@@ -349,7 +337,10 @@ impl CoreRuntime {
                     .send(NetCommand::StartRelayHost { reply })
                     .await
                     .map_err(|_| channel_closed())?;
-                self.await_net_reply(response).await?;
+                // Net acknowledges before queueing RelayHostChanged. A host query can
+                // arrive in between, so expose the acknowledged listener immediately.
+                self.relay_host = Some(self.await_net_reply(response).await?);
+                self.relay_change_pending = true;
                 Ok(())
             }
             CoreCommand::StopRelayHost => {
@@ -360,6 +351,8 @@ impl CoreRuntime {
                     .await
                     .map_err(|_| channel_closed())?;
                 self.await_net_reply(response).await?;
+                self.relay_host = None;
+                self.relay_change_pending = true;
                 Ok(())
             }
             CoreCommand::IssueRelayInvites { sender, receiver } => {
@@ -936,12 +929,14 @@ impl CoreRuntime {
                 Ok(None)
             }
             NetEvent::RelayHostChanged { info } => {
-                self.publish_event(CoreEvent::RelayHostChanged {
-                    listening: info.is_some(),
-                    address: info.as_ref().map(|info| info.addr.to_string()),
-                    expires_at_ms: info.map(|info| info.expires_at_ms),
-                })
-                .await?;
+                // A rapid start/stop can leave the previous event behind its newer
+                // acknowledgement in the other queue. Don't resurrect that listener.
+                if self.relay_change_pending && info != self.relay_host {
+                    return Ok(None);
+                }
+                self.relay_change_pending = false;
+                self.relay_host = info;
+                self.publish_relay_state().await?;
                 Ok(None)
             }
             NetEvent::RelayInvited { from, invite } => {
@@ -1276,13 +1271,19 @@ fn parse_target(target: DtoTarget) -> Result<PeerTarget, CoreError> {
 }
 
 pub(super) async fn validate_receive_dir(path: &std::path::Path) -> Result<(), CoreError> {
+    if !crate::dto::is_safe_absolute_source(path) {
+        return Err(CoreError::new(
+            ErrorCode::UnsafePath,
+            "invalid receive directory",
+        ));
+    }
     let metadata = tokio::fs::symlink_metadata(path).await.map_err(|_| {
         CoreError::new(
             ErrorCode::PermissionDenied,
             "receive directory is unavailable",
         )
     })?;
-    if !path.is_absolute() || metadata.file_type().is_symlink() || !metadata.is_dir() {
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(CoreError::new(
             ErrorCode::UnsafePath,
             "receive directory must be a real absolute directory",

@@ -13,19 +13,15 @@ import type { CoreCommand, HTTP_COMPAT_CONFIRM_PHRASE, PreferenceKey } from "../
 
 import {
   exportBackupSummary,
-  getHostEnv,
-  getPortalSnapshot,
   isTauriRuntime,
   openReceiveDir,
   pickDirectory,
   pickFiles,
   revealSavedItem,
   sendCommand,
-  sendPortalLifecycleCommand,
-  setCompatPublishMode,
-  subscribeEvents,
-  subscribeNativeFileDrop,
 } from "./bridge.js";
+import { connectDesktopService, mayRefreshPresence } from "./service_session.js";
+import type { ServiceSession } from "./service_session.js";
 import { probeClipboardConnectCard } from "./clipboard_card.js";
 import type { ClipboardCardCandidate } from "./clipboard_card.js";
 import {
@@ -37,9 +33,14 @@ import {
 import { Icon } from "./icons.js";
 import type { DesktopIconName } from "./icons.js";
 import {
+  commandErrorToast,
   createInitialDesktopState,
   formatErrorCopy,
   getPeerDisplayName,
+  inquiryBlock,
+  INQUIRY_COOLDOWN_MS,
+  isTrustNotice,
+  pairingFilePreview,
   parseMsString,
   peerToDtoTarget,
   reduceDesktopState,
@@ -72,6 +73,14 @@ const RESCAN_COOLDOWN_MS = 10_000;
 const PRESENCE_MANUAL_COOLDOWN_MS = 5_000;
 const PRESENCE_AUTO_INTERVAL_MS = 60_000;
 
+const PREFERENCE_LABELS: Record<PreferenceKey, string> = {
+  receive_dir: "接收目录", resume_quota_bytes: "续传配额", resume_ttl_hours: "续传保留时间",
+  compat_publish_mode: "兼容保存方式", material_mode: "界面材质", appearance: "深浅色外观",
+  motion: "动效偏好", unknown_retention_path_policy: "未知路径保留策略", notification_privacy: "后台通知内容",
+  device_name: "设备名", web_portal_enabled: "手机传文件开关", web_portal_port: "手机传文件端口",
+  listen_port: "稳定监听端口", presence_auto_refresh: "自动刷新在线状态",
+};
+
 function DesktopApp(): JSX.Element {
   const [state, dispatch] = useReducer(
     reduceDesktopState,
@@ -85,6 +94,18 @@ function DesktopApp(): JSX.Element {
   const clipboardSeqRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
+  const session = useRef<ServiceSession | null>(null);
+  const inquiry = useRef({ id: 0, readyAt: 0 });
+  const nextStage = useRef(0);
+  const consumedStage = useRef(0);
+
+  const reconnect = useCallback(() => {
+    session.current?.close();
+    dispatch({ type: "SERVICE_RECONNECT" });
+    setConnectionAttempt((n) => n + 1);
+  }, []);
+
   const probeTimersRef = useRef(new Map<string, number>());
 
   useEffect(() => {
@@ -114,9 +135,33 @@ function DesktopApp(): JSX.Element {
   }, [state.materialMode, state.themePreference, state.reducedMotionPreference]);
 
   const runCommand = useCallback(
-    async (cmd: CoreCommand, okToast?: string): Promise<boolean> => {
+    async (cmd: CoreCommand, okToast?: string, context?: "fanout"): Promise<boolean> => {
+      const owner = session.current;
+      // The ID stays local and survives view switches. Core events carry the IP.
+      let inquiryId: number | undefined;
+      if (cmd.type === "inquire_peer") {
+        const atMs = Date.now();
+        if (atMs < inquiry.current.readyAt || inquiryBlock(stateRef.current, cmd.address, atMs) !== 0) return false;
+        // Cover Enter + click in the same render, before React applies the reducer.
+        inquiry.current.readyAt = atMs + INQUIRY_COOLDOWN_MS;
+        inquiryId = ++inquiry.current.id;
+        dispatch({ type: "START_INQUIRY", id: inquiryId, address: cmd.address, atMs });
+      }
+      if (cmd.type === "probe") {
+        if (stateRef.current.diagnosticPendingPeerId !== null) return false;
+        dispatch({ type: "SET_DIAGNOSTIC_PENDING", peerId: cmd.target.peer_id });
+      }
       try {
         await sendCommand(cmd);
+        if (owner !== session.current) return false;
+        if (inquiryId !== undefined) dispatch({ type: "INQUIRY_PUBLISHED", id: inquiryId, atMs: Date.now() });
+        if (cmd.type === "repair_trust_store") reconnect();
+        if (cmd.type === "web_portal") {
+          await owner?.refreshPortal();
+          if (typeof cmd.action === "object" && "change_port" in cmd.action) {
+            void owner?.refreshPreferences();
+          }
+        }
         if (okToast !== undefined) {
           dispatch({
             type: "PUSH_TOAST",
@@ -125,227 +170,95 @@ function DesktopApp(): JSX.Element {
             tone: "success",
           });
         }
-        if (cmd.type === "web_portal") {
-          const snap = await getPortalSnapshot();
-          dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot: snap });
-        }
         return true;
       } catch (err) {
-        const msg =
-          err instanceof Error && err.message === "PREVIEW_MODE_READ_ONLY"
-            ? "当前为浏览器只读预览，未连接本地服务"
-            : formatErrorCopy(err instanceof Error ? err.message : "CommandFailed");
-        dispatch({
-          type: "PUSH_TOAST",
-          id: `cmd-err-${cmd.type}`,
-          message: msg,
-          tone: "warning",
-        });
+        if (owner !== session.current) return false;
+        if (cmd.type === "probe") dispatch({ type: "SET_DIAGNOSTIC_PENDING", peerId: null });
+        if (cmd.type === "web_portal") await owner?.refreshPortal();
+        const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+        if (raw.includes("core command channel is closed") || raw.includes("core command acknowledgement was dropped") || raw === "TAURI_IPC_UNAVAILABLE") {
+          owner?.close();
+          dispatch({ type: "SERVICE_DISCONNECTED" });
+        }
+        const failure = commandErrorToast(cmd.type, raw, stateRef.current.activeView, context);
+        if (inquiryId !== undefined) {
+          dispatch({ type: "INQUIRY_REJECTED", id: inquiryId, message: failure.message });
+          return false;
+        }
+        dispatch({ type: "PUSH_TOAST", ...failure, tone: "warning" });
         return false;
       }
     },
-    [],
+    [reconnect],
   );
 
   const stageOrSendFilesToPeer = useCallback(
-    async (peer: PeerEntry, paths: readonly string[]): Promise<void> => {
+    async (requested: PeerEntry, paths: readonly string[]): Promise<void> => {
       if (paths.length === 0) return;
       const cur = stateRef.current;
-      if (peer.trustState === "MismatchLocked" || cur.trustStoreState === "corrupt_or_unreadable") {
+      const peer = cur.peers[requested.peerId];
+      if (!peer || peer.trustState === "MismatchLocked" || cur.trustStoreState !== "healthy" ||
+        cur.serviceStatus !== "connected" || cur.pairingModal || cur.mismatchRevokePeerId ||
+        cur.myDeviceSheetOpen || cur.httpCompatDialogOpen) {
         dispatch({
-          type: "PUSH_TOAST",
-          id: "drop-blocked",
-          message: "当前设备状态已暂停收发，请先处理身份不一致或配对记录异常",
-          tone: "danger",
+          type: "PUSH_TOAST", id: "drop-blocked", tone: "danger",
+          message: "暂时无法发送，请先完成当前确认并检查配对状态。",
         });
         return;
       }
       if (peer.trustState === "Trusted") {
-        await runCommand(
+        const ok = peer.addresses.length > 0 && peer.tcpPort > 0 && await runCommand(
           { type: "send_files", target: peerToDtoTarget(peer), sources: [...paths] },
           `已向 ${getPeerDisplayName(cur, peer.peerId)} 发起发送`,
         );
+        dispatch({ type: "FILE_SEND_RESULT", peerId: peer.peerId, paths, ok });
         return;
       }
-      // Unpaired drop staging: hold files until pairing succeeds, then auto-send.
-      dispatch({ type: "SET_PENDING_UNPAIRED_SEND", pending: { peerId: peer.peerId, paths: [...paths] } });
-      dispatch({
-        type: "PUSH_TOAST",
-        id: "drop-stage-pair",
-        message: `已暂存 ${paths.length} 个文件，完成配对后将立即发送`,
-        tone: "info",
-      });
-      if (peer.addresses.length > 0 && peer.tcpPort > 0) {
-        await runCommand({ type: "start_pairing", target: peerToDtoTarget(peer) });
+      if (cur.pendingUnpairedSend || peer.trustState === "Pending" || !peer.addresses.length || !peer.tcpPort) {
+        dispatch({ type: "PUSH_TOAST", id: "pair-busy", tone: "warning", message: "未添加文件，请完成配对或重新查找设备后重试。" });
+        return;
+      }
+      const id = ++nextStage.current;
+      dispatch({ type: "SET_PENDING_UNPAIRED_SEND", pending: {
+        id, peerId: peer.peerId, paths: [...paths], expiresAtMs: Date.now() + 120_000,
+      } });
+      if (!await runCommand({ type: "start_pairing", target: peerToDtoTarget(peer) })) {
+        dispatch({ type: "CLEAR_STAGED_PAIRING", id });
       }
     },
     [runCommand],
   );
 
-  // Auto-dispatch staged files once pairing completes for that peer.
   useEffect(() => {
-    const pending = state.pendingUnpairedSend;
-    if (pending === null) return;
-    const peer = state.peers[pending.peerId];
-    if (peer === undefined || peer.trustState !== "Trusted") return;
-    dispatch({ type: "SET_PENDING_UNPAIRED_SEND", pending: null });
-    void runCommand(
-      { type: "send_files", target: peerToDtoTarget(peer), sources: [...pending.paths] },
-      `配对完成，正在发送暂存的 ${pending.paths.length} 个文件`,
-    );
-  }, [state.pendingUnpairedSend, state.peers, runCommand]);
+    const p = state.pendingUnpairedSend;
+    if (!p?.ready || !p.accepted || p.id <= consumedStage.current) return;
+    consumedStage.current = p.id;
+    dispatch({ type: "CLEAR_STAGED_PAIRING", id: p.id });
+    const peer = stateRef.current.peers[p.peerId];
+    if (peer?.trustState === "Trusted" && p.expiresAtMs > Date.now()) {
+      void stageOrSendFilesToPeer(peer, p.paths);
+    }
+  }, [state.pendingUnpairedSend, stageOrSendFilesToPeer]);
 
-  // Initial host snapshot + IPC event subscription + known peers bootstrap.
   useEffect(() => {
-    let active = true;
-    const unlisteners: Array<() => void> = [];
-
-    const bootstrap = async (): Promise<void> => {
-      const preview = !isTauriRuntime();
-      try {
-        const [env, snapshot] = await Promise.all([
-          getHostEnv(),
-          getPortalSnapshot(),
-        ]);
-        if (!active) return;
-        dispatch({ type: "SET_HOST_ENV", env, isPreview: preview });
-        dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot });
-      } catch {
-        if (!active) return;
-        dispatch({
-          type: "PUSH_TOAST",
-          id: "ipc-init-fail",
-          message: "初始化宿主环境快照失败",
-          tone: "warning",
-        });
+    const current = connectDesktopService(dispatch, () => stateRef.current, (paths) => {
+      const cur = stateRef.current;
+      if (cur.serviceStatus !== "connected" || cur.pairingModal || cur.mismatchRevokePeerId ||
+        cur.httpCompatDialogOpen || cur.myDeviceSheetOpen) return;
+      if (cur.activeView === "conversations" && cur.selectedPeerForChat !== null) {
+        const peer = cur.peers[cur.selectedPeerForChat];
+        if (peer) void stageOrSendFilesToPeer(peer, paths);
+        return;
       }
-
-      if (!preview) {
-        try {
-          const unsubCore = await subscribeEvents(
-            (event) => {
-              dispatch({ type: "CORE_EVENT", event });
-              if (event.type === "started") {
-                void sendCommand({ type: "list_known_peers" }).catch(() => {});
-                void sendCommand({ type: "get_preferences" }).catch(() => {});
-                void sendCommand({ type: "list_recent_conversations", limit: 50 }).catch(() => {});
-                void sendCommand({
-                  type: "list_received_files",
-                  category: "all",
-                  source: "all",
-                  sort: "time_desc",
-                  limit: 50,
-                }).catch(() => {});
-                if (stateRef.current.preferences.presence_auto_refresh) {
-                  dispatch({ type: "MARK_PRESENCE_REFRESH_TRIGGERED", atMs: Date.now() });
-                  void sendCommand({ type: "refresh_presence" }).catch(() => {});
-                }
-              }
-              if (event.type === "transfer_finished" || event.type === "web_portal_upload_completed") {
-                void sendCommand({ type: "list_recent_conversations", limit: 50 }).catch(() => {});
-                const f = stateRef.current.receivedFilesFilter;
-                void sendCommand({
-                  type: "list_received_files",
-                  query: f.query.length > 0 ? f.query : undefined,
-                  category: f.category,
-                  source: f.source,
-                  peer_id: f.source === "peer" && f.peerId !== null ? f.peerId : undefined,
-                  sort: f.sort,
-                  limit: 50,
-                }).catch(() => {});
-              }
-              if (event.type === "chat_received") {
-                void sendCommand({ type: "list_recent_conversations", limit: 50 }).catch(() => {});
-              }
-              if (
-                event.type === "peer_connection_changed" &&
-                event.connected
-              ) {
-                const timer = probeTimersRef.current.get(event.peer_id);
-                if (timer !== undefined) {
-                  window.clearTimeout(timer);
-                  probeTimersRef.current.delete(event.peer_id);
-                }
-              }
-              if (
-                event.type === "web_portal_started" ||
-                event.type === "web_portal_certificate_changed" ||
-                event.type === "web_portal_compat_changed" ||
-                event.type === "web_portal_pin_locked" ||
-                event.type === "web_portal_pin_unlocked"
-              ) {
-                void getPortalSnapshot()
-                  .then((snap) => {
-                    if (active) {
-                      dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot: snap });
-                    }
-                  })
-                  .catch(() => {});
-              }
-            },
-            (reason) => {
-              dispatch({
-                type: "PUSH_TOAST",
-                id: "ipc-invalid-event",
-                message: reason,
-                tone: "warning",
-              });
-            },
-          );
-          unlisteners.push(unsubCore);
-
-          void sendCommand({ type: "list_known_peers" }).catch(() => {});
-          void sendCommand({ type: "get_preferences" }).catch(() => {});
-          void sendCommand({ type: "list_recent_conversations", limit: 50 }).catch(() => {});
-          void sendCommand({
-            type: "list_received_files",
-            category: "all",
-            source: "all",
-            sort: "time_desc",
-            limit: 50,
-          }).catch(() => {});
-
-          const unsubDrop = await subscribeNativeFileDrop((paths) => {
-            const cur = stateRef.current;
-            if (cur.activeView === "conversations" && cur.selectedPeerForChat !== null) {
-              const targetPeer = cur.peers[cur.selectedPeerForChat];
-              if (targetPeer !== undefined) {
-                void stageOrSendFilesToPeer(targetPeer, paths);
-                return;
-              }
-            }
-            dispatch({ type: "ADD_PENDING_SOURCES", paths });
-            dispatch({ type: "SET_VIEW", view: "fanout" });
-            dispatch({
-              type: "PUSH_TOAST",
-              id: "native-drop",
-              message: `已添加 ${paths.length} 项文件到群发待发列表`,
-              tone: "info",
-            });
-          });
-          unlisteners.push(unsubDrop);
-        } catch {
-          if (active) {
-            dispatch({
-              type: "PUSH_TOAST",
-              id: "ipc-sub-fail",
-              message: "订阅本地事件通道失败",
-              tone: "warning",
-            });
-          }
-        }
-      }
-    };
-
-    void bootstrap();
-
+      dispatch({ type: "ADD_PENDING_SOURCES", paths });
+      dispatch({ type: "SET_VIEW", view: "fanout" });
+    });
+    session.current = current;
     return () => {
-      active = false;
-      for (const unsub of unlisteners) {
-        unsub();
-      }
+      session.current = null;
+      current.close();
     };
-  }, [stageOrSendFilesToPeer]);
+  }, [connectionAttempt, stageOrSendFilesToPeer]);
 
   // Periodic wall-clock tick for PIN lockout countdown, HTTP compat timer, and toast TTL pruning.
   useEffect(() => {
@@ -357,11 +270,11 @@ function DesktopApp(): JSX.Element {
 
   // B14 foreground 60s automatic presence polling (pauses when hidden/blurred; catches up on focus).
   useEffect(() => {
-    if (state.isPreview || !state.preferences.presence_auto_refresh) {
+    if (!mayRefreshPresence(state)) {
       return;
     }
     const maybeAutoRefresh = (): void => {
-      if (document.hidden || !document.hasFocus()) {
+      if (!mayRefreshPresence(stateRef.current) || document.hidden || !document.hasFocus()) {
         return;
       }
       const now = Date.now();
@@ -371,6 +284,7 @@ function DesktopApp(): JSX.Element {
         void sendCommand({ type: "refresh_presence" }).catch(() => {});
       }
     };
+    maybeAutoRefresh();
     const intervalId = window.setInterval(maybeAutoRefresh, PRESENCE_AUTO_INTERVAL_MS);
     const onFocusOrVis = (): void => maybeAutoRefresh();
     window.addEventListener("focus", onFocusOrVis);
@@ -380,7 +294,7 @@ function DesktopApp(): JSX.Element {
       window.removeEventListener("focus", onFocusOrVis);
       document.removeEventListener("visibilitychange", onFocusOrVis);
     };
-  }, [state.isPreview, state.preferences.presence_auto_refresh]);
+  }, [state.isPreview, state.serviceStatus, state.preferencesLoaded, state.preferences.presence_auto_refresh, state.trustStoreState]);
 
   // Passive GY1- connect card clipboard perception on focus/visible (never logs, auto-connects, or prompts permissions).
   useEffect(() => {
@@ -471,66 +385,38 @@ function DesktopApp(): JSX.Element {
   }, [dragging]);
 
   const sendChatWithOnDemandProbe = useCallback(
-    async (peer: PeerEntry, body: string): Promise<void> => {
+    async (peer: PeerEntry, body: string, retryOf?: string): Promise<void> => {
+      const cur = stateRef.current;
+      const live = cur.peers[peer.peerId];
+      if (live?.trustState !== "Trusted" || cur.trustStoreState !== "healthy" || live.tier === 2 || live.tier === 3) return;
       const correlationId = `cid-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const isOfflineOrUnknown = peer.tier === null || peer.tier === 4;
-      dispatch({
-        type: "ADD_LOCAL_CHAT_SENDING",
-        peerId: peer.peerId,
-        body,
-        tier: peer.tier,
-        correlationId,
-      });
-
-      if (isOfflineOrUnknown) {
-        dispatch({
-          type: "START_OFFLINE_SEND_PROBE",
-          peerId: peer.peerId,
-          kind: "chat",
-          body,
-        });
-        const prevTimer = probeTimersRef.current.get(peer.peerId);
-        if (prevTimer !== undefined) {
-          window.clearTimeout(prevTimer);
-        }
-        const timerId = window.setTimeout(() => {
-          probeTimersRef.current.delete(peer.peerId);
-          const latestPeer = stateRef.current.peers[peer.peerId];
-          if (latestPeer === undefined || latestPeer.tier === null || latestPeer.tier === 4) {
-            dispatch({
-              type: "MARK_OFFLINE_SEND_FAILED",
-              peerId: peer.peerId,
-              statusNote: "未发送（对方不在线）",
-            });
-          }
-        }, OFFLINE_PROBE_TIMEOUT_MS);
-        probeTimersRef.current.set(peer.peerId, timerId);
-
-        if (peer.addresses.length > 0 && peer.tcpPort > 0) {
-          void sendCommand({ type: "probe", target: peerToDtoTarget(peer) }).catch(() => {});
-        }
-      }
-
-      if (peer.addresses.length === 0 || peer.tcpPort <= 0) {
+      const peerId = live.peerId;
+      dispatch({ type: "ADD_LOCAL_CHAT_SENDING", peerId, body, tier: live.tier, correlationId, retryOf });
+      const fail = (statusNote: string, timedOut: boolean): void => {
+        dispatch({ type: "CHAT_SEND_FAILED", peerId, correlationId, statusNote, timedOut });
+      };
+      if (live.addresses.length === 0 || live.tcpPort <= 0) {
+        fail("未发送，请重新查找设备", false);
         return;
       }
+      // send_chat already establishes the connection. A separate diagnostic probe
+      // would queue behind other commands and cannot identify this message.
+      if (live.tier === null || live.tier === 4) {
+        probeTimersRef.current.set(correlationId, window.setTimeout(() => {
+          probeTimersRef.current.delete(correlationId);
+          const currentTier = stateRef.current.peers[peerId]?.tier;
+          if (currentTier === undefined || currentTier === null || currentTier === 4) {
+            fail("未发送（对方不在线）", true);
+          }
+        }, OFFLINE_PROBE_TIMEOUT_MS));
+      }
       const ok = await runCommand({
-        type: "send_chat",
-        target: peerToDtoTarget(peer),
-        body,
-        correlation_id: correlationId,
+        type: "send_chat", target: peerToDtoTarget(live), body, correlation_id: correlationId,
       });
-      if (!ok && isOfflineOrUnknown) {
-        const timer = probeTimersRef.current.get(peer.peerId);
-        if (timer !== undefined) {
-          window.clearTimeout(timer);
-          probeTimersRef.current.delete(peer.peerId);
-        }
-        dispatch({
-          type: "MARK_OFFLINE_SEND_FAILED",
-          peerId: peer.peerId,
-          statusNote: "未发送（对方不在线）",
-        });
+      if (!ok) {
+        window.clearTimeout(probeTimersRef.current.get(correlationId));
+        probeTimersRef.current.delete(correlationId);
+        fail("未发送", false);
       }
     },
     [runCommand],
@@ -576,9 +462,11 @@ function DesktopApp(): JSX.Element {
   );
 
   const pickReceiveDir = useCallback(async (): Promise<void> => {
+    if (stateRef.current.portal.running) return;
     const dir = await pickDirectory();
+    if (stateRef.current.portal.running) return;
     if (dir !== null) {
-      const accepted = await runCommand({ type: "set_receive_dir", path: dir }, "已更新本地接收目录");
+      const accepted = await runCommand({ type: "set_preference", key: "receive_dir", value: dir }, "已更新本地接收目录");
       if (accepted) {
         dispatch({ type: "SET_RECEIVE_DIR_LOCAL", path: dir });
       }
@@ -595,26 +483,11 @@ function DesktopApp(): JSX.Element {
   }, [runCommand, state.isPreview]);
 
   const toggleCompatPublishMode = useCallback(async (enabled: boolean): Promise<void> => {
-    try {
-      await setCompatPublishMode(enabled);
-      dispatch({ type: "SET_COMPAT_PUBLISH_MODE", enabled });
-      dispatch({
-        type: "PUSH_TOAST",
-        id: "compat-pub-toggle",
-        message: enabled
-          ? "已开启兼容保存方式（崩溃遗留半成品须人工核查）"
-          : "已恢复防覆盖原子保存",
-        tone: enabled ? "warning" : "success",
-      });
-    } catch {
-      dispatch({
-        type: "PUSH_TOAST",
-        id: "compat-pub-err",
-        message: state.isPreview ? "预览模式只读，无法切换" : "切换保存方式失败",
-        tone: "warning",
-      });
-    }
-  }, [state.isPreview]);
+    await runCommand(
+      { type: "set_preference", key: "compat_publish_mode", value: enabled },
+      enabled ? "已开启兼容保存，请留意未传完的文件。" : "已恢复防覆盖保存。",
+    );
+  }, [runCommand]);
 
   const runExportBackup = useCallback(async (): Promise<void> => {
     try {
@@ -773,37 +646,9 @@ function DesktopApp(): JSX.Element {
   );
 
   const setPortalRunning = useCallback(
-    async (running: boolean, port?: number): Promise<boolean> => {
-      try {
-        await sendPortalLifecycleCommand(running, port);
-        const snap = await getPortalSnapshot();
-        dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot: snap });
-        dispatch({
-          type: "PUSH_TOAST",
-          id: `portal-toggle-${running}`,
-          message: running ? "已开启手机传文件" : "已关闭手机传文件",
-          tone: "success",
-        });
-        return true;
-      } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : "";
-        const msg = state.isPreview
-          ? "当前为浏览器只读预览，未连接本地服务"
-          : rawMsg.includes("web_portal_disabled_by_env")
-            ? "当前启动环境已禁用手机传文件功能"
-            : running
-              ? "端口被占用或无法监听，请更换端口后重试"
-              : "关闭手机传文件失败，请在桌面端稍后重试";
-        dispatch({
-          type: "PUSH_TOAST",
-          id: "portal-toggle-err",
-          message: msg,
-          tone: "warning",
-        });
-        return false;
-      }
-    },
-    [state.isPreview],
+    async (running: boolean, port?: number): Promise<boolean> =>
+      session.current?.setPortalRunning(running, port) ?? false,
+    [],
   );
 
   const actions: ViewActions = {
@@ -857,18 +702,25 @@ function DesktopApp(): JSX.Element {
   const highRiskAlertDialogOpen =
     state.httpCompatDialogOpen || state.mismatchRevokePeerId !== null;
 
-  const persistentIsTrustError =
-    state.persistentError !== null &&
-    (state.persistentError.code === "TrustPinsCorrupted" ||
-      state.persistentError.code === "TrustMismatchPersistFailed" ||
-      state.persistentError.code === "StoreCorruptOrUnreadable");
+  const persistentIsTrustError = isTrustNotice(state.persistentError);
+  const timelineVisible = state.activeView === "conversations" && state.selectedPeerForChat !== null &&
+    state.peers[state.selectedPeerForChat] !== undefined;
+  const diskWarningInTimeline = state.persistentError?.code === "DiskPublishUnsupportedFs" && timelineVisible;
+  const preferenceView = state.unreadablePreference === "web_portal_enabled" || state.unreadablePreference === "web_portal_port"
+    ? "portal" : "settings";
 
   const nextTheme = state.themePreference === "dark" ? "light" : "dark";
 
   return (
     <div className="gy-app-shell">
       <div className="gy-global-banners" aria-hidden={modalOpen} inert={modalOpen}>
-        {state.persistentError !== null && (
+        {state.serviceStatus === "disconnected" && (
+          <div className="gy-banner gy-banner-danger" role="alert">
+            <span>本地服务未响应，暂时无法收发文件或配对。</span>
+            <button type="button" className="gy-btn gy-btn-sm" onClick={reconnect}>重新连接</button>
+          </div>
+        )}
+        {state.persistentError !== null && state.serviceStatus === "connected" && !diskWarningInTimeline && (
           <div className="gy-banner gy-banner-danger" role="alert" aria-live="assertive">
             <span className="gy-banner-content">
               <Icon name="shield-alert" size={16} />
@@ -887,6 +739,8 @@ function DesktopApp(): JSX.Element {
               <button
                 type="button"
                 className="gy-btn gy-btn-sm"
+                disabled={state.portal.running}
+                title={state.portal.running ? "请先关闭手机传文件" : undefined}
                 onClick={() => void pickReceiveDir()}
               >
                 换一个接收文件夹
@@ -922,11 +776,11 @@ function DesktopApp(): JSX.Element {
           </div>
         )}
 
-        {state.trustStoreState === "corrupt_or_unreadable" && !persistentIsTrustError && (
+        {state.serviceStatus === "connected" && state.trustStoreState === "corrupt_or_unreadable" && !persistentIsTrustError && (
           <div className="gy-banner gy-banner-danger" role="alert">
             <span className="gy-banner-content">
               <Icon name="shield-alert" size={16} />
-              <span>配对记录读不出来，已暂停自动连接与互传，历史仍可查看。</span>
+              <span>{formatErrorCopy("StoreCorruptOrUnreadable")}</span>
             </span>
             <button
               type="button"
@@ -938,7 +792,18 @@ function DesktopApp(): JSX.Element {
           </div>
         )}
 
-        {state.historyDegradedNotice !== null && state.activeView !== "files" && (
+        {state.unreadablePreference !== null && state.serviceStatus === "connected" && (
+          <div className="gy-banner gy-banner-warning" role="status">
+            <span>无法读取「{PREFERENCE_LABELS[state.unreadablePreference]}」，已暂停自动刷新在线状态。请重新保存这项设置。</span>
+            {state.activeView !== preferenceView && (
+              <button type="button" className="gy-btn gy-btn-sm" onClick={() => dispatch({ type: "SET_VIEW", view: preferenceView })}>
+                {preferenceView === "portal" ? "前往手机传文件" : "前往设置"}
+              </button>
+            )}
+          </div>
+        )}
+
+        {state.historyDegradedNotice !== null && state.activeView !== "files" && !timelineVisible && (
           <div className="gy-banner gy-banner-warning" role="status">
             <span className="gy-banner-content">
               <Icon name="alert" size={16} />
@@ -957,7 +822,7 @@ function DesktopApp(): JSX.Element {
         )}
       </div>
 
-      <div className="gy-workspace" aria-hidden={modalOpen} inert={modalOpen}>
+      <div className="gy-workspace" aria-hidden={modalOpen} inert={modalOpen || state.serviceStatus !== "connected"}>
         <nav className="gy-nav-rail" aria-label="主导航">
           <div className="gy-nav-brand" title="GridYard-Next">
             <Icon name="brand" size={24} />
@@ -1029,7 +894,10 @@ function DesktopApp(): JSX.Element {
             className="gy-nav-btn"
             aria-label={nextTheme === "dark" ? "切换为深色外观" : "切换为浅色外观"}
             title={nextTheme === "dark" ? "切换为深色外观" : "切换为浅色外观"}
-            onClick={() => dispatch({ type: "SET_THEME", theme: nextTheme })}
+            onClick={() => {
+              if (state.isPreview) dispatch({ type: "SET_THEME", theme: nextTheme });
+              else void setPreference("appearance", nextTheme);
+            }}
           >
             <Icon name={state.themePreference === "dark" ? "sun" : "moon"} size={20} />
           </button>
@@ -1131,24 +999,25 @@ function DesktopApp(): JSX.Element {
 
       {state.pairingModal !== null && (
         <SasPairingDialog
+          key={state.pairingModal.peerId + state.pairingModal.code}
           peerId={state.pairingModal.peerId}
           deviceName={getPeerDisplayName(state, state.pairingModal.peerId)}
           code={state.pairingModal.code}
-          pendingFilesCount={
-            state.pendingUnpairedSend?.peerId === state.pairingModal.peerId
-              ? state.pendingUnpairedSend.paths.length
-              : 0
-          }
+          {...pairingFilePreview(state)}
           onCopyFingerprint={(hex) => void copyText(hex, "已复制完整设备指纹")}
-          onConfirm={(peerId) =>
-            void runCommand({ type: "confirm_pairing", peer_id: peerId }, "已确认配对码")
-          }
-          onMismatch={(peerId) =>
-            void runCommand(
-              { type: "report_pairing_mismatch", peer_id: peerId },
-              "已报告不一致并暂停设备",
-            )
-          }
+          onConfirm={(peerId) => {
+            const p = state.pendingUnpairedSend;
+            if (p?.peerId === peerId && p.code) {
+              dispatch({ type: "CONFIRM_STAGED_PAIRING", peerId, code: p.code });
+            }
+            void runCommand({ type: "confirm_pairing", peer_id: peerId }, "已确认配对码").then((ok) => {
+              if (p?.peerId === peerId) dispatch({ type: ok ? "ACCEPT_STAGED_PAIRING" : "CLEAR_STAGED_PAIRING", id: p.id });
+            });
+          }}
+          onMismatch={(peerId) => {
+            dispatch({ type: "SET_PENDING_UNPAIRED_SEND", pending: null });
+            void runCommand({ type: "report_pairing_mismatch", peer_id: peerId }, "已报告不一致并暂停设备");
+          }}
           onCancel={(peerId) => {
             dispatch({ type: "SET_PAIRING_MODAL", modal: null });
             if (state.pendingUnpairedSend?.peerId === peerId) {
