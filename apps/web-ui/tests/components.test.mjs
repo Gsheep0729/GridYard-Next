@@ -4,7 +4,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,6 +55,32 @@ async function loadDesktopState() {
 }
 
 const desktopState = await loadDesktopState();
+
+async function loadComponentsSsr() {
+  const outfile = resolve(tempDir, "components_ssr.cjs");
+  await build({
+    stdin: {
+      contents: [
+        'export { createElement } from "react";',
+        'export { renderToStaticMarkup } from "react-dom/server";',
+        'export { FingerprintGrid, HttpCompatAlertDialog, MismatchRevokeDialog, ToastStack } from "./desktop/components.tsx";',
+      ].join("\n"),
+      resolveDir: webUiRoot,
+      loader: "ts",
+    },
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    target: ["node22"],
+    jsx: "automatic",
+    outfile,
+    logLevel: "silent",
+  });
+  const require = createRequire(import.meta.url);
+  return require(outfile);
+}
+
+const ssr = await loadComponentsSsr();
 
 describe("migrated pure UI-lab components", () => {
   it("enforces DEC-016 relay chat block and R3 no-guess rule", () => {
@@ -612,5 +639,157 @@ describe("migrated pure UI-lab components", () => {
     assert.equal(failPersist.peers[peerA].mismatchPersistFailed, true);
     assert.equal(failPersist.trustStoreState, "corrupt_or_unreadable");
     assert.equal(failPersist.persistentError.code, "TrustMismatchPersistFailed");
+  });
+
+  it("G7: enforces z-index stack invariant (--gy-z-toast < --gy-z-modal) and suppresses toasts under alertdialog", () => {
+    const tokensCss = readFileSync(resolve(webUiRoot, "../../docs/design/tokens.css"), "utf8");
+    const tokensTs = readFileSync(resolve(webUiRoot, "../../docs/design/tokens.generated.ts"), "utf8");
+    const readCssZ = (name) => {
+      const m = tokensCss.match(new RegExp(`--gy-z-${name}:\\s*(\\d+)`));
+      assert.ok(m !== null && m[1] !== undefined, `missing --gy-z-${name} in tokens.css`);
+      return Number(m[1]);
+    };
+    const zBase = readCssZ("base");
+    const zSticky = readCssZ("sticky");
+    const zPopover = readCssZ("popover");
+    const zToast = readCssZ("toast");
+    const zModal = readCssZ("modal");
+    assert.deepEqual([zBase, zSticky, zPopover, zToast, zModal], [0, 100, 200, 250, 300]);
+    assert.ok(zBase < zSticky && zSticky < zPopover && zPopover < zToast && zToast < zModal);
+    assert.match(tokensTs, /"--gy-z-toast":\s*"250"/);
+    assert.match(tokensTs, /"--gy-z-modal":\s*"300"/);
+
+    const q = toast.pushToast(
+      toast.createToastQueue(),
+      { id: "queued-1", message: "后台已完成", tone: "info" },
+      0,
+    );
+    assert.deepEqual(toast.getVisibleToasts(q, true), []);
+    assert.equal(q.items.length, 1);
+    assert.equal(toast.getVisibleToasts(q, false).length, 1);
+
+    const suppressedHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.ToastStack, {
+        items: q.items,
+        suppressed: true,
+        onDismiss: () => {},
+      }),
+    );
+    assert.equal(suppressedHtml, "");
+
+    const visibleHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.ToastStack, {
+        items: q.items,
+        suppressed: false,
+        onDismiss: () => {},
+      }),
+    );
+    assert.ok(visibleHtml.includes('role="status"'));
+    assert.ok(visibleHtml.includes("后台已完成"));
+
+    const mainSrc = readFileSync(resolve(webUiRoot, "desktop/main.tsx"), "utf8");
+    assert.match(mainSrc, /highRiskAlertDialogOpen\s*=\s*[\s\S]*httpCompatDialogOpen[\s\S]*mismatchRevokePeerId/);
+    assert.match(mainSrc, /<ToastStack[\s\S]*suppressed=\{highRiskAlertDialogOpen\}/);
+  });
+
+  it("G8: sets TOAST_AUTO_DISMISS_MS strictly to 4000ms", () => {
+    assert.equal(toast.TOAST_AUTO_DISMISS_MS, 4000);
+    const q = toast.pushToast(
+      toast.createToastQueue(),
+      { id: "ttl", message: "hello", tone: "info" },
+      0,
+    );
+    assert.equal(toast.pruneExpiredToasts(q, 3999).items.length, 1);
+    assert.equal(toast.pruneExpiredToasts(q, 4000).items.length, 0);
+  });
+
+  it("G9: keeps FingerprintGrid cells strictly 4 hex chars without [≠] and exposes diff via class and aria-label", () => {
+    const pinned = "a".repeat(64);
+    const received = `${"a".repeat(60)}bbbb`;
+    const gridHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.FingerprintGrid, { hex: received, compareHex: pinned }),
+    );
+    assert.equal(gridHtml.includes("[≠]"), false);
+    const cellMatches = [...gridHtml.matchAll(/<span class="([^"]*gy-fp-cell[^"]*)"[^>]*aria-label="([^"]+)"[^>]*>([^<]+)<\/span>/g)];
+    assert.equal(cellMatches.length, 16);
+    for (const match of cellMatches) {
+      assert.match(match[3] ?? "", /^[0-9a-f]{4}$/);
+    }
+    const diffCell = cellMatches[15];
+    assert.ok(diffCell !== undefined);
+    assert.ok((diffCell[1] ?? "").includes("gy-fp-cell-diff"));
+    assert.equal(diffCell[2], "第 16 组 bbbb，不一致");
+
+    const dialogHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.MismatchRevokeDialog, {
+        peerId: "c".repeat(64),
+        deviceName: "测试设备",
+        pinnedFingerprint: pinned,
+        receivedFingerprint: received,
+        persistFailed: false,
+        onCancel: () => {},
+        onConfirmRevoke: () => {},
+      }),
+    );
+    assert.equal(dialogHtml.includes("[≠]"), false);
+  });
+
+  it("G11: restricts canSelectFanoutPeer strictly to Trusted with readable trust store", () => {
+    const states = [
+      "Untrusted",
+      "Pending",
+      "Trusted",
+      "Revoked",
+      "MismatchLocked",
+      "StoreCorruptOrUnreadable",
+    ];
+    for (const st of states) {
+      for (const readable of [true, false]) {
+        const expected = st === "Trusted" && readable === true;
+        assert.equal(
+          trust.canSelectFanoutPeer(st, readable),
+          expected,
+          `canSelectFanoutPeer(${st}, ${readable}) must be ${expected}`,
+        );
+      }
+    }
+    assert.equal(trust.getFanoutBlockReason("Trusted", true), null);
+    assert.equal(trust.getFanoutBlockReason("Untrusted", true), "未配对");
+    assert.equal(trust.getFanoutBlockReason("Pending", true), "未配对");
+    assert.equal(trust.getFanoutBlockReason("Revoked", true), "未配对");
+    assert.equal(trust.getFanoutBlockReason("MismatchLocked", true), "身份不一致已锁定");
+    assert.equal(trust.getFanoutBlockReason("StoreCorruptOrUnreadable", true), "配对记录不可读");
+    assert.equal(trust.getFanoutBlockReason("Trusted", false), "配对记录不可读");
+
+    const viewsSrc = readFileSync(resolve(webUiRoot, "desktop/views.tsx"), "utf8");
+    assert.match(viewsSrc, /canSelectFanoutPeer\(/);
+    assert.match(viewsSrc, /getFanoutBlockReason\(/);
+  });
+
+  it("G12: renders port-qualified HTTPS fallback URLs in HttpCompatAlertDialog without QR code or 安全 copy", () => {
+    const html = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.HttpCompatAlertDialog, {
+        open: true,
+        httpsUrls: [
+          "https://192.168.1.20:38443",
+          "https://10.0.0.5:38443",
+          "http://192.168.1.20:38080",
+        ],
+        onKeepHttps: () => {},
+        onConfirmEnable: () => {},
+      }),
+    );
+    assert.ok(html.includes("https://192.168.1.20:38443"));
+    assert.ok(html.includes("https://10.0.0.5:38443"));
+    assert.equal(html.includes("http://192.168.1.20:38080"), false);
+    assert.equal(html.includes("安全"), false);
+    assert.equal(html.includes("<canvas"), false);
+    assert.equal(/qrcode/i.test(html), false);
+    for (const svgMatch of html.matchAll(/<svg\b[^>]*>/g)) {
+      assert.ok((svgMatch[0] ?? "").includes("gy-icon"), `unexpected non-icon SVG in HttpCompatAlertDialog: ${svgMatch[0]}`);
+    }
+
+    const mainSrc = readFileSync(resolve(webUiRoot, "desktop/main.tsx"), "utf8");
+    assert.match(mainSrc, /<HttpCompatAlertDialog[\s\S]*httpsUrls=\{state\.portal\.urls\}/);
   });
 });

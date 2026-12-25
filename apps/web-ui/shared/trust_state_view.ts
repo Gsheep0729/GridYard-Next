@@ -139,3 +139,29 @@ export function canTransitionToTrusted(
       };
   }
 }
+
+export function canSelectFanoutPeer(
+  trustState: TrustBackendState,
+  trustStoreReadable: boolean,
+): boolean {
+  return trustStoreReadable === true && trustState === "Trusted";
+}
+
+export function getFanoutBlockReason(
+  trustState: TrustBackendState,
+  trustStoreReadable: boolean,
+): string | null {
+  if (!trustStoreReadable || trustState === "StoreCorruptOrUnreadable") {
+    return "配对记录不可读";
+  }
+  switch (trustState) {
+    case "Trusted":
+      return null;
+    case "MismatchLocked":
+      return "身份不一致已锁定";
+    case "Untrusted":
+    case "Pending":
+    case "Revoked":
+      return "未配对";
+  }
+}

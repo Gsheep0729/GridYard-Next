@@ -1066,6 +1066,36 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+.gy-https-fallback-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gy-space-2);
+  padding: var(--gy-space-2) var(--gy-space-3);
+  border-radius: var(--gy-radius-sm);
+  background-color: var(--gy-surface-muted);
+  border: 1px solid var(--gy-border-subtle);
+}
+
+.gy-https-url-list {
+  margin: 0;
+  padding-left: var(--gy-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gy-space-1);
+  font-size: var(--gy-text-sm);
+  color: var(--gy-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.gy-list-row-disabled {
+  opacity: 0.72;
+}
+
+.gy-fanout-reason {
+  font-size: var(--gy-text-xs);
+  color: var(--gy-text-tertiary);
+}
+
 /* ===== Toast Stack (Floating Chrome) ===== */
 .gy-toast-stack {
   position: fixed;

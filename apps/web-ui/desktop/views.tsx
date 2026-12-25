@@ -35,7 +35,11 @@ import {
   isSafeAbsolutePath,
 } from "../shared/schemas.js";
 import type { CoreCommand, DtoTarget } from "../shared/schemas.js";
-import { canTransitionToTrusted } from "../shared/trust_state_view.js";
+import {
+  canSelectFanoutPeer,
+  canTransitionToTrusted,
+  getFanoutBlockReason,
+} from "../shared/trust_state_view.js";
 
 import {
   FingerprintGrid,
@@ -517,9 +521,23 @@ export function TransfersView({
     .filter((p): p is PeerEntry => p !== undefined);
   const foldedPeerCount = Math.max(0, peers.length - MAX_FANOUT_RECIPIENTS);
 
+  const trustStoreReadable = state.trustStoreState === "healthy";
+  const selectablePeers = peers.filter((p) =>
+    canSelectFanoutPeer(p.trustState, trustStoreReadable),
+  );
+  const selectedEligibleCount = state.fanoutSelectedPeerIds.filter((id) => {
+    const peer = state.peers[id];
+    return peer !== undefined && canSelectFanoutPeer(peer.trustState, trustStoreReadable);
+  }).length;
+
   const selectedTargets: DtoTarget[] = state.fanoutSelectedPeerIds
     .map((id) => state.peers[id])
-    .filter((p): p is PeerEntry => p !== undefined && p.addresses.length > 0)
+    .filter(
+      (p): p is PeerEntry =>
+        p !== undefined &&
+        p.addresses.length > 0 &&
+        canSelectFanoutPeer(p.trustState, trustStoreReadable),
+    )
     .map(peerToDtoTarget);
 
   const handleDispatchSend = (): void => {
@@ -650,16 +668,21 @@ export function TransfersView({
         <div className="gy-stack">
           <div className="gy-row-between">
             <span className="gy-label">
-              选择接收设备（已选 {state.fanoutSelectedPeerIds.length} / {MAX_FANOUT_RECIPIENTS} 台；各接收方互不可见）
+              选择接收设备（已选 {selectedEligibleCount} / {MAX_FANOUT_RECIPIENTS} 台；各接收方互不可见）
             </span>
             <div className="gy-row">
-              {peers.length > 0 && (
+              {selectablePeers.length > 0 && (
                 <button
                   type="button"
                   className="gy-btn gy-btn-sm"
-                  onClick={() => actions.dispatch({ type: "SELECT_FIRST_TEN_FANOUT" })}
+                  onClick={() => {
+                    actions.dispatch({ type: "CLEAR_FANOUT" });
+                    for (const peer of selectablePeers.slice(0, MAX_FANOUT_RECIPIENTS)) {
+                      actions.dispatch({ type: "TOGGLE_FANOUT_PEER", peerId: peer.peerId });
+                    }
+                  }}
                 >
-                  快选前 {Math.min(MAX_FANOUT_RECIPIENTS, peers.length)} 台
+                  快选前 {Math.min(MAX_FANOUT_RECIPIENTS, selectablePeers.length)} 台
                 </button>
               )}
               {state.fanoutSelectedPeerIds.length > 0 && (
@@ -692,29 +715,51 @@ export function TransfersView({
           ) : (
             <div className="gy-grid-2">
               {peers.map((peer) => {
-                const checked = state.fanoutSelectedPeerIds.includes(peer.peerId);
+                const selectable = canSelectFanoutPeer(peer.trustState, trustStoreReadable);
+                const blockReason = getFanoutBlockReason(peer.trustState, trustStoreReadable);
+                const checked = selectable && state.fanoutSelectedPeerIds.includes(peer.peerId);
                 const disableSelect =
-                  !checked && state.fanoutSelectedPeerIds.length >= MAX_FANOUT_RECIPIENTS;
+                  !selectable || (!checked && selectedEligibleCount >= MAX_FANOUT_RECIPIENTS);
                 return (
-                  <label className="gy-list-row" key={peer.peerId}>
+                  <div
+                    className={selectable ? "gy-list-row" : "gy-list-row gy-list-row-disabled"}
+                    key={peer.peerId}
+                  >
                     <div className="gy-row-between">
-                      <span className="gy-checkbox-row">
+                      <label className="gy-checkbox-row">
                         <input
                           type="checkbox"
                           checked={checked}
                           disabled={disableSelect}
-                          onChange={() =>
+                          onChange={() => {
+                            if (!selectable) {
+                              return;
+                            }
                             actions.dispatch({
                               type: "TOGGLE_FANOUT_PEER",
                               peerId: peer.peerId,
-                            })
-                          }
+                            });
+                          }}
                         />
                         <span>{peer.deviceName}</span>
-                      </span>
-                      <TrustBadge state={peer.trustState} />
+                      </label>
+                      <div className="gy-row">
+                        {!selectable && blockReason !== null && (
+                          <span className="gy-muted-text gy-fanout-reason">{blockReason}</span>
+                        )}
+                        <TrustBadge state={peer.trustState} />
+                        {!selectable && (
+                          <button
+                            type="button"
+                            className="gy-btn gy-btn-ghost gy-btn-sm"
+                            onClick={() => actions.dispatch({ type: "SET_VIEW", view: "peers" })}
+                          >
+                            前往发现与信任
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </label>
+                  </div>
                 );
               })}
             </div>

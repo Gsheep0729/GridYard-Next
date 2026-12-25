@@ -413,6 +413,8 @@ function DesktopApp(): JSX.Element {
     state.httpCompatDialogOpen ||
     state.pairingModal !== null ||
     state.mismatchRevokePeerId !== null;
+  const highRiskAlertDialogOpen =
+    state.httpCompatDialogOpen || state.mismatchRevokePeerId !== null;
 
   const persistentIsTrustError =
     state.persistentError !== null &&
@@ -666,6 +668,7 @@ function DesktopApp(): JSX.Element {
       {/* Non-bypassable HTTP Compat AlertDialog (04 §1.5) */}
       <HttpCompatAlertDialog
         open={state.httpCompatDialogOpen}
+        httpsUrls={state.portal.urls}
         onKeepHttps={() => dispatch({ type: "SET_HTTP_COMPAT_DIALOG", open: false })}
         onConfirmEnable={handleConfirmEnableHttpCompat}
       />
@@ -717,6 +720,7 @@ function DesktopApp(): JSX.Element {
       {/* Bounded Toast Queue */}
       <ToastStack
         items={state.toasts.items}
+        suppressed={highRiskAlertDialogOpen}
         onDismiss={(id) => dispatch({ type: "DISMISS_TOAST", id })}
       />
     </div>
