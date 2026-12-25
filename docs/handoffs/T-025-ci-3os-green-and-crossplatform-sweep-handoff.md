@@ -130,3 +130,9 @@
 - **新暴露的 2 个精确根因与修复**：
   1. **Windows `apps/web-ui/scripts/build.mjs --check-portal` CRLF 漂移**：`index.html`（`70405 vs 70409 B`，差 4 LF）与 `panel.js`（`117712 vs 117713 B`，差 1 LF），精确对应 Windows `core.autocrlf=true` 把 LF 转成 CRLF（仓内 `index.html` 为 `68532 B / 1877 LF`、`panel.js` 为 `117712 B / 1 LF`）→ 新增 `.gitattributes`（`* text=auto eol=lf`；`*.ps1`/`*.bat`/`*.cmd` 保留 `crlf`；图片/归档标记 `binary`）。
   2. **macOS `crates/gridyard-core/tests/t019_wave1.rs:455` 端口回退未触发**：测试占用 `0.0.0.0:first_port`，而 `crates/gridyard-net/src/node.rs::bind_listener` 直接绑定 `[::]:port`（`IPV6_V6ONLY = false`）；macOS/BSD 与 Windows 双栈下两者可同时绑定成功，导致未回退到 `port + 1`（同隐患亦影响 `relay_tickets.rs:157` 与真实跨平台运行）→ 在 `bind_listener` 对非零端口先探测 `0.0.0.0:port` 与 `127.0.0.1:port`（仅遇 `AddrInUse` 跳过）。
+
+## 6. Run `#18`（`1e360ce`）实测复盘与四次修绿
+- **Run `#18`（ID `51803743482`，`main @ 1e360ce`）**：**Linux 连续全绿（`success`，8m 54s）**；**Windows 已全过图标、SBOM 自测、`npm ci`、`typecheck`、`build --check-portal`、全部 85 前端测试、SBOM/license 与 `cargo fmt`**；**macOS 已全过 `gridyard-core`（含 `core_e2e` 4/4 与 `t019_wave1` 4/4）与 `gridyard-fs-atomic`**。
+- **新暴露的 2 个精确根因与顺手预修**：
+  1. **Windows `clippy::needless_return`**：`crates/gridyard-net/src/identity.rs:299` 与 `crates/gridyard-net/src/transfer/meta.rs:1139` 的 `#[cfg(windows)]` 末行 `return Ok(());` 改为 `Ok(())`；全仓 `#[cfg(windows)]` 复扫再预修 `crates/gridyard-core/src/wave2.rs:180` 末行多余 `return`。
+  2. **macOS `crates/gridyard-net/tests/relay_tickets.rs:59` `listen_candidates_exhausted`**：测试原先从 macOS 临时端口段（`49152..=65535`，顺序递增分配）拿 `preferred`，随后同进程 `host`/`a`/`b`/`direct()` 与并行用例 `unjoined_invites_...` 连续占满 `preferred + 1..=8` → 新增 `reserve_occupied_port_with_free_window()` 在非临时段 `20_000..=30_000` 挑选连续空闲窗口并保持 `127.0.0.1:preferred` 占用。

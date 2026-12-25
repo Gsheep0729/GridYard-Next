@@ -152,10 +152,33 @@ fn files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     result
 }
 
+/// 在非临时端口段（避开 Linux 32768+、macOS/Windows 49152+）挑选连续空闲窗口，
+/// 避免 macOS 顺序分配临时端口时被同进程节点或并行测试瞬间占满 `preferred + 1..=8`。
+fn reserve_occupied_port_with_free_window() -> (std::net::TcpListener, u16) {
+    let window = gridyard_net::config::LISTEN_FALLBACK_PORTS;
+    for start in (20_000_u16..=30_000_u16).step_by(usize::from(window) + 2) {
+        let Ok(occupied) = std::net::TcpListener::bind(("127.0.0.1", start)) else {
+            continue;
+        };
+        let all_free = (1..=window).all(|offset| {
+            let port = start + offset;
+            std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()
+                && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+                && !matches!(
+                    std::net::TcpListener::bind(("::", port)),
+                    Err(err) if err.kind() == std::io::ErrorKind::AddrInUse
+                )
+        });
+        if all_free {
+            return (occupied, start);
+        }
+    }
+    panic!("no free non-ephemeral port window available for relay_tickets test");
+}
+
 #[tokio::test]
 async fn tickets_are_atomic_single_use_scoped_bounded_and_memory_only() {
-    let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let preferred = occupied.local_addr().unwrap().port();
+    let (_occupied, preferred) = reserve_occupied_port_with_free_window();
     let mut app = std::path::PathBuf::new();
     let host = Node::configured(1, |c| {
         app = c.app_data_dir.clone();

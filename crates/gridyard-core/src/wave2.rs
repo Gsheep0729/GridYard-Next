@@ -177,12 +177,12 @@ fn is_strictly_inside_canonical_dir(canonical_receive_dir: &Path, canonical_targ
         if direct {
             return true;
         }
-        return canonical_receive_dir
+        canonical_receive_dir
             .to_str()
             .zip(canonical_target.to_str())
             .is_some_and(|(root_str, target_str)| {
                 is_strictly_inside_windows_str(root_str, target_str)
-            });
+            })
     }
     #[cfg(not(windows))]
     {
