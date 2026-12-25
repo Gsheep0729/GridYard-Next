@@ -336,8 +336,11 @@ pub enum NetCommand {
         /// 回执宿主信息。
         reply: oneshot::Sender<Result<RelayHostInfo, NetError>>,
     },
-    /// 关闭中继宿主并拆除全部在途转发。
-    StopRelayHost,
+    /// 关闭中继宿主并拆除全部在途转发，等待端口释放并复位会话级授权位后回执。
+    StopRelayHost {
+        /// 停机完成回执。
+        reply: oneshot::Sender<Result<(), NetError>>,
+    },
     /// 宿主为一对端点签发双角色一次性票据，并经宿主↔端点的既有直连控制流分别投递 `RelayInvite`
     /// （`sender` 票据给发起端，`receiver` 票据给接收端）；两张票据绑定同一中继配对标识。
     IssueRelayInvites {
@@ -443,6 +446,13 @@ pub enum NetCommand {
         port: u16,
         /// 询问结果回执。
         reply: oneshot::Sender<Result<DiscoveredPeer, NetError>>,
+    },
+    /// 仅对已配对设备执行单脉冲存在性探测（`≤ 20` 目标、`3 s` 窗口、single-flight、共享 `32 pkt/s` 预算）。
+    ProbePresence {
+        /// 目标 UDP 发现地址（`last_addrs[0]:disco_inquiry_port`，严禁用 `last_tcp_port`）。
+        targets: Vec<SocketAddr>,
+        /// 本轮完成/合并或跳过回执。
+        reply: oneshot::Sender<()>,
     },
     /// 有界停机：停止新接入 → 网络 / 传输任务有界汇合（≤ `2 s`）→ 回执停机报告。
     Shutdown {

@@ -39,6 +39,7 @@ mod schema;
 mod string_enum;
 mod trust;
 mod util;
+mod wave2_queries;
 
 pub use backup::{
     AddedSkipped, BACKUP_FILE_PREFIX, BACKUP_SCHEMA_VERSION, BackupDocument, BackupPreferences,
@@ -74,6 +75,14 @@ pub use trust::{
     MAX_TMP_CREATE_ATTEMPTS, MAX_TRUST_PINS_BYTES, PinFileSchema, TRUST_PINS_VERSION,
     TRUST_QUEUE_CAPACITY, TrustBackendState, TrustEntry, TrustHandle, TrustState, TrustStatus,
     TrustVisualState,
+};
+pub use wave2_queries::{
+    MAX_CONVERSATION_PREVIEW_CHARS, MAX_PEER_TIMELINE_LIMIT, MAX_RECEIVED_FILES_LIMIT,
+    MAX_RECEIVED_FILES_QUERY_BYTES, MAX_RECENT_CONVERSATIONS_LIMIT, MAX_REMOVE_RECEIVED_RECORDS,
+    PeerTimelineEntry, PeerTimelinePage, PeerTimelineQuery, ReceivedFileCategory, ReceivedFileRow,
+    ReceivedFileSort, ReceivedFileSource, ReceivedFilesPageRows, ReceivedFilesQuery,
+    RecentConversationRecord, RecentConversationsPage, RemoveRecordsResult, TimelineKind,
+    check_lower_uuid, classify_file_category, parse_item_id,
 };
 
 /// 两个 Actor 线程的句柄（停机时取出并显式 `join`）。

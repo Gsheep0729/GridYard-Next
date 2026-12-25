@@ -7,7 +7,7 @@ use gridyard_net::{NetError, TransferDecision};
 use gridyard_proto::control::{ChatAckStatus, LinkTier, RelayInvite, RelayRole, RelayTicket};
 use gridyard_storage::{
     ChatDeliveryState, ChatDirection, ChatMessage, ChatPathTier, PeerCacheUpsert, PeerTier,
-    PreferenceValue, TrustState,
+    TrustState,
 };
 
 use super::*;
@@ -70,6 +70,7 @@ impl CoreRuntime {
                         return Ok(Some(request));
                     }
                     self.execute_request(request).await;
+                    portal_open = self.portal.is_some();
                 }
                 Input::Command(None) => return Ok(None),
                 Input::Network(Some(event)) => {
@@ -164,7 +165,55 @@ impl CoreRuntime {
         Ok(())
     }
 
-    pub(super) async fn execute_request(&mut self, request: CoreRequest) {
+    pub(super) async fn execute_request(&mut self, mut request: CoreRequest) {
+        if let Some(host_query) = request.host_query.take() {
+            match host_query {
+                HostQuery::ResolveSavedItem {
+                    session_id,
+                    item_index,
+                    reply,
+                } => {
+                    let result = match self.storage.as_ref() {
+                        Some(storage) => {
+                            wave2_handlers::resolve_saved_item_for_host(
+                                storage.history(),
+                                &self.live_receive_dir,
+                                &session_id,
+                                item_index,
+                            )
+                            .await
+                        }
+                        None => Err(CoreError::new(
+                            ErrorCode::HistoryStoreCorrupt,
+                            "storage unavailable",
+                        )),
+                    };
+                    let _ = reply.send(result);
+                }
+                HostQuery::NotificationPrivacy { reply } => {
+                    let privacy = match self.storage.as_ref() {
+                        Some(storage) if storage.history().is_available() => {
+                            match storage
+                                .history()
+                                .get_preference(
+                                    gridyard_storage::PreferenceKey::NotificationPrivacy,
+                                )
+                                .await
+                            {
+                                Ok(Some(
+                                    gridyard_storage::PreferenceValue::NotificationPrivacy(p),
+                                )) => p,
+                                _ => gridyard_storage::NotificationPrivacy::HideContent,
+                            }
+                        }
+                        _ => gridyard_storage::NotificationPrivacy::HideContent,
+                    };
+                    let _ = reply.send(privacy);
+                }
+            }
+            request.reply(Ok(()));
+            return;
+        }
         if matches!(request.command(), CoreCommand::ExportBackupSummary) {
             let result = self.export_backup_summary().await;
             request.reply_summary(result);
@@ -303,12 +352,16 @@ impl CoreRuntime {
                 self.await_net_reply(response).await?;
                 Ok(())
             }
-            CoreCommand::StopRelayHost => self
-                .net_handle
-                .command_tx()
-                .send(NetCommand::StopRelayHost)
-                .await
-                .map_err(|_| channel_closed()),
+            CoreCommand::StopRelayHost => {
+                let (reply, response) = oneshot::channel();
+                self.net_handle
+                    .command_tx()
+                    .send(NetCommand::StopRelayHost { reply })
+                    .await
+                    .map_err(|_| channel_closed())?;
+                self.await_net_reply(response).await?;
+                Ok(())
+            }
             CoreCommand::IssueRelayInvites { sender, receiver } => {
                 let mut pairing_id = [0; 16];
                 SystemRandom::new()
@@ -325,8 +378,19 @@ impl CoreRuntime {
                     })
                     .await
                     .map_err(|_| channel_closed())?;
-                self.await_net_reply(response).await?;
-                Ok(())
+                let (sender_invite, receiver_invite) = self.await_net_reply(response).await?;
+                let sender_code = crate::wave2::encode_relay_invite_code(&sender_invite)?;
+                let receiver_code = crate::wave2::encode_relay_invite_code(&receiver_invite)?;
+                self.publish_event(CoreEvent::RelayInviteIssued {
+                    role: crate::RelayInviteRoleDto::Sender,
+                    invite_code: sender_code,
+                })
+                .await?;
+                self.publish_event(CoreEvent::RelayInviteIssued {
+                    role: crate::RelayInviteRoleDto::Receiver,
+                    invite_code: receiver_code,
+                })
+                .await
             }
             CoreCommand::JoinRelay {
                 relay_addr,
@@ -365,60 +429,9 @@ impl CoreRuntime {
                 let _ = self.pairing.record_connection(info);
                 Ok(())
             }
-            CoreCommand::SetReceiveDir { path } => {
-                let destination = PathBuf::from(&path);
-                validate_receive_dir(&destination).await?;
-                if self.portal.is_some() {
-                    return Err(CoreError::new(
-                        ErrorCode::ProtocolViolation,
-                        "stop the web portal before changing its receive directory",
-                    ));
-                }
-                self.storage_ref()?
-                    .history()
-                    .set_preference(PreferenceValue::ReceiveDir(path))
-                    .await
-                    .map_err(storage_error)?;
-                self.receive_dir = Some(destination);
-                Ok(())
-            }
+            CoreCommand::SetReceiveDir { path } => self.set_receive_dir_inner(path).await,
             CoreCommand::SetCompatPublishMode { enabled } => {
-                let prev = self.compat_publish_mode.load(Ordering::SeqCst);
-                let (reply, ack) = oneshot::channel();
-                self.net_handle
-                    .command_tx()
-                    .send(NetCommand::SetCompatPublishMode { enabled, reply })
-                    .await
-                    .map_err(|_| channel_closed())?;
-                ack.await.map_err(|_| channel_closed())?;
-                if let Some(portal) = self.portal_handle()
-                    && let Err(error) = portal.set_compat_publish_mode(enabled).await
-                {
-                    let (rb_reply, rb_ack) = oneshot::channel();
-                    let rb_ok = match self
-                        .net_handle
-                        .command_tx()
-                        .send(NetCommand::SetCompatPublishMode {
-                            enabled: prev,
-                            reply: rb_reply,
-                        })
-                        .await
-                    {
-                        Ok(()) => rb_ack.await.is_ok(),
-                        Err(_) => false,
-                    };
-                    if !rb_ok {
-                        tracing::error!(
-                            target: "gridyard_core",
-                            prev,
-                            enabled,
-                            "failed to roll back net compat_publish_mode after portal error"
-                        );
-                    }
-                    return Err(portal_error(error));
-                }
-                self.compat_publish_mode.store(enabled, Ordering::SeqCst);
-                Ok(())
+                self.apply_compat_publish_mode(enabled).await
             }
             CoreCommand::ExportBackupSummary => {
                 let _ = self.export_backup_summary().await?;
@@ -487,6 +500,55 @@ impl CoreRuntime {
             CoreCommand::SetPeerAlias { peer_id, alias } => {
                 self.set_peer_alias(peer_id, alias).await
             }
+            CoreCommand::RefreshPresence {} => self.handle_refresh_presence().await,
+            CoreCommand::LoadPeerTimeline {
+                peer_id,
+                before_ms,
+                before_kind,
+                before_id,
+                limit,
+            } => {
+                self.handle_load_peer_timeline(peer_id, before_ms, before_kind, before_id, limit)
+                    .await
+            }
+            CoreCommand::ListRecentConversations { limit } => {
+                self.handle_list_recent_conversations(limit).await
+            }
+            CoreCommand::MarkConversationRead { peer_id } => {
+                self.handle_mark_conversation_read(peer_id)
+            }
+            CoreCommand::GetPreferences => self.handle_get_preferences().await,
+            CoreCommand::SetPreference { key, value } => {
+                self.handle_set_preference(key, value).await
+            }
+            CoreCommand::ListReceivedFiles {
+                query,
+                category,
+                source,
+                peer_id,
+                sort,
+                before_sort_key,
+                before_item_id,
+                limit,
+            } => {
+                self.handle_list_received_files(
+                    query,
+                    category,
+                    source,
+                    peer_id,
+                    sort,
+                    before_sort_key,
+                    before_item_id,
+                    limit,
+                )
+                .await
+            }
+            CoreCommand::RemoveReceivedRecords { item_ids } => {
+                self.handle_remove_received_records(item_ids).await
+            }
+            CoreCommand::ClearMissingReceivedRecords => {
+                self.handle_clear_missing_received_records().await
+            }
             CoreCommand::Shutdown => {
                 self.shutdown_requested = true;
                 self.commands.close();
@@ -495,7 +557,7 @@ impl CoreRuntime {
         }
     }
 
-    fn storage_ref(&self) -> Result<&Storage, CoreError> {
+    pub(super) fn storage_ref(&self) -> Result<&Storage, CoreError> {
         self.storage
             .as_ref()
             .ok_or_else(|| CoreError::new(ErrorCode::IoError, "storage is shut down"))
@@ -1037,7 +1099,7 @@ impl CoreRuntime {
         }
     }
 
-    async fn list_known_peers(&self) -> Result<(), CoreError> {
+    pub(super) async fn list_known_peers(&self) -> Result<(), CoreError> {
         let storage = self.storage_ref()?;
         let pins = storage
             .trust()
@@ -1186,7 +1248,7 @@ impl CoreRuntime {
     }
 }
 
-fn parse_peer(value: &str) -> Result<Hex64, CoreError> {
+pub(super) fn parse_peer(value: &str) -> Result<Hex64, CoreError> {
     Hex64::from_hex(value)
         .ok_or_else(|| CoreError::new(ErrorCode::ProtocolViolation, "invalid hex identifier"))
 }
@@ -1213,7 +1275,7 @@ fn parse_target(target: DtoTarget) -> Result<PeerTarget, CoreError> {
     })
 }
 
-async fn validate_receive_dir(path: &std::path::Path) -> Result<(), CoreError> {
+pub(super) async fn validate_receive_dir(path: &std::path::Path) -> Result<(), CoreError> {
     let metadata = tokio::fs::symlink_metadata(path).await.map_err(|_| {
         CoreError::new(
             ErrorCode::PermissionDenied,
@@ -1229,7 +1291,7 @@ async fn validate_receive_dir(path: &std::path::Path) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn channel_closed() -> CoreError {
+pub(super) fn channel_closed() -> CoreError {
     CoreError::new(
         ErrorCode::IoError,
         "network command or reply channel is closed",

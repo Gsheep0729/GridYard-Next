@@ -538,3 +538,100 @@ describe("Portal wire schemas (zod v4 & zod/mini)", () => {
     assert.equal(tokens.TOKEN_SCHEMA_VERSION, "1.0.0");
   });
 });
+
+describe("core_dtos.v1_3_wave2.json & host_ipc.v1_3_wave2.json <-> Zod v4 parity", () => {
+  const wave2 = JSON.parse(
+    readFileSync(
+      resolve(repoRoot, "crates/gridyard-core/tests/fixtures/core_dtos.v1_3_wave2.json"),
+      "utf8",
+    ),
+  );
+  const hostIpc = JSON.parse(
+    readFileSync(
+      resolve(repoRoot, "crates/gridyard-core/tests/fixtures/host_ipc.v1_3_wave2.json"),
+      "utf8",
+    ),
+  );
+
+  it("accepts every valid Wave 2 command vector", () => {
+    assert.equal(wave2.schema, "gridyard.core_dto.v1_3_wave2");
+    for (const vec of wave2.commands) {
+      const parsed = schemas.coreCommandSchema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        true,
+        `wave2 command "${vec.name}" rejected: ${parsed.success ? "" : JSON.stringify(parsed.error.issues)}`,
+      );
+    }
+  });
+
+  it("accepts every valid Wave 2 event vector", () => {
+    for (const vec of wave2.events) {
+      const parsed = schemas.coreEventSchema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        true,
+        `wave2 event "${vec.name}" rejected: ${parsed.success ? "" : JSON.stringify(parsed.error.issues)}`,
+      );
+    }
+  });
+
+  it("rejects every invalid Wave 2 vector", () => {
+    for (const vec of wave2.invalid) {
+      const schema = vec.kind === "command" ? schemas.coreCommandSchema : schemas.coreEventSchema;
+      const parsed = schema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        false,
+        `wave2 invalid vector "${vec.name}" (${vec.stage}) must be rejected`,
+      );
+    }
+  });
+
+  it("validates host_ipc.v1_3_wave2.json reveal_saved_item args and HostCommandError 6-code map", () => {
+    assert.equal(hostIpc.schema, "gridyard.host_ipc.v1_3_wave2");
+    for (const vec of hostIpc.reveal_saved_item_valid) {
+      assert.equal(
+        schemas.revealSavedItemArgsSchema.safeParse(vec.args).success,
+        true,
+        `host ipc valid "${vec.name}" rejected`,
+      );
+    }
+    for (const vec of hostIpc.reveal_saved_item_invalid) {
+      assert.equal(
+        schemas.revealSavedItemArgsSchema.safeParse(vec.args).success,
+        false,
+        `host ipc invalid "${vec.name}" must be rejected`,
+      );
+    }
+    for (const err of hostIpc.host_command_errors_valid) {
+      assert.equal(
+        schemas.hostCommandErrorSchema.safeParse(err).success,
+        true,
+        `host error valid "${err.code}" rejected`,
+      );
+    }
+    for (const err of hostIpc.host_command_errors_invalid) {
+      assert.equal(
+        schemas.hostCommandErrorSchema.safeParse(err).success,
+        false,
+        `host error invalid "${JSON.stringify(err)}" must be rejected`,
+      );
+    }
+    assert.equal(
+      schemas.hostEnvSchema.safeParse({
+        platform: "linux",
+        dmabuf_disabled: true,
+        default_material: "solid",
+        tray_available: false,
+        receive_dir: "/tmp/recv",
+        compat_publish_mode: false,
+        device_name: "DEV",
+        app_version: "0.1.0",
+        portal_disabled_by_env: true,
+        portal_port_override: 9443,
+      }).success,
+      true,
+    );
+  });
+});

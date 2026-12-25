@@ -44,6 +44,7 @@ async fn direct(a: &Node, b: &Node) -> PeerTarget {
 #[tokio::test]
 async fn relay_rendezvous_uses_endpoint_tls_and_forbids_chat_then_cleans_sockets() {
     let disabled = Node::start(1).await;
+    // B9 (DEC-026): explicit StartRelayHost authorizes the session-level atomic flag and emits RelayHostChanged.
     let (reply, rx) = oneshot::channel();
     disabled
         .handle
@@ -51,10 +52,16 @@ async fn relay_rendezvous_uses_endpoint_tls_and_forbids_chat_then_cleans_sockets
         .send(NetCommand::StartRelayHost { reply })
         .await
         .unwrap();
-    assert_eq!(
-        rx.await.unwrap().unwrap_err().code,
-        ErrorCode::PermissionDenied
-    );
+    let disabled_info = rx.await.unwrap().unwrap();
+    assert!(disabled_info.addr.ip().is_loopback());
+    let (stop_tx, stop_rx) = oneshot::channel();
+    disabled
+        .handle
+        .command_tx()
+        .send(NetCommand::StopRelayHost { reply: stop_tx })
+        .await
+        .unwrap();
+    stop_rx.await.unwrap().unwrap();
     disabled.shutdown().await;
 
     let host = Node::configured(1, |config| config.relay_host_enabled = true).await;
@@ -276,11 +283,13 @@ async fn relay_rendezvous_uses_endpoint_tls_and_forbids_chat_then_cleans_sockets
         );
     }
     assert!(gridyard_net::audit::relay_counters().relayed_bytes > 0);
+    let (stop_tx, stop_rx) = oneshot::channel();
     host.handle
         .command_tx()
-        .send(NetCommand::StopRelayHost)
+        .send(NetCommand::StopRelayHost { reply: stop_tx })
         .await
         .unwrap();
+    stop_rx.await.unwrap().unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
         while gridyard_net::audit::relay_counters().live_sockets != 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;

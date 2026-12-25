@@ -1,7 +1,7 @@
 # 01 — 协议 v2 线编码、两级代次与四阶段确认（Proto v2 Wire & ACK）
 
-- **文档状态**：**`FROZEN (v1.2, 2026-12-25)`** —— `gridyard-proto`（`T-010`）、`gridyard-net` / `gridyard-core`（`T-011`）与 `gridyard-server`（`Phase 1.5`）的唯一协议基准，亦是 `tests/e2e-oracle/README.md` 独立黑盒验收的对齐基准（v1.2 合入 `DEC-024` Wave 1 增量：`DEFAULT_DISCO_PORT = 35100`、B1/B2 有界发现与单播询问、附录 A `GY1-` 连接名片与物理网卡 IP 四档排序）。
-- **依据来源**：`AGENTS.md` §2.1–2.3；`docs/decisions/DECISION-REGISTER.md` v2.3（`DEC-004`/`005`/`016`/`017`/`018`/`019`/`022`/`024`、`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.4（§1.2、§3.3、§4 模块 2–4、§5）；`docs/handoffs/batch2-decision-sheet.md` §8 终局签收（`B2-D01`–`D10`）；升格对象 `docs/handoffs/spec-drafts/01-proto-v2-wire-and-ack.draft.md`；`P0-M1`/`M3b`/`M4`/`M5`/`M7`/`M8` 实测收据。
+- **文档状态**：**`FROZEN (v1.3, 2026-12-25)`** —— `gridyard-proto`（`T-010`）、`gridyard-net` / `gridyard-core`（`T-011`）与 `gridyard-server`（`Phase 1.5`）的唯一协议基准，亦是 `tests/e2e-oracle/README.md` 独立黑盒验收的对齐基准（v1.3 合入 `DEC-024` B14 存在性询问与 `DEC-026` B9 中继宿主会话级授权/配额/`GYR1-` 整串邀请及 Wave 2 增量夹具口径；§1–§11、`MsgType` 与附录 A 零线协议变更）。
+- **依据来源**：`AGENTS.md` §2.1–2.3；`docs/decisions/DECISION-REGISTER.md` v2.4（`DEC-004`/`005`/`016`/`017`/`018`/`019`/`022`/`024`/`026`、`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.5（§1.2、§3.3、§4 模块 2–4、§5）；`docs/handoffs/batch2-decision-sheet.md` §8 终局签收（`B2-D01`–`D10`）；升格对象 `docs/handoffs/spec-drafts/01-proto-v2-wire-and-ack.draft.md`；`P0-M1`/`M3b`/`M4`/`M5`/`M7`/`M8` 实测收据。
 - **变更控制**：本文件任何线字段、码位、常量或状态转移的变更，必须先在 `DECISION-REGISTER.md` 登记并取得用户确认，再修订本文件并递增版本；执行代理严禁擅自变更。
 - **收据迁移声明**：`m4`（`18 B` 帧头 / `14 B` 流头）、`m8`（`256 KiB` 帧）、`m3b`（`1,000,000 B` 块）的既有收据基于已被终稿推翻的布局，**不直接迁移**；本文只沿用其语义结论，字节级行为以 §13 金标准向量与重跑 Oracle 为准。
 
@@ -287,12 +287,20 @@ stateDiagram-v2
   - `rescan_peers` 触发固定 `2` 脉冲、间隔 `DISCOVERY_PULSE_INTERVAL = 200 ms`、UI 冷却 `10 s`，全局受 `MAX_DISCOVERY_RESPONSES_PER_SECOND = 32 pkt/s` 与 `MAX_DISCO_TARGETS = 8` 约束；
   - `inquire_peer { address }` 仅接受私网/回环 IPv4/IPv6 字面量（`is_lan_or_loopback`），严禁公网 IP、主机名与 DNS 解析（非法入参同步返回既有 `ProtocolViolation`）；默认目标端口 `DEFAULT_DISCO_PORT = 35100`，单播既有 `Hello`（`is_reply = false`），单次 `≤ 2` 包（间隔 `200 ms`）、等待窗口 `DISCOVERY_RECV_TIMEOUT = 3 s`、UI 冷却 `5 s`；
   - 应答须通过 `peer_id == BLAKE3(pubkey)` 一致性校验后产出 `peer_discovered`（向后兼容可选字段 `source: "broadcast" | "inquiry" | "presence"`）；超时或失败产出 `inquiry_failed { address, reason }`（封闭 4 值 `"no_reply" | "invalid_address" | "rate_limited" | "discovery_unavailable"`，零新错误码）。
+- **`B14` 已配对设备存在性询问（`DEC-024` Wave 2，零线协议变更）**：
+  - 入口为无字段单元命令 `{"type":"refresh_presence"}`（禁止多余字段），仅探测 `trust_pins.json` 中 `state == Trusted && mismatch_locked == false` 且近 30 天（`2_592_000_000 ms`）内活跃（`last_seen_ms > 0`）的前 `20` 台未认证直连设备（跳过已有认证连接；按 `last_seen_ms DESC, peer_id ASC` 排序）。
+  - 每台仅取 `peers_cache.last_addrs[0]` 发往 **UDP 发现端口 `disco_inquiry_port`**（默认 `35100`，严禁使用 `last_tcp_port`）；底层走批量单脉冲 `NetCommand::ProbePresence` / `DiscoCommand::PresenceRound`，每台 `1` 个既有 `Hello`（`is_reply = false`，无 `200 ms` 第二脉冲）、单轮 `≤ 20` 包、`3 s` 汇总窗口、共享 `≤ 32 pkt/s` 预算、single-flight 在途合并。
+  - 应答通过 `peer_id == BLAKE3(pubkey)` 校验后复用 `peer_discovered`（`source = "presence"`），轮末重发 `known_peers_snapshot`；`presence` 应答未认证，绝不冒充 TLS 认证 `"online"`。节奏为启动 `1` 次 + 前台每 `60 s` `1` 次（失焦暂停）+ 手动 `5 s` 冷却；关闭 `presence_auto_refresh` 仅停止自动轮询。超时/限速/发现不可用静默跳过，不发 `CoreEvent::Error` 或 `inquiry_failed`。
+- **`B9` 临时中继宿主会话级授权、配额与 `GYR1-` 整串邀请（`DEC-026` Wave 2）**：
+  - 生产桌面默认 `relay_host_enabled = false`，`NodeCtx.relay_host_authorized: Arc<AtomicBool>` 仅在显式 `start_relay_host` 命令分支原子置位（失败回滚，不落 `app_preferences`、重启归 `false`）；`stop_relay_host` 经内部 oneshot 等待停稳后复位并由 `NodeActor` 单一发射点发出 `NetEvent::RelayHostChanged`。宿主持续运行至 `stop_relay_host`/停机，`RELAY_TICKET_TTL = 60 s` 仅代表单张票据寿命。
+  - 配额/TTL 常量固化：`RELAY_TICKET_TTL = 60 s`、`RELAY_MAX_PAIRS = 8`（`16` 条腿）、`MAX_ISSUED_TICKETS = 8192`、`RELAY_PENDING_IDLE = 30 s`、`RELAY_SWEEP_PERIOD = 200 ms`、`RELAY_FORWARD_BUFFER_BYTES = 64 KiB`、`FORWARD_BYTES_PER_SECOND = 32 MiB/s`、邀请投递/前导/`RelayReady` 超时 `≤ 3 s`、`MsgType::RelayInvite = 0x0603`（载荷 `≤ 4096 B`）。
+  - `GYR1-` 整串邀请（纯剪贴板/QR 承载，不新增 `MsgType`、不改 `0x0603` 线帧）：`"GYR1-" + base64url_nopad(UTF8(紧凑 JSON))`，扁平六字段 `{"relay_addr","session_id","ticket_id","role","expires_at_ms","mac_hex"}`（`deny_unknown_fields`、`session_id` 非全零 32-hex、`ticket_id` 32-hex、`expires_at_ms` 十进制字符串、`mac_hex` 64-hex）；前端 `shared/relay_invite.ts` 校验后直映射既有 `join_relay`；凭据严禁入日志、`CoreError.detail` 或 Toast。`DEC-016` 端点侧拒聊 `ChatRelayForbidden` 不变。
 
 ## 13. 共享 JSON 契约夹具与金标准向量
 
 - **目录**：`crates/gridyard-proto/tests/fixtures/`（由 `T-010` W3-Proto 落地；实现与 Oracle 共用，Rust 集成测试逐向量断言）。
 - **通用结构**：每个文件为 `{ "schemaVersion": 1, "frozen": "FROZEN (v1.1, 2026-12-20)", "vectors": [ { "name": string, "input": object, "expect": object } ] }`；负向向量以 `expect.error` 给出 `02` 中的规范错误码字符串。
-- **Wave 1 增量夹具口径（`DEC-024`–`DEC-027`）**：既有 `crates/gridyard-proto/tests/fixtures/*.v1.json` 与 `crates/gridyard-core/tests/fixtures/core_dtos.v1.json` 保持零修改；Wave 1 新增命令/事件、可选 `peer_discovered.source` 与 `GY1-` 连接名片编解码向量一律采用增量夹具或独立单测校验。
+- **Wave 1 / Wave 2 增量夹具口径（`DEC-024`–`DEC-027`）**：既有 `crates/gridyard-proto/tests/fixtures/*.v1.json` 与 `crates/gridyard-core/tests/fixtures/core_dtos.{v1,v1_2_ext,v1_3_wave1}.json` 保持零修改；Wave 2 全部新增命令/事件与边界样本统一写入独立夹具 `crates/gridyard-core/tests/fixtures/core_dtos.v1_3_wave2.json`（`schema: "gridyard.core_dto.v1_3_wave2"`）并配独立集成单测校验（`CoreCommand::TAGS = 36`、`CoreEvent::TAGS = 44`）。
 
 | 文件名 | 覆盖 | `input` / `expect` 要点 |
 | :--- | :--- | :--- |

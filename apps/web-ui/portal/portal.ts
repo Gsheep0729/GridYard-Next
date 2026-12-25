@@ -448,7 +448,7 @@ function renderBadge(): void {
     icon = "shield-off";
   } else if (state.mode === "http_compat") {
     className = "gy-badge gy-badge-plaintext";
-    label = "明文 HTTP · 未加密";
+    label = "明文 HTTP 未加密";
     icon = "alert";
   } else if (state.verifyState === "verified") {
     className = "gy-badge gy-badge-verified";
@@ -579,10 +579,19 @@ function stopLockTimer(): void {
   }
 }
 
+function formatLockRemainingLabel(remainingMs: number): string {
+  const secs = Math.max(0, Math.ceil(remainingMs / 1000));
+  if (secs <= 60) {
+    return `剩余 ${secs} 秒`;
+  }
+  return `剩余 ${formatCountdownMs(remainingMs)}`;
+}
+
 function updateLockCountdown(): void {
   if (state.lockedUntilMs === null) {
     stopLockTimer();
     setHidden("lock-banner", true);
+    setHidden("pin-attempts", false);
     return;
   }
   const remaining = state.lockedUntilMs - Date.now();
@@ -591,7 +600,8 @@ function updateLockCountdown(): void {
     return;
   }
   setHidden("lock-banner", false);
-  setText("lock-countdown", formatCountdownMs(remaining));
+  setHidden("pin-attempts", true);
+  setText("lock-countdown", formatLockRemainingLabel(remaining));
   setText("lock-until", formatLocalClock(state.lockedUntilMs));
 }
 
@@ -599,7 +609,8 @@ function applyPinLock(untilMs: number): void {
   const safeUntil = Math.max(untilMs, Date.now() + 1_000);
   state.lockedUntilMs = safeUntil;
   persistLockUntilMs(safeUntil);
-  clearSession("PIN 连续错误 5 次，已锁定 60 秒并作废当前令牌。");
+  clearSession("PIN 连续错误 5 次，已锁定 60 秒，请等待解锁后重新输入。");
+  setHidden("pin-attempts", true);
   clearPinInputs();
   stopLockTimer();
   updateLockCountdown();
@@ -612,6 +623,8 @@ function clearPinLock(): void {
   state.lockedUntilMs = null;
   clearPersistedLock();
   setHidden("lock-banner", true);
+  setHidden("pin-attempts", false);
+  setText("pin-attempts", "最多连续尝试 5 次，错 5 次锁定 60 秒");
   renderControls();
 }
 
@@ -620,7 +633,7 @@ function renderSessionMeta(): void {
   if (verifyLabel) {
     if (state.mode === "http_compat") {
       verifyLabel.className = "gy-meta-chip gy-meta-chip-warn";
-      verifyLabel.textContent = "明文 HTTP · 未加密";
+      verifyLabel.textContent = "明文 HTTP 未加密";
     } else if (state.verifyState === "verified") {
       verifyLabel.className = "gy-meta-chip gy-meta-chip-ok";
       verifyLabel.textContent = "指纹已核验";
@@ -695,6 +708,9 @@ function renderControls(): void {
 
   setHidden("cert-alert-banner", !state.certChangedAlert || mismatch);
   setHidden("mismatch-banner", !mismatch);
+  if (mismatch || locked) {
+    setHidden("pin-attempts", true);
+  }
   renderSessionMeta();
   renderBadge();
 }
@@ -766,18 +782,21 @@ function showReceipt(fileName: string, bytesDec: string, sha256Hex: string, orig
 }
 
 function enterMismatch(message: string): void {
+  const fullMessage = message.includes("关闭本页")
+    ? message
+    : `${message}请关闭本页并回到电脑端核对地址与证书指纹，切勿输入 PIN。`;
   state.verifyState = "mismatch";
   state.verifiedFirst16 = null;
   state.verifiedLast16 = null;
   state.certChangedAlert = false;
   clearPersistedVerification();
-  setText("mismatch-text", message);
-  setText("verify-status", message);
+  setText("mismatch-text", fullMessage);
+  setText("verify-status", "");
   if (state.activeXhr) {
     state.activeXhr.abort();
     state.activeXhr = null;
   }
-  clearSession(message);
+  clearSession("");
   renderControls();
 }
 
@@ -1004,7 +1023,7 @@ function connectSocket(): void {
     if (closeEvent.code === 1008) {
       clearSession("会话已过期、被撤销或未通过校验，请重新输入 PIN。");
       showUploadErrorBanner(
-        "会话已失效 · 临时文件已清理",
+        "会话已失效，临时文件已清理",
         "会话已过期或被桌面端撤销。若有进行中的上传，服务端已自动清理未完成的 .part 临时文件（一期不支持浏览器断点续传）。",
       );
       return;
@@ -1073,7 +1092,7 @@ function handleVerifyFingerprint(): void {
     enterMismatch(
       getLocalizedErrorMessage(
         "CertificateFingerprintMismatch",
-        "证书指纹与桌面端展示不一致，已中止流程并禁用 PIN 输入与上传。",
+        "证书指纹与桌面端展示不一致，已禁用本页输入与上传。请关闭本页并回到电脑端核对地址与证书指纹，切勿输入 PIN。",
       ),
     );
   }
@@ -1209,7 +1228,7 @@ async function submitPin(): Promise<void> {
       enterMismatch(
         getLocalizedErrorMessage(
           "CertificateFingerprintMismatch",
-          "证书指纹与桌面端展示不一致，已中止流程并禁用 PIN 输入与上传。",
+          "证书指纹与桌面端展示不一致，已禁用本页输入与上传。请关闭本页并回到电脑端核对地址与证书指纹，切勿输入 PIN。",
         ),
       );
       return;
@@ -1385,7 +1404,7 @@ function uploadSelectedFile(): void {
     finishXhr();
     setProgress(0, "0 B", formatBytes(file.size), true);
     showUploadErrorBanner(
-      "上传已取消 · 结果待确认",
+      "上传已取消，结果待确认",
       "已中止发送，但浏览器未收到服务端清理回执，请在桌面端核查正式文件与 .part 临时文件（一期不支持浏览器断点续传，如需发送请重新开始）。",
     );
     setText("upload-status", "上传已取消。");
@@ -1395,7 +1414,7 @@ function uploadSelectedFile(): void {
     finishXhr();
     setProgress(0, "0 B", formatBytes(file.size), true);
     showUploadErrorBanner(
-      "连接中断 · 结果待确认",
+      "连接中断，结果待确认",
       "与本地桌面端的连接已断开，浏览器未收到服务端终态回执，无法确认正式文件或 .part 临时文件状态，请在桌面端核查后再决定是否重发。",
     );
     setText("upload-status", "上传中断：连接已断开。");
@@ -1405,7 +1424,7 @@ function uploadSelectedFile(): void {
     finishXhr();
     setProgress(0, "0 B", formatBytes(file.size), true);
     showUploadErrorBanner(
-      "上传超时 · 结果待确认",
+      "上传超时，结果待确认",
       "上传响应超时，浏览器未收到服务端终态回执，无法确认正式文件或 .part 临时文件状态，请在桌面端核查后再决定是否重发。",
     );
     setText("upload-status", "上传超时。");
@@ -1446,7 +1465,7 @@ function uploadSelectedFile(): void {
     if (xhr.status === 401) {
       clearSession("会话已过期或已被撤销，请重新输入 PIN。");
       showUploadErrorBanner(
-        "会话已过期 · 结果待确认",
+        "会话已过期，结果待确认",
         "会话令牌已失效，浏览器未收到服务端终态回执，请在桌面端核查正式文件与 .part 临时文件后重新输入 PIN。",
       );
       return;
@@ -1456,7 +1475,7 @@ function uploadSelectedFile(): void {
       enterMismatch(
         getLocalizedErrorMessage(
           "CertificateFingerprintMismatch",
-          "证书指纹与桌面端展示不一致，已中止流程并禁用 PIN 输入与上传。",
+          "证书指纹与桌面端展示不一致，已禁用本页输入与上传。请关闭本页并回电脑核对，切勿输入 PIN。",
         ),
       );
       return;
@@ -1477,12 +1496,12 @@ function uploadSelectedFile(): void {
     setProgress(0, "0 B", formatBytes(file.size), true);
     if (fallbackCode === "PublishedButSourceRetained") {
       showUploadErrorBanner(
-        "文件已发布 · 临时文件仍保留",
+        "文件已发布，临时文件仍保留",
         `${baseMsg} 请在桌面端核查并处理保留的 .part 文件。`,
       );
     } else {
       showUploadErrorBanner(
-        "上传未完成 · 结果待确认",
+        "上传未完成，结果待确认",
         `${baseMsg} 请求未收到可证明落盘终态的回执，请在桌面端核查文件与临时文件。`,
       );
     }
@@ -1494,7 +1513,7 @@ function uploadSelectedFile(): void {
   } catch {
     finishXhr();
     showUploadErrorBanner(
-      "发送失败 · 结果待确认",
+      "发送失败，结果待确认",
       "浏览器无法读取或发送所选文件，未收到服务端终态回执；请在桌面端核查正式文件与 .part 临时文件。",
     );
   }

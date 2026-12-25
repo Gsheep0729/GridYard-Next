@@ -81,7 +81,7 @@ function makeStorage(map) {
   };
 }
 
-function page({ saved = new Map(), local = new Map(), bootOverride = null } = {}) {
+function page({ saved = new Map(), local = new Map(), bootOverride = null, fetchImpl = null } = {}) {
   const elements = new Map();
   const inputIds = new Set([
     "fp-first", "fp-last", "file",
@@ -178,6 +178,9 @@ function page({ saved = new Map(), local = new Map(), bootOverride = null } = {}
     clearTimeout() {},
     fetch: async (url, init) => {
       fetches.push({ url, init });
+      if (fetchImpl) {
+        return fetchImpl(url, init);
+      }
       return { status: 204, ok: true, headers: { get: () => null }, json: async () => ({}) };
     },
     console,
@@ -227,6 +230,9 @@ test("mismatch disables PIN and upload and programmatic clicks cannot bypass it"
   assert.equal(element("pin-btn").disabled, true);
   assert.equal(element("upload-btn").disabled, true);
   assert.equal(element("upload-panel").hidden, true);
+  assert.equal(element("verify-status").textContent, "");
+  assert.equal(element("pin-attempts").hidden, true);
+  assert.equal(element("mismatch-text").textContent.includes("CertificateFingerprintMismatch"), false);
   assert.equal(saved.has(VERIFIED_FP_KEY), false);
   for (let i = 0; i < 6; i += 1) {
     element(`pin-${i}`).value = String(i + 1);
@@ -306,7 +312,7 @@ test("http_compat mode shows compat banner with countdown and never crashes on n
   });
   assert.equal(element("compat-banner").hidden, false);
   assert.equal(element("verify").hidden, true);
-  assert.equal(element("badge-text").textContent, "明文 HTTP · 未加密");
+  assert.equal(element("badge-text").textContent, "明文 HTTP 未加密");
   assert.ok(element("compat-countdown").textContent.length > 0);
 });
 
@@ -377,22 +383,49 @@ test("upload error copy distinguishes PublishedButSourceRetained and unknown net
       message: "文件已写入目标目录，但临时文件未能移除，请人工核查",
     });
     xhrs[0].onload();
-    assert.equal(element("upload-error-title").textContent, "文件已发布 · 临时文件仍保留");
+    assert.equal(element("upload-error-title").textContent, "文件已发布，临时文件仍保留");
     assert.equal(element("upload-error-text").textContent.includes("已自动清理"), false);
     assert.equal(element("upload-error-text").textContent.includes("保留"), true);
 
     element("upload-btn").dispatch("click");
     assert.equal(xhrs.length, 2);
     xhrs[1].onerror();
-    assert.equal(element("upload-error-title").textContent, "连接中断 · 结果待确认");
+    assert.equal(element("upload-error-title").textContent, "连接中断，结果待确认");
     assert.equal(element("upload-error-text").textContent.includes("未写入正式文件"), false);
 
     element("upload-btn").dispatch("click");
     assert.equal(xhrs.length, 3);
     xhrs[2].ontimeout();
-    assert.equal(element("upload-error-title").textContent, "上传超时 · 结果待确认");
+    assert.equal(element("upload-error-title").textContent, "上传超时，结果待确认");
     assert.equal(element("upload-error-text").textContent.includes("未写入正式文件"), false);
   } finally {
     delete globalThis.__mockXhrClass;
   }
+});
+
+test("PIN lock hides remaining attempts and formats <=60s wait in Chinese seconds", async () => {
+  const lockUntil = String(Date.now() + 60_000);
+  const { element } = page({
+    fetchImpl: async () => ({
+      ok: false,
+      status: 423,
+      headers: { get: () => null },
+      async json() {
+        return { error_code: "PinLocked", locked_until_ms: lockUntil };
+      },
+    }),
+  });
+  for (let i = 0; i < 6; i += 1) {
+    element(`pin-${i}`).value = "9";
+  }
+  await element("pin-btn").dispatch("click");
+  await settle();
+  await settle();
+  assert.equal(element("lock-banner").hidden, false);
+  assert.equal(element("pin-attempts").hidden, true);
+  assert.match(element("lock-countdown").textContent, /^剩余 \d+ 秒$/);
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(element(`pin-${i}`).disabled, true);
+  }
+  assert.equal(element("pin-btn").disabled, true);
 });

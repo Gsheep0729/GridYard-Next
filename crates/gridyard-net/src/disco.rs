@@ -4,7 +4,7 @@
 //! 发现报文不经过 TLS，也不改变信任库、连接表或传输状态。收到的 `Hello` 只生成
 //! [`NetEvent::PeerDiscovered`] 候选；主动连接仍必须由组合根显式发出 `NetCommand::Connect`。
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,6 +29,7 @@ pub(crate) const DISCOVERY_PULSE_INTERVAL: Duration = Duration::from_millis(200)
 pub(crate) const MAX_DISCO_TARGETS: usize = 8;
 const DISCO_CMD_QUEUE: usize = 32;
 const MAX_PENDING_INQUIRIES: usize = 16;
+const MAX_PRESENCE_TARGETS: usize = 20;
 const IPV6_LINK_LOCAL_ALL_NODES: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1);
 
 /// 发现任务控制命令（经有界通道投递，与 UDP 接收循环共享单一 `32 pkt/s` 限速预算）。
@@ -41,6 +42,16 @@ pub(crate) enum DiscoCommand {
         port: u16,
         reply: oneshot::Sender<Result<DiscoveredPeer, NetError>>,
     },
+    PresenceRound {
+        targets: Vec<SocketAddr>,
+        reply: oneshot::Sender<()>,
+    },
+}
+
+struct ActivePresenceRound {
+    pending: BTreeMap<SocketAddr, ()>,
+    deadline: Instant,
+    reply: oneshot::Sender<()>,
 }
 
 /// 发现任务句柄（仅持发送端，无锁跨任务共享）。
@@ -242,6 +253,7 @@ async fn send_pulse_batch(
 fn next_timer_deadline(
     scheduled_pulses: &VecDeque<Instant>,
     pending_inquiries: &[PendingInquiry],
+    presence_round: Option<&ActivePresenceRound>,
     now: Instant,
 ) -> Instant {
     let mut next = now + DISCOVERY_RECV_TIMEOUT;
@@ -259,6 +271,11 @@ fn next_timer_deadline(
         if pending.deadline < next {
             next = pending.deadline;
         }
+    }
+    if let Some(round) = presence_round
+        && round.deadline < next
+    {
+        next = round.deadline;
     }
     next
 }
@@ -374,6 +391,7 @@ async fn run_discovery(
     let mut outbound_times = VecDeque::new();
     let mut scheduled_pulses = VecDeque::new();
     let mut pending_inquiries: Vec<PendingInquiry> = Vec::new();
+    let mut presence_round: Option<ActivePresenceRound> = None;
     let local_peer_id = ctx.identity.peer_id();
     let socket_is_ipv6 = local_addr.is_some_and(|addr| addr.is_ipv6());
 
@@ -384,7 +402,12 @@ async fn run_discovery(
 
     loop {
         let now = Instant::now();
-        let next_deadline = next_timer_deadline(&scheduled_pulses, &pending_inquiries, now);
+        let next_deadline = next_timer_deadline(
+            &scheduled_pulses,
+            &pending_inquiries,
+            presence_round.as_ref(),
+            now,
+        );
         enum Step {
             Cancel,
             Command(Option<DiscoCommand>),
@@ -408,6 +431,9 @@ async fn run_discovery(
                         gridyard_proto::error_code::ErrorCode::NoReachablePath,
                         "discovery_unavailable",
                     )));
+                }
+                if let Some(round) = presence_round.take() {
+                    let _ = round.reply.send(());
                 }
                 return Ok(());
             }
@@ -484,6 +510,43 @@ async fn run_discovery(
                     reply,
                 });
             }
+            Step::Command(Some(DiscoCommand::PresenceRound { targets, reply })) => {
+                // Single-flight: if a round is already running, coalesce silently without extra packets.
+                if presence_round.is_some() {
+                    let _ = reply.send(());
+                    continue;
+                }
+                let Ok(packet) = encode_local_hello(&ctx, false) else {
+                    let _ = reply.send(());
+                    continue;
+                };
+                let mut pending = BTreeMap::new();
+                for target in targets.into_iter().take(MAX_PRESENCE_TARGETS) {
+                    if !is_lan_or_loopback(target.ip()) || target.port() == 0 {
+                        continue;
+                    }
+                    if target.is_ipv6() != socket_is_ipv6 {
+                        continue;
+                    }
+                    let send_now = Instant::now();
+                    if !has_rate_budget(&mut outbound_times, send_now) {
+                        break;
+                    }
+                    if send_hello_packet(&socket, &packet, target).await {
+                        outbound_times.push_back(send_now);
+                        pending.insert(target, ());
+                    }
+                }
+                if pending.is_empty() {
+                    let _ = reply.send(());
+                } else {
+                    presence_round = Some(ActivePresenceRound {
+                        pending,
+                        deadline: Instant::now() + DISCOVERY_RECV_TIMEOUT,
+                        reply,
+                    });
+                }
+            }
             Step::Timer => {
                 let now = Instant::now();
                 while scheduled_pulses.front().is_some_and(|&at| now >= at) {
@@ -524,6 +587,13 @@ async fn run_discovery(
                     }
                 }
                 pending_inquiries = still_pending;
+                if presence_round
+                    .as_ref()
+                    .is_some_and(|round| expire_now >= round.deadline)
+                    && let Some(round) = presence_round.take()
+                {
+                    let _ = round.reply.send(());
+                }
             }
             Step::Packet(None) => continue,
             Step::Packet(Some((length, source))) => {
@@ -571,8 +641,13 @@ async fn run_discovery(
                     MsgType::Hello => {
                         let matched_any =
                             pending_inquiries.iter().any(|item| item.target == source);
+                        let matched_presence = presence_round
+                            .as_ref()
+                            .is_some_and(|round| round.pending.contains_key(&source));
                         let disco_source = if matched_any {
                             DiscoverySource::Inquiry
+                        } else if matched_presence {
+                            DiscoverySource::Presence
                         } else {
                             DiscoverySource::Broadcast
                         };
@@ -594,6 +669,17 @@ async fn run_discovery(
                                 }
                             }
                             pending_inquiries = still_pending;
+                        } else if matched_presence {
+                            ctx.emit(NetEvent::PeerDiscovered { info }).await;
+                            let finished = if let Some(round) = presence_round.as_mut() {
+                                round.pending.remove(&source);
+                                round.pending.is_empty()
+                            } else {
+                                false
+                            };
+                            if finished && let Some(round) = presence_round.take() {
+                                let _ = round.reply.send(());
+                            }
                         } else {
                             ctx.emit(NetEvent::PeerDiscovered { info }).await;
                         }

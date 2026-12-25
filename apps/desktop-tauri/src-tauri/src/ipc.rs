@@ -1,21 +1,134 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! 极薄 Tauri IPC 桥接层：零业务裁决逻辑，全部安全校验/授权/覆盖避让留在 Rust 核心 crate。
 
+use std::collections::HashSet;
 use std::path::{Component, Path};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 
-use gridyard_core::{CoreCommand, CoreHandle};
-use gridyard_web_portal::PortalHandle;
+use gridyard_core::{CoreCommand, CoreError, CoreHandle};
+use gridyard_proto::error_code::ErrorCode;
 use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
+use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
 
 use crate::host::{platform_name, HostEnvDto, LanCandidateDto};
 use crate::single_instance::ActivateListener;
+use crate::tray::TrayHandle;
+
+const MAX_HOST_DETAIL_BYTES: usize = 256;
+
+/// 宿主侧 B15 待确认传输请求与隐藏期间未读聊天计数（短锁维护，绝不跨 `.await`）。
+#[derive(Debug, Default)]
+pub struct NotificationTracker {
+    pending_offers: HashSet<String>,
+    unread_chat_count: usize,
+}
+
+impl NotificationTracker {
+    /// 登记一条待确认的入站传输请求并返回最新总待处理数。
+    pub fn on_offer(&mut self, session_id: String) -> usize {
+        self.pending_offers.insert(session_id);
+        self.pending_count()
+    }
+
+    /// 移除已确认/拒绝/取消/终态的传输请求并返回最新总待处理数。
+    pub fn on_offer_resolved(&mut self, session_id: &str) -> usize {
+        self.pending_offers.remove(session_id);
+        self.pending_count()
+    }
+
+    /// 隐藏态收到一条新聊天消息，返回 `(未读聊天数, 总待处理数)`。
+    pub fn on_chat_hidden(&mut self) -> (usize, usize) {
+        self.unread_chat_count = self.unread_chat_count.saturating_add(1);
+        (self.unread_chat_count, self.pending_count())
+    }
+
+    /// 主窗口重新聚焦时清零未读聊天计数，保留仍待确认的传输请求数。
+    pub fn clear_unread_on_focus(&mut self) -> usize {
+        self.unread_chat_count = 0;
+        self.pending_count()
+    }
+
+    /// 当前待处理总数（待确认传输请求 + 隐藏期间未读消息）。
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.pending_offers
+            .len()
+            .saturating_add(self.unread_chat_count)
+    }
+}
+
+/// 纯宿主 IPC 命令错误结构（仅映射到 6 个既有规范码，`detail` 脱敏且 ≤ 256 B）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HostCommandError {
+    /// 规范错误码（仅限 `ProtocolViolation` / `HistoryStoreCorrupt` / `PermissionDenied` / `UnsafePath` / `UnsupportedPlatform` / `IoError`）。
+    pub code: String,
+    /// 脱敏且截断至 `256 B` 以内的简短说明（不含绝对路径/PIN/指纹）。
+    pub detail: String,
+}
+
+fn sanitize_host_detail(raw: &str) -> String {
+    let redacted = gridyard_core::logging::redact(raw);
+    let mut cleaned = String::with_capacity(redacted.len().min(MAX_HOST_DETAIL_BYTES));
+    for ch in redacted.chars() {
+        let out = if ch.is_control() { ' ' } else { ch };
+        if cleaned.len() + out.len_utf8() > MAX_HOST_DETAIL_BYTES {
+            break;
+        }
+        cleaned.push(out);
+    }
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "host operation failed".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn map_host_code(code: ErrorCode) -> &'static str {
+    match code {
+        ErrorCode::ProtocolViolation => "ProtocolViolation",
+        ErrorCode::HistoryStoreCorrupt => "HistoryStoreCorrupt",
+        ErrorCode::PermissionDenied => "PermissionDenied",
+        ErrorCode::UnsafePath => "UnsafePath",
+        ErrorCode::UnsupportedPlatform => "UnsupportedPlatform",
+        _ => "IoError",
+    }
+}
+
+fn map_core_error(err: CoreError) -> HostCommandError {
+    HostCommandError {
+        code: map_host_code(err.code).to_owned(),
+        detail: sanitize_host_detail(&err.detail),
+    }
+}
+
+fn host_error(code: ErrorCode, detail: &str) -> HostCommandError {
+    HostCommandError {
+        code: map_host_code(code).to_owned(),
+        detail: sanitize_host_detail(detail),
+    }
+}
+
+fn is_hex32_lower(value: &str) -> bool {
+    value.len() == 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// 更新系统托盘上的待处理计数（无托盘宿主时静默跳过）。
+pub fn sync_tray_pending(tray: &std::sync::Mutex<Option<TrayHandle>>, count: usize) {
+    let guard = tray.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(handle) = guard.as_ref() {
+        handle.update_pending(count);
+    }
+}
 
 /// 后台 `CoreRuntime::run` 任务槽位，保留运行结果供宿主汇报真实停机状态。
 pub type CoreRuntimeSlot = Arc<
@@ -40,10 +153,8 @@ pub type EventForwardSlot = Arc<
 
 /// Tauri 托管的进程级句柄集合（仅薄引用，零巨型业务 `Mutex`）。
 pub struct AppState {
-    /// 核心 Actor 命令句柄。
+    /// 核心 Actor 命令句柄（动态门户句柄与实时接收目录均由此读取）。
     pub core: CoreHandle,
-    /// 门户句柄（仅用于读取 `PIN` / 证书指纹 / URL / 兼容档状态）。
-    pub portal: Option<PortalHandle>,
     /// 核心 Tokio 运行时句柄。
     pub rt_handle: tokio::runtime::Handle,
     /// `CoreRuntime::run` 任务句柄。
@@ -52,6 +163,10 @@ pub struct AppState {
     pub event_forward_task: EventForwardSlot,
     /// 单实例本地唤起监听句柄（短锁同步写入/取走，绝不跨 `.await`）。
     pub activate_listener: Arc<std::sync::Mutex<Option<ActivateListener>>>,
+    /// 可选系统托盘句柄（短锁同步更新待处理计数）。
+    pub tray_handle: Arc<std::sync::Mutex<Option<TrayHandle>>>,
+    /// B15 待确认传输请求与未读聊天计数。
+    pub notifications: Arc<std::sync::Mutex<NotificationTracker>>,
     /// 最近一次观测到的 `PIN` 锁定到期毫秒。
     pub locked_until_ms: Arc<Mutex<Option<u64>>>,
     /// 系统托盘是否可用。
@@ -62,12 +177,16 @@ pub struct AppState {
     pub dmabuf_disabled: bool,
     /// 宿主默认材质档位。
     pub default_material: &'static str,
-    /// 接收目录路径文本（仅供桌面 UI 展示）。
+    /// 启动期回退接收目录路径文本（仅在 `CoreHandle::receive_dir` 不可读时兜底）。
     pub receive_dir: String,
     /// 本机设备名。
     pub device_name: String,
     /// 局域网候选地址（物理网卡四档排序快照）。
     pub lan_candidates: Vec<LanCandidateDto>,
+    /// 环境变量 `GY_DISABLE_PORTAL=1/true` 强制禁用门户标记。
+    pub portal_disabled_by_env: bool,
+    /// 环境变量 `GY_PORTAL_PORT` 提供的开发覆盖端口。
+    pub portal_port_override: Option<u16>,
 }
 
 /// 门户管理面板快照（对齐 `apps/web-ui/shared/schemas.ts::portalSnapshotSchema`）。
@@ -133,34 +252,57 @@ pub struct BackupManifestDto {
 #[tauri::command]
 pub async fn core_command(state: State<'_, AppState>, command: CoreCommand) -> Result<(), String> {
     command.validate().map_err(|err| err.to_string())?;
+    let cleared_offer = match &command {
+        CoreCommand::AcceptTransfer { session_id }
+        | CoreCommand::RejectTransfer { session_id, .. }
+        | CoreCommand::CancelTransfer { session_id, .. } => Some(session_id.clone()),
+        _ => None,
+    };
     state
         .core
         .command(command)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    if let Some(session_id) = cleared_offer {
+        let count = state
+            .notifications
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .on_offer_resolved(&session_id);
+        sync_tray_pending(&state.tray_handle, count);
+    }
+    Ok(())
 }
 
-/// 获取桌面宿主环境快照。
+/// 获取桌面宿主环境快照（读取动态 `receive_dir` 与环境变量覆盖标记）。
 #[tauri::command]
-pub fn host_env(state: State<'_, AppState>) -> HostEnvDto {
-    HostEnvDto {
+pub async fn host_env(state: State<'_, AppState>) -> Result<HostEnvDto, String> {
+    let live_dir = state
+        .core
+        .receive_dir()
+        .await
+        .map(|p| p.to_string_lossy().into_owned())
+        .or_else(|| Some(state.receive_dir.clone()));
+    Ok(HostEnvDto {
         platform: platform_name(),
         dmabuf_disabled: state.dmabuf_disabled,
         default_material: state.default_material,
         tray_available: state.tray_available.load(Ordering::SeqCst),
-        receive_dir: Some(state.receive_dir.clone()),
+        receive_dir: live_dir,
         compat_publish_mode: state.core.compat_publish_mode(),
         device_name: state.device_name.clone(),
         app_version: env!("CARGO_PKG_VERSION"),
         lan_candidates: state.lan_candidates.clone(),
-    }
+        portal_disabled_by_env: state.portal_disabled_by_env,
+        portal_port_override: state.portal_port_override,
+    })
 }
 
-/// 查询当前门户状态与一次性 `PIN`（仅供桌面主窗口本地渲染）。
+/// 查询当前门户状态与一次性 `PIN`（仅供桌面主窗口本地渲染；读取动态句柄槽）。
 #[tauri::command]
 pub async fn portal_snapshot(state: State<'_, AppState>) -> Result<PortalSnapshotDto, String> {
     let locked_until = *state.locked_until_ms.lock().await;
-    let Some(portal) = state.portal.as_ref() else {
+    let Some(portal) = state.core.portal_handle().await else {
         return Ok(PortalSnapshotDto {
             running: false,
             urls: Vec::new(),
@@ -206,6 +348,12 @@ pub async fn portal_snapshot(state: State<'_, AppState>) -> Result<PortalSnapsho
 pub async fn export_backup_summary(
     state: State<'_, AppState>,
 ) -> Result<BackupManifestDto, String> {
+    let live_dir = state
+        .core
+        .receive_dir()
+        .await
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| state.receive_dir.clone());
     let summary = state
         .core
         .export_backup_summary()
@@ -223,14 +371,91 @@ pub async fn export_backup_summary(
                 .material_mode
                 .unwrap_or_else(|| state.default_material.to_owned()),
             compat_publish_mode: summary.preferences.compat_publish_mode,
-            receive_dir: summary
-                .preferences
-                .receive_dir
-                .unwrap_or_else(|| state.receive_dir.clone()),
+            receive_dir: summary.preferences.receive_dir.unwrap_or(live_dir),
         },
         session_count: summary.session_count.to_string(),
         chat_count: summary.chat_count.to_string(),
     })
+}
+
+/// B16：在系统文件管理器中定位已保存接收文件（只定位不执行；外包 `spawn_blocking`）。
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reveal_saved_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    item_index: u32,
+) -> Result<(), HostCommandError> {
+    if !is_hex32_lower(&session_id) {
+        return Err(host_error(
+            ErrorCode::ProtocolViolation,
+            "invalid session_id",
+        ));
+    }
+    let path = state
+        .core
+        .resolve_saved_item_path(&session_id, item_index)
+        .await
+        .map_err(map_core_error)?;
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    {
+        let join = tauri::async_runtime::spawn_blocking(move || {
+            app.opener().reveal_item_in_dir(&path).map_err(|_| {
+                host_error(ErrorCode::IoError, "failed to reveal item in file manager")
+            })
+        })
+        .await;
+        match join {
+            Ok(res) => res,
+            Err(_) => Err(host_error(ErrorCode::IoError, "file manager task failed")),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (app, path);
+        Err(host_error(
+            ErrorCode::UnsupportedPlatform,
+            "reveal is unsupported on this platform",
+        ))
+    }
+}
+
+/// B16：打开当前生效的已校验接收目录（仅对 `is_dir()` 目录调用，外包 `spawn_blocking`）。
+#[tauri::command]
+pub async fn open_receive_dir(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), HostCommandError> {
+    let dir = state
+        .core
+        .resolve_receive_dir_for_open()
+        .await
+        .map_err(map_core_error)?;
+    let path_str = dir
+        .to_str()
+        .ok_or_else(|| host_error(ErrorCode::UnsafePath, "non-utf8 receive directory"))?
+        .to_owned();
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    {
+        let join = tauri::async_runtime::spawn_blocking(move || {
+            app.opener()
+                .open_path(path_str, None::<&str>)
+                .map_err(|_| host_error(ErrorCode::IoError, "failed to open receive directory"))
+        })
+        .await;
+        match join {
+            Ok(res) => res,
+            Err(_) => Err(host_error(ErrorCode::IoError, "file manager task failed")),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (app, path_str);
+        Err(host_error(
+            ErrorCode::UnsupportedPlatform,
+            "open directory is unsupported on this platform",
+        ))
+    }
 }
 
 fn sanitize_picked_path(path: &Path) -> Option<String> {
@@ -289,7 +514,12 @@ pub async fn pick_directory(app: AppHandle) -> Option<String> {
 mod tests {
     use std::path::Path;
 
-    use super::sanitize_picked_path;
+    use gridyard_proto::error_code::ErrorCode;
+
+    use super::{
+        host_error, is_hex32_lower, map_host_code, sanitize_picked_path, NotificationTracker,
+        MAX_HOST_DETAIL_BYTES,
+    };
 
     #[test]
     fn sanitize_picked_path_accepts_clean_absolute_and_rejects_traversal() {
@@ -301,5 +531,51 @@ mod tests {
         assert_eq!(sanitize_picked_path(Path::new("/tmp/../etc/passwd")), None);
         assert_eq!(sanitize_picked_path(Path::new("/tmp/./a")), None);
         assert_eq!(sanitize_picked_path(Path::new("/tmp/bad\0name")), None);
+    }
+
+    #[test]
+    fn host_command_error_sanitizes_truncates_and_maps_six_codes() {
+        let err = host_error(
+            ErrorCode::UnsafePath,
+            &format!("/home/alice/secret.txt PIN=123456\n{}", "中".repeat(200)),
+        );
+        assert_eq!(err.code, "UnsafePath");
+        assert!(err.detail.len() <= MAX_HOST_DETAIL_BYTES);
+        assert!(!err.detail.contains("/home/alice"));
+        assert!(!err.detail.contains("123456"));
+        assert!(!err.detail.contains('\n'));
+        assert_eq!(
+            map_host_code(ErrorCode::ProtocolViolation),
+            "ProtocolViolation"
+        );
+        assert_eq!(
+            map_host_code(ErrorCode::HistoryStoreCorrupt),
+            "HistoryStoreCorrupt"
+        );
+        assert_eq!(
+            map_host_code(ErrorCode::PermissionDenied),
+            "PermissionDenied"
+        );
+        assert_eq!(map_host_code(ErrorCode::UnsafePath), "UnsafePath");
+        assert_eq!(
+            map_host_code(ErrorCode::UnsupportedPlatform),
+            "UnsupportedPlatform"
+        );
+        assert_eq!(map_host_code(ErrorCode::TicketExpired), "IoError");
+    }
+
+    #[test]
+    fn hex32_lower_and_notification_tracker_behave_accurately() {
+        assert!(is_hex32_lower("0123456789abcdef0123456789abcdef"));
+        assert!(!is_hex32_lower("0123456789ABCDEF0123456789abcdef"));
+        assert!(!is_hex32_lower("short"));
+
+        let mut tracker = NotificationTracker::default();
+        assert_eq!(tracker.on_offer("s1".to_owned()), 1);
+        assert_eq!(tracker.on_offer("s1".to_owned()), 1);
+        assert_eq!(tracker.on_chat_hidden(), (1, 2));
+        assert_eq!(tracker.on_chat_hidden(), (2, 3));
+        assert_eq!(tracker.clear_unread_on_focus(), 1);
+        assert_eq!(tracker.on_offer_resolved("s1"), 0);
     }
 }

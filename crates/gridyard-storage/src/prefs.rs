@@ -88,7 +88,7 @@ string_enum! {
     }
 }
 
-/// `app_preferences` 的 13 个封闭键。
+/// `app_preferences` 的 14 个封闭键。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PreferenceKey {
@@ -118,9 +118,11 @@ pub enum PreferenceKey {
     WebPortalPort,
     /// 稳定监听端口：`1024..=65535` 整数；无默认（首启 OS 分配后写回）；不导出。
     ListenPort,
+    /// 在线存在性自动刷新：布尔，默认开启（`DEC-024` B14）；不导出。
+    PresenceAutoRefresh,
 }
 
-const KEY_NAMES: [&str; 13] = [
+const KEY_NAMES: [&str; 14] = [
     "receive_dir",
     "resume_quota_bytes",
     "resume_ttl_hours",
@@ -134,11 +136,12 @@ const KEY_NAMES: [&str; 13] = [
     "web_portal_enabled",
     "web_portal_port",
     "listen_port",
+    "presence_auto_refresh",
 ];
 
 impl PreferenceKey {
-    /// 全部 13 个键（`03` §3.4 表序）。
-    pub const ALL: [Self; 13] = [
+    /// 全部 14 个键（`03` §3.4 表序）。
+    pub const ALL: [Self; 14] = [
         Self::ReceiveDir,
         Self::ResumeQuotaBytes,
         Self::ResumeTtlHours,
@@ -152,6 +155,7 @@ impl PreferenceKey {
         Self::WebPortalEnabled,
         Self::WebPortalPort,
         Self::ListenPort,
+        Self::PresenceAutoRefresh,
     ];
 
     /// 键名（即数据库主键与 JSON 键）。
@@ -202,6 +206,7 @@ impl PreferenceKey {
             )),
             Self::WebPortalEnabled => Some(PreferenceValue::WebPortalEnabled(false)),
             Self::WebPortalPort => Some(PreferenceValue::WebPortalPort(DEFAULT_WEB_PORTAL_PORT)),
+            Self::PresenceAutoRefresh => Some(PreferenceValue::PresenceAutoRefresh(true)),
         }
     }
 }
@@ -235,6 +240,8 @@ pub enum PreferenceValue {
     WebPortalPort(u16),
     /// 稳定监听端口（`1024..=65535`）。
     ListenPort(u16),
+    /// 在线存在性自动刷新（布尔）。
+    PresenceAutoRefresh(bool),
 }
 
 impl PreferenceValue {
@@ -255,6 +262,7 @@ impl PreferenceValue {
             Self::WebPortalEnabled(_) => PreferenceKey::WebPortalEnabled,
             Self::WebPortalPort(_) => PreferenceKey::WebPortalPort,
             Self::ListenPort(_) => PreferenceKey::ListenPort,
+            Self::PresenceAutoRefresh(_) => PreferenceKey::PresenceAutoRefresh,
         }
     }
 
@@ -265,7 +273,9 @@ impl PreferenceValue {
             Self::ReceiveDir(path) | Self::DeviceName(path) => Value::String(path.clone()),
             Self::ResumeQuotaBytes(bytes) => Value::String(bytes.to_string()),
             Self::ResumeTtlHours(hours) => Value::from(*hours),
-            Self::CompatPublishMode(flag) | Self::WebPortalEnabled(flag) => Value::Bool(*flag),
+            Self::CompatPublishMode(flag)
+            | Self::WebPortalEnabled(flag)
+            | Self::PresenceAutoRefresh(flag) => Value::Bool(*flag),
             Self::MaterialMode(mode) => Value::String(mode.as_str().to_owned()),
             Self::Appearance(mode) => Value::String(mode.as_str().to_owned()),
             Self::Motion(mode) => Value::String(mode.as_str().to_owned()),
@@ -318,6 +328,9 @@ impl PreferenceValue {
             }
             (PreferenceKey::ListenPort, _) => {
                 Self::ListenPort(u16::deserialize(json).map_err(StorageError::from)?)
+            }
+            (PreferenceKey::PresenceAutoRefresh, _) => {
+                Self::PresenceAutoRefresh(bool::deserialize(json).map_err(StorageError::from)?)
             }
             (PreferenceKey::ResumeQuotaBytes, _) => {
                 return Err(StorageError::from(serde_json::Error::custom(
@@ -388,12 +401,13 @@ mod tests {
             PreferenceKey::WebPortalEnabled => PreferenceValue::WebPortalEnabled(true),
             PreferenceKey::WebPortalPort => PreferenceValue::WebPortalPort(8443),
             PreferenceKey::ListenPort => PreferenceValue::ListenPort(35200),
+            PreferenceKey::PresenceAutoRefresh => PreferenceValue::PresenceAutoRefresh(true),
         }
     }
 
     #[test]
-    fn closed_set_has_13_keys_with_exact_names() {
-        assert_eq!(PreferenceKey::ALL.len(), 13);
+    fn closed_set_has_14_keys_with_exact_names() {
+        assert_eq!(PreferenceKey::ALL.len(), 14);
         let names: Vec<&str> = PreferenceKey::ALL.iter().map(|key| key.as_str()).collect();
         assert_eq!(
             names,
@@ -411,6 +425,7 @@ mod tests {
                 "web_portal_enabled",
                 "web_portal_port",
                 "listen_port",
+                "presence_auto_refresh",
             ]
         );
         for key in PreferenceKey::ALL {

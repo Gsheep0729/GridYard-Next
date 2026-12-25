@@ -241,6 +241,37 @@ pub(crate) enum HistoryCommand {
         limit: u32,
         reply: Reply<Vec<PeerCacheRecord>>,
     },
+    /// B4：按合并游标读取单对端历史时间线。
+    ListPeerTimeline {
+        query: crate::wave2_queries::PeerTimelineQuery,
+        reply: Reply<crate::wave2_queries::PeerTimelinePage>,
+    },
+    /// B4：聚合最近会话列表。
+    ListRecentConversations {
+        limit: u32,
+        last_viewed: std::collections::HashMap<String, u64>,
+        reply: Reply<crate::wave2_queries::RecentConversationsPage>,
+    },
+    /// B18：查询已完整保存的接收文件分页。
+    ListReceivedFiles {
+        query: crate::wave2_queries::ReceivedFilesQuery,
+        reply: Reply<crate::wave2_queries::ReceivedFilesPageRows>,
+    },
+    /// B18：列出全部已保存的接收文件原始行（供 `ClearMissingReceivedRecords` 边界核查）。
+    ListAllReceivedFileRows {
+        reply: Reply<Vec<crate::wave2_queries::ReceivedFileRow>>,
+    },
+    /// B18：仅硬删 `transfer_items` 行（严禁删父会话、严禁删磁盘）。
+    RemoveReceivedRecords {
+        item_ids: Vec<String>,
+        reply: Reply<crate::wave2_queries::RemoveRecordsResult>,
+    },
+    /// B16：只读获取定位目标的方向与条目记录。
+    GetReceivedItemForReveal {
+        session_id: String,
+        file_index: u32,
+        reply: Reply<Option<(crate::model::SessionDirection, TransferItem)>>,
+    },
     /// 各表行数。
     Stats { reply: Reply<HistoryStats> },
     /// 版本与 PRAGMA 读回。
@@ -310,6 +341,12 @@ impl HistoryCommand {
             UpsertKnownPeer,
             SetPeerAlias,
             ListKnownPeerCache,
+            ListPeerTimeline,
+            ListRecentConversations,
+            ListReceivedFiles,
+            ListAllReceivedFileRows,
+            RemoveReceivedRecords,
+            GetReceivedItemForReveal,
             Stats,
             Meta,
             ExportBackup,
@@ -601,6 +638,80 @@ impl HistoryHandle {
             .await
     }
 
+    /// B4：按合并游标读取单对端历史时间线。
+    pub async fn list_peer_timeline(
+        &self,
+        query: crate::wave2_queries::PeerTimelineQuery,
+    ) -> Result<crate::wave2_queries::PeerTimelinePage, StorageError> {
+        query.validate()?;
+        self.request(move |reply| HistoryCommand::ListPeerTimeline { query, reply })
+            .await
+    }
+
+    /// B4：聚合最近会话列表。
+    pub async fn list_recent_conversations(
+        &self,
+        limit: u32,
+        last_viewed: std::collections::HashMap<String, u64>,
+    ) -> Result<crate::wave2_queries::RecentConversationsPage, StorageError> {
+        if limit == 0 || limit > crate::wave2_queries::MAX_RECENT_CONVERSATIONS_LIMIT {
+            return Err(invalid_argument("limit"));
+        }
+        self.request(move |reply| HistoryCommand::ListRecentConversations {
+            limit,
+            last_viewed,
+            reply,
+        })
+        .await
+    }
+
+    /// B18：查询已完整保存的接收文件分页。
+    pub async fn list_received_files(
+        &self,
+        query: crate::wave2_queries::ReceivedFilesQuery,
+    ) -> Result<crate::wave2_queries::ReceivedFilesPageRows, StorageError> {
+        query.validate()?;
+        self.request(move |reply| HistoryCommand::ListReceivedFiles { query, reply })
+            .await
+    }
+
+    /// B18：列出全部已保存接收文件行（仅供 `ClearMissingReceivedRecords` 逐项只读检查）。
+    pub async fn list_all_received_file_rows(
+        &self,
+    ) -> Result<Vec<crate::wave2_queries::ReceivedFileRow>, StorageError> {
+        self.request(|reply| HistoryCommand::ListAllReceivedFileRows { reply })
+            .await
+    }
+
+    /// B18：仅硬删 `transfer_items` 已保存的接收记录行（严禁删父会话、严禁碰磁盘）。
+    pub async fn remove_received_records(
+        &self,
+        item_ids: Vec<String>,
+    ) -> Result<crate::wave2_queries::RemoveRecordsResult, StorageError> {
+        self.writable()?;
+        if item_ids.is_empty() || item_ids.len() > crate::wave2_queries::MAX_REMOVE_RECEIVED_RECORDS
+        {
+            return Err(invalid_argument("item_ids"));
+        }
+        self.request(move |reply| HistoryCommand::RemoveReceivedRecords { item_ids, reply })
+            .await
+    }
+
+    /// B16：只读获取某会话指定条目的方向与记录。
+    pub async fn get_received_item_for_reveal(
+        &self,
+        session_id: String,
+        file_index: u32,
+    ) -> Result<Option<(crate::model::SessionDirection, TransferItem)>, StorageError> {
+        check_session_id(&session_id)?;
+        self.request(move |reply| HistoryCommand::GetReceivedItemForReveal {
+            session_id,
+            file_index,
+            reply,
+        })
+        .await
+    }
+
     /// 各表行数。
     pub async fn stats(&self) -> Result<HistoryStats, StorageError> {
         self.request(|reply| HistoryCommand::Stats { reply }).await
@@ -854,6 +965,52 @@ fn execute(connection: &mut Connection, command: HistoryCommand) -> Outcome {
         }
         HistoryCommand::ListKnownPeerCache { limit, reply } => {
             let _ = reply.send(list_known_peer_cache(connection, limit));
+            Outcome::Read
+        }
+        HistoryCommand::ListPeerTimeline { query, reply } => {
+            let _ = reply.send(crate::wave2_queries::list_peer_timeline(connection, &query));
+            Outcome::Read
+        }
+        HistoryCommand::ListRecentConversations {
+            limit,
+            last_viewed,
+            reply,
+        } => {
+            let _ = reply.send(crate::wave2_queries::list_recent_conversations(
+                connection,
+                limit,
+                &last_viewed,
+            ));
+            Outcome::Read
+        }
+        HistoryCommand::ListReceivedFiles { query, reply } => {
+            let _ = reply.send(crate::wave2_queries::list_received_files(
+                connection, &query,
+            ));
+            Outcome::Read
+        }
+        HistoryCommand::ListAllReceivedFileRows { reply } => {
+            let _ = reply.send(crate::wave2_queries::list_all_received_file_rows(
+                connection,
+            ));
+            Outcome::Read
+        }
+        HistoryCommand::RemoveReceivedRecords { item_ids, reply } => {
+            let result = crate::wave2_queries::remove_received_records(connection, &item_ids);
+            let outcome = Outcome::from_result(&result);
+            let _ = reply.send(result);
+            outcome
+        }
+        HistoryCommand::GetReceivedItemForReveal {
+            session_id,
+            file_index,
+            reply,
+        } => {
+            let _ = reply.send(crate::wave2_queries::get_received_item_for_reveal(
+                connection,
+                &session_id,
+                file_index,
+            ));
             Outcome::Read
         }
         HistoryCommand::Stats { reply } => {

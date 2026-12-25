@@ -1,0 +1,69 @@
+{
+  "schema": "gridyard.host_ipc.v1_3_wave2",
+  "reveal_saved_item_valid": [
+    {
+      "name": "index_zero",
+      "args": {
+        "session_id": "0123456789abcdef0123456789abcdef",
+        "item_index": 0
+      }
+    },
+    {
+      "name": "nested_index",
+      "args": {
+        "session_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "item_index": 42
+      }
+    }
+  ],
+  "reveal_saved_item_invalid": [
+    {
+      "name": "reject_path_injection",
+      "args": {
+        "path": "/etc/passwd"
+      }
+    },
+    {
+      "name": "reject_extra_field",
+      "args": {
+        "session_id": "0123456789abcdef0123456789abcdef",
+        "item_index": 0,
+        "finalPath": "/tmp/a"
+      }
+    },
+    {
+      "name": "reject_uppercase_session_id",
+      "args": {
+        "session_id": "0123456789ABCDEF0123456789abcdef",
+        "item_index": 0
+      }
+    },
+    {
+      "name": "reject_negative_index",
+      "args": {
+        "session_id": "0123456789abcdef0123456789abcdef",
+        "item_index": -1
+      }
+    },
+    {
+      "name": "reject_string_index",
+      "args": {
+        "session_id": "0123456789abcdef0123456789abcdef",
+        "item_index": "0"
+      }
+    }
+  ],
+  "host_command_errors_valid": [
+    { "code": "ProtocolViolation", "detail": "invalid session_id" },
+    { "code": "HistoryStoreCorrupt", "detail": "history unavailable" },
+    { "code": "PermissionDenied", "detail": "receive_dir unavailable" },
+    { "code": "UnsafePath", "detail": "item path outside receive directory" },
+    { "code": "UnsupportedPlatform", "detail": "reveal is unsupported on this platform" },
+    { "code": "IoError", "detail": "failed to reveal item in file manager" }
+  ],
+  "host_command_errors_invalid": [
+    { "code": "TicketExpired", "detail": "must not appear in HostCommandError" },
+    { "code": "UnsafePath", "detail": "too-long", "extra": 1 },
+    { "code": "IoError", "detail": "" }
+  ]
+}

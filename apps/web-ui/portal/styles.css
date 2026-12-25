@@ -501,7 +501,7 @@ code {
   font-weight: var(--gy-weight-semibold);
   color: var(--gy-input-fg);
   background: var(--gy-pin-cell-bg);
-  border: 1.5px solid var(--gy-pin-cell-border);
+  border: 1px solid var(--gy-pin-cell-border);
   border-radius: var(--gy-pin-cell-radius);
   transition: background-color var(--gy-dur-fast) var(--gy-ease-standard),
     opacity var(--gy-dur-fast) var(--gy-ease-standard);
@@ -678,7 +678,7 @@ code {
   min-height: 112px;
   padding: var(--gy-space-5) var(--gy-space-4);
   border-radius: var(--gy-radius-lg);
-  border: 1.5px dashed var(--gy-border-strong);
+  border: 1px dashed var(--gy-border-strong);
   background: var(--gy-surface-muted);
   color: var(--gy-text-primary);
   text-align: center;
@@ -831,6 +831,7 @@ code {
 
 .gy-footer p {
   margin: 0;
+  text-wrap: balance;
 }
 
 /* ===== Hidden utility (after display rules, no !important needed) ===== */

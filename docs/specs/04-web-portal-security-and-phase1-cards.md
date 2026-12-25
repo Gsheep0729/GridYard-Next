@@ -1,7 +1,7 @@
 # 04 — Web 门户安全、前端/IPC 边界与 Phase 1 分级派单卡（Web Portal, Frontend & Work Packages）
 
-- **文档状态**：**`FROZEN (v1.2, 2026-12-25)`** —— `gridyard-web-portal` 的安全契约、`apps/web-ui` 与 `apps/desktop-tauri` 的前端/IPC 边界，以及 Phase 1 各工作包的阶段归属与开工门禁（v1.2 合入 `DEC-024`–`DEC-027` Wave 1 增量：明文 HTTP 禁生码、增量 DTO、`connect_card.ts`、MIT 离线 QR、`tauri-plugin-dialog` 约束与 `B17` 边界）。
-- **依据来源**：`AGENTS.md` §2.1、§2.4、§2.5、§3；`docs/decisions/DECISION-REGISTER.md` v2.3（`DEC-002`/`003`/`006`/`009`/`014`/`015`/`016`/`017`/`019`/`021`/`022`/`024`–`027`、`OPEN-02`/`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.4（§2.1、§4 模块 3 与 5–9）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D20`–`D26`）；`docs/design/03-screens-and-security-ux-spec.md` §5、§7；`docs/phase0/phase0-verification-and-survey.md` v1.3 §2.4–2.5；升格对象 `docs/handoffs/spec-drafts/04-web-portal-security-and-phase1-cards.draft.md`；`P0-M3a`/`M9`/`M10` 实测收据。
+- **文档状态**：**`FROZEN (v1.3, 2026-12-25)`** —— `gridyard-web-portal` 的安全契约、`apps/web-ui` 与 `apps/desktop-tauri` 的前端/IPC 边界，以及 Phase 1 各工作包的阶段归属与开工门禁（v1.3 合入 `DEC-024`–`DEC-027` Wave 2：§1.8 门户按需启停、§2 Wave 2 增量 DTO/`TAGS` 36 & 44/`GYR1-`/B15 纯 Rust 通知与降级/B16 纯 Tauri IPC 只定位不执行与六码映射、门户 G2/G5/枚举泄漏清零与 `WP-08`/`WP-09` 约束；`02` 裁决 A 零改，`B17` 本轮不做不变）。
+- **依据来源**：`AGENTS.md` §2.1、§2.4、§2.5、§3；`docs/decisions/DECISION-REGISTER.md` v2.4（`DEC-002`/`003`/`006`/`009`/`014`/`015`/`016`/`017`/`019`/`021`/`022`/`024`–`027`、`OPEN-02`/`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.5（§2.1、§4 模块 3 与 5–9）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D20`–`D26`）；`docs/design/03-screens-and-security-ux-spec.md` §5、§7；`docs/phase0/phase0-verification-and-survey.md` v1.3 §2.4–2.5；升格对象 `docs/handoffs/spec-drafts/04-web-portal-security-and-phase1-cards.draft.md`；`P0-M3a`/`M9`/`M10` 实测收据。
 - **变更控制**：安全参数、路由矩阵、前端栈与派单阶段归属的变更，必须先在 `DECISION-REGISTER.md` 登记并取得用户确认。
 - **关联规格**：门户错误码见 `02` §2.2；`secrets.json` 与 `fs-atomic` 调用契约见 `03`。
 
@@ -91,6 +91,13 @@
 - 每个网络 chunk 写入前复核令牌未因**显式吊销或 PIN 锁定**失效（一旦吊销或锁定即中止上传并 `≤ 500 ms` 清理 `.part`）；15 min 滑动闲置与 12 h 绝对上限**仅在请求开始时拒绝新请求，不中断已开始的进行中 `/upload`**（与 §1.3 同口径，`DEC-022` / `F2`）。断连、取消或失败由 `Part::drop` 同步关闭句柄并 `unlink`，`≤ 500 ms` 清理 `.part`。
 - 完成后 `sync_all` → `gridyard-fs-atomic` 无覆盖发布 → 返回 `{ bytes, sha256, file }`。
 
+### 1.8 门户按需启停与生命周期（`DEC-026` B7，Wave 2）
+
+- **默认关闭**：`app_preferences.web_portal_enabled` 默认 `false`；桌面启动仅当 `web_portal_enabled == true`、`receive_dir` 已配置且未设 `GY_DISABLE_PORTAL` 时初始监听。
+- **动作与事件**：`WebPortalAction` 增量 `Start { port: Option<u16> }`（`{"start":{}}` / `{"start":{"port":P}}`，`1024..=65535`，越界返 `ProtocolViolation`）与 `Stop`（`"stop"`）。`Start` 同端口幂等回 `web_portal_started { urls, fingerprint_hex, port }`，异端口委托 `change_port`；`Stop` 幂等回 `web_portal_stopped`（`{"type":"web_portal_stopped"}`），并写回 `web_portal_enabled=false`（保留端口）。
+- **停止收敛**：`Actor::shutdown` 在 `services.shutdown.cancel()` 后立即调用 `self.auth.revoke_all()` 使令牌与 `generation` 失效；组合根以 `500 ms` `timeout` 限定停机收敛，确保 `.part` 在 `≤ 500 ms` 内清理且监听端口释放；超时如实报错不假报已停。桌面壳 `AppState` 门户句柄槽实时读取最新句柄，动态启停后 `portal_snapshot` 准确。
+- **环境变量优先级**：`GY_DISABLE_PORTAL=1/true`（忽略大小写）最高优先，强制不初始监听且拒绝 `Start` 回 `PermissionDenied("web_portal_disabled_by_env")`（不写回偏好）；`GY_PORTAL_PORT`（`1024..=65535`）仅作开发调试覆盖，不隐式开启门户、不自动改写持久化 `web_portal_port`。明文 HTTP 兼容档永不落库、`10 min` 自动关闭、禁生成二维码不变。
+
 ## 2. 前端与 IPC 边界（`DEC-021`）
 
 - **技术栈定稿（`B2-D24`/`D26`）**：桌面端 `React 19 + zod (v4) + tokens.css`（**不引 Tailwind**）+ `esbuild`（不用 Vite）；手机门户**零框架严格 TS + `zod/mini` + `esbuild`**。
@@ -104,6 +111,15 @@
 - **Wave 1 增量 DTO 边界（`DEC-024`/`DEC-025`，`core_dtos.v1.json` 零修改、零新错误码）**：增量命令 `rescan_peers`、`inquire_peer { address }`、`list_known_peers`、`set_peer_alias { peer_id, alias }`；增量事件 `discovery_state_changed`、`inquiry_failed`、`known_peers_snapshot`（硬上限 `500`，`visual_state` 唯一取自 `trust_pins.json`，`presence` 封闭 3 值 `"online" | "recently_seen" | "unknown"`）、`peer_alias_updated`；增量可选字段 `peer_discovered.source` 与 `HostEnvDto.lan_candidates`（物理网卡四档排序，见 `01` 附录 A.4）。
 - **连接名片与离线 QR 边界（`DEC-024` B5 / `DEC-026` B10）**：`apps/web-ui/shared/connect_card.ts` 实现 `encodeCard` / `decodeCard`（字节布局见 `01` 附录 A，经 Zod 严格校验映射为既有 `DtoTarget`）；`apps/web-ui/shared/vendor/qrcodegen.ts` 静态 vendor 上游 `nayuki/QR-Code-generator v1.8.0`（`MIT`，零 npm 运行时依赖、零外链、禁从零手写 Reed-Solomon）；薄封装 `apps/web-ui/shared/qr.ts` 导出 `encodeQrSvg(text, { ecc = "M", quietZone = 4 })`（单 `<svg><path fill="currentColor"/></svg>`，零内联 `style`）与 `encodePortalQrSvg(url)`（强校验 `https://` 前缀，遇 `http://` 抛错）。
 - **宿主原生选择器边界（`DEC-027` B6）**：仅在独立桌面壳 `apps/desktop-tauri/src-tauri` 通过 `tauri-plugin-dialog = "2"` 以纯 Rust 侧封装 `pick_files` / `pick_directory`；零新增 npm 包、`capabilities/default.json` 维持零放宽（严禁开放 `dialog:*`）；仅返回本地路径字符串（字节不经 JS/IPC，返回路径须过前后端双层校验）。
+- **Wave 2 增量 DTO 边界（`DEC-024`/`DEC-025`/`DEC-026`，合批 `CoreCommand::TAGS = 36`、`CoreEvent::TAGS = 44`，`core_dtos.v1*.json` 零修改）**：
+  - 全部 Wave 2 样本入新增夹具 `crates/gridyard-core/tests/fixtures/core_dtos.v1_3_wave2.json`（`schema: "gridyard.core_dto.v1_3_wave2"`）；`u64` 与时间戳一律用十进制字符串，`file_index`/`limit`/端口用 JSON 整数。
+  - `B14`：`refresh_presence`（Zod `z.strictObject({ type: z.literal("refresh_presence") })`），应答复用 `peer_discovered`（`source="presence"`）与 `known_peers_snapshot`；设置页读写第 14 键 `presence_auto_refresh`。
+  - `B4`：`load_peer_timeline { peer_id, before_ms?, before_kind?, before_id?, limit ≤ 100 }` → `peer_timeline_page`（`DtoTimelineItem` 封闭 `chat`/`transfer`）；`list_recent_conversations { limit ≤ 50 }` → `recent_conversations_snapshot`（`unread_count` u64 十进制字符串，内存水位口径）；`mark_conversation_read { peer_id }`（无回执事件，不发对端已读）。
+  - `B11`：`get_preferences` → `preferences_snapshot { values }`（固定 14 键）；`set_preference { key, value }` → `preference_updated { key, value }`（非法键/类型/值显式 `ProtocolViolation` 不回退默认）。
+  - `B18`：`list_received_files { query?, category, source, peer_id?, sort, before_sort_key?, before_item_id?, limit ≤ 100 }` → `received_files_page`（`DtoReceivedFile` 含 `item_id`/`session_id`/`file_index`/`file_name`/`rel_path`/`source_kind`/`peer_id`/`source_label`/`category`/`size_bytes`/`saved_at_ms`/`exists_on_disk`，**严禁返回绝对路径**）。`category` 7 值：`all`/`document`/`image`/`audio_video`/`archive`/`folder`/`other`；扩展名按 `final_name` 优先小写判定：`pdf/doc/docx/txt/md/xls/xlsx/ppt/pptx/csv` → `document`、`jpg/jpeg/png/gif/webp/bmp/svg/heic` → `image`、`mp4/mkv/mov/avi/mp3/flac/wav/ogg/m4a` → `audio_video`、`zip/7z/rar/tar/gz/bz2/xz/zst` → `archive`、空目录（`size_bytes==0` 且无扩展名）→ `folder`、其余 → `other`。`source` 3 值：`all`（禁 `peer_id`）/`peer`（必带 64-hex `peer_id`）/`web_portal`。`sort` 3 值：`time_desc`/`size_desc`/`name_asc`（tie-break `item_id ASC`）。`remove_received_records { item_ids ≤ 100 }` / `clear_missing_received_records` → `received_records_removed { removed_item_ids, skipped_item_ids }`（仅删 SQLite `transfer_items` 行、磁盘零删除）。
+  - `B7`/`B9`：新事件 `web_portal_stopped`、`relay_invite_issued { role: "sender"|"receiver", invite_code }`（本机窗口私有事件，仅存组件本地 state，禁入日志/Toast）；`apps/web-ui/shared/relay_invite.ts` 实现 `GYR1-` 编解码（上限 `1024 B`、无填充 base64url）并直映射既有 `join_relay` 六字段。
+- **`B15` 宿主系统通知边界（`DEC-027` Wave 2）**：仅在 `apps/desktop-tauri/src-tauri` 引入 `tauri-plugin-notification = "2"` 与精确钉死 `notify-rust = "=4.18.2"`（共享单一 `zbus 5.x`，避免 `zbus 6.x` 并存），纯 Rust 调用，零新增 npm 包、`capabilities/default.json` 零放宽（禁 `notification:*`）。主窗隐藏/最小化时对 `TransferOffered`/`ChatReceived` 按 `notification_privacy` 两档脱敏触发（前台去重）；投递失败/无守护进程静默降级为托盘 tooltip/菜单待处理计数，不写会话终态错误码。
+- **`B16` 宿主定位目录边界（`DEC-027` Wave 2，裁决 A 六码映射落点）**：纯 Tauri IPC（不进 `CoreCommand`/`CoreEvent`/`core_dtos.v1*.json`）：`reveal_saved_item`（`#[tauri::command(rename_all = "snake_case")]`，入参 `{ session_id: 32-hex, item_index: u32 }`）与 `open_receive_dir`（无入参），返回 `Result<(), HostCommandError>`（`{ code, detail }`，`detail ≤ 256 B` 脱敏无绝对路径）。前端禁传 `path`/`finalPath`，`schemas.ts` 增 `revealSavedItemArgsSchema` 与 `hostCommandErrorSchema`。仅在 `apps/desktop-tauri/src-tauri` 引入 `tauri-plugin-opener = "2"`，零新增 npm 包、`capabilities/default.json` 零放宽（禁 `opener:default`/`allow-open-url`/`allow-open-path`）；纯 Rust API 同步阻塞须由宿主外包 `spawn_blocking`；后端取当前生效 `receive_dir` + `transfer_items`（仅 `recv`/`web_recv` 且 `item_state='saved'`），按 `rel_path` 父目录拼单段 `final_name` 并双 `canonicalize`/`strip_prefix` 组件级包含防逃逸；文件定位仅调 `reveal_item_in_dir`，`open_receive_dir` 仅对已验 `is_dir()` 目录调 `open_path(..., None)`。六码映射（`02` v1.1 保持零修改）：入参/非 `saved` → `ProtocolViolation`；历史库不可用 → `HistoryStoreCorrupt`；未设目录/目录缺失不可读 → `PermissionDenied`；文件缺失/穿越/符号链接逃逸/`recv2` 前缀混淆/`send` 外发项 → `UnsafePath`；平台不支持 → `UnsupportedPlatform`；D-Bus/子进程失败超时 → `IoError`。
 
 ## 3. Phase 1 分级派单卡（`WP-01`–`WP-09`，按 `DEC-017` 重排）
 
@@ -116,8 +132,8 @@
 | `WP-05` | `crates/gridyard-web-portal` | `Phase 1-α`（Linux） | `T-011` | `#![forbid(unsafe_code)]` | `WP-02` + `WP-03` | `axum` + `rcgen` + `rustls`、分级指纹、PIN/令牌/会话时限、路由矩阵、`M3A-HTTP-TE-CL-001`、流式上传、`/compat` |
 | `WP-06` | `crates/gridyard-core` | `Phase 1-α` | `T-011` | `#![forbid(unsafe_code)]` | `WP-01`–`WP-05` | Tokio Actor 组合根、12 选 10 隔离调度、`TaskTracker` 四阶段停机、脱敏 Event 快照、SAS 配对流程 |
 | `WP-07` | `crates/gridyard-server` | `Phase 1.5` | 后续卡（视 `P0-A`） | `#![forbid(unsafe_code)]` | `WP-01` + `WP-04` | 无头 `TCP 443` + 可选 `WSS 443` 校内协调服、分区目录、双角色票据、零落盘密文透传 |
-| `WP-08` | `apps/web-ui` | `Phase 1-β` | 后续卡 | TS `strict` + 禁 `any` | `WP-06` DTO + npm 离线缓存 | 桌面 `React 19 + zod v4` 与门户零框架页面、迁入 UI 实验室组件与设计 Token、6 视图、四重 IME 守卫、错误码查表器、`connect_card.ts` 与离线 QR（`shared/vendor/qrcodegen.ts` + `shared/qr.ts`） |
-| `WP-09` | `apps/desktop-tauri` | `Phase 1-β`（Linux + Windows 先 GA） | 后续卡 | Tauri 2 宿主 | `WP-06` + `WP-08` + `P0-B2` | Win WebView2 / Linux WebKitGTK + `linux-ksni`、拖拽、托盘、红字 HTTP 弹窗、安装包；仅在本独立 workspace 引入 `tauri-plugin-dialog = "2"`（Rust 侧封装 `pick_files`/`pick_directory`，零新增 npm 包、`capabilities/default.json` 零放宽，施工前闭环 `target/phase0/cargo-home` 离线缓存 + `cargo-deny` + SBOM）；macOS 归 `1.x` |
+| `WP-08` | `apps/web-ui` | `Phase 1-β` | 后续卡 | TS `strict` + 禁 `any` | `WP-06` DTO + npm 离线缓存 | 桌面 `React 19 + zod v4` 与门户零框架页面、5 入口 IA、B18 文件管理、B7 门户启停、B9 整串邀请与 `relay_invite.ts`、B11 14 键设置、B14 存在性刷新、四重 IME 守卫、错误码查表器、`connect_card.ts` 与离线 QR（`shared/vendor/qrcodegen.ts` + `shared/qr.ts`） |
+| `WP-09` | `apps/desktop-tauri` | `Phase 1-β`（Linux + Windows 先 GA） | 后续卡 | Tauri 2 宿主 | `WP-06` + `WP-08` + `P0-B2` | Win WebView2 / Linux WebKitGTK + `linux-ksni`、拖拽、托盘与待处理计数、红字 HTTP 弹窗、安装包；仅在本独立 workspace 引入 `tauri-plugin-dialog = "2"`、`tauri-plugin-notification = "2"`（配 `notify-rust = "=4.18.2"` 共享单一 `zbus 5.x`）与 `tauri-plugin-opener = "2"`（纯 Rust 封装，零新增 npm 包，`capabilities/default.json` 零放宽禁 `dialog:*`/`notification:*`/`opener:default`/`allow-open-url`/`allow-open-path`，施工前闭环 `target/phase0/cargo-home` 离线缓存 + `cargo-deny` + SBOM）；macOS 归 `1.x` |
 
 - 核壳彻底解耦：`crates/gridyard-*` **严禁**依赖 `tauri`/`wry`/GUI crate；每张卡单一写入者独占目录；`tests/e2e-oracle/` 对所有实现卡只读禁改。
 - `WP-05` 在 `Phase 1-α` 交付服务端契约与流式端点，以 HTTP/WS 层断言验证；手机门户前端页面随 `WP-08` 落地（§5）。
@@ -159,5 +175,6 @@ flowchart LR
 | `gridyard-server` WSS 443、分区目录鉴权、房间配额与限流默认值 | `Phase 1.5`（`WP-07`） | `P0-A` 实网校准且 `OPEN-03` 闭环 |
 | 桌面宿主 `Pivot` Electron 逃生阈值核验 | `Phase 1-β` 实机 | `OPEN-02` 三条硬阈值任一命中即 `Pivot` |
 | iOS Safari HTTPS 指纹与 PIN 核验 | GA | `P0-B4 iosSafari` 真机报告（或按 `Blocked` 文档化闭环） |
+| `B7`/`B9`/`B14`/`B4`/`B11`/`B18`/`B15`/`B16`（Wave 2 全栈能力） | `Phase 1-β`（Wave 2） | `DEC-024`–`027` Wave 2 批准登记 + `docs/specs/` 升 `v1.3` + B15/B16 离线缓存/`zbus 5.x`/许可/SBOM 闭环 |
 | 门户默认端口、Tier 端口与回退端口范围一并锁定 | GA | 参数锁定门禁（随 `OPEN-03`） |
 | `B17`（门户「桌面 → 手机」下载） | 独立后续 DEC（本轮不做） | 须独立登记 DEC、修订 `04` §1.4/§5，并完成独立下载路由、按文件作用域令牌、流式响应、体积上限与红队安全评审（`DEC-026` §3 ④） |

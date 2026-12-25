@@ -361,9 +361,15 @@ export const dtoFileSchema = z.strictObject({
 });
 
 export const webPortalActionSchema = z.union([
+  z.literal("stop"),
   z.literal("revoke_sessions"),
   z.literal("rotate_pin"),
   z.literal("disable_compat_http"),
+  z.strictObject({
+    start: z.strictObject({
+      port: portalPortSchema.optional(),
+    }),
+  }),
   z.strictObject({
     change_port: z.strictObject({
       port: portalPortSchema,
@@ -381,6 +387,181 @@ export const webPortalActionSchema = z.union([
     }),
   }),
 ]);
+
+export const UUID_LOWER_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const ITEM_ID_RE = /^[0-9a-f]{32}:(?:0|[1-9][0-9]*)$/;
+export const MAX_PEER_TIMELINE_LIMIT = 100;
+export const MAX_RECENT_CONVERSATIONS_LIMIT = 50;
+export const MAX_RECEIVED_FILES_LIMIT = 100;
+export const MAX_REMOVE_RECEIVED_RECORDS = 100;
+export const MAX_RECEIVED_FILES_QUERY_BYTES = 256;
+
+export const timelineKindSchema = z.enum(["chat", "transfer"]);
+export const receivedFileCategorySchema = z.enum([
+  "all",
+  "document",
+  "image",
+  "audio_video",
+  "archive",
+  "folder",
+  "other",
+]);
+export const receivedFileConcreteCategorySchema = z.enum([
+  "document",
+  "image",
+  "audio_video",
+  "archive",
+  "folder",
+  "other",
+]);
+export const receivedFileSourceSchema = z.enum(["all", "peer", "web_portal"]);
+export const receivedFileSourceKindSchema = z.enum(["p2p", "web_portal"]);
+export const receivedFileSortSchema = z.enum(["time_desc", "size_desc", "name_asc"]);
+export const itemIdSchema = z.string().regex(ITEM_ID_RE, "expected <32hex>:<u32>");
+export const relayInviteRoleSchema = z.enum(["sender", "receiver"]);
+export const hostErrorCodeSchema = z.enum([
+  "ProtocolViolation",
+  "HistoryStoreCorrupt",
+  "PermissionDenied",
+  "UnsafePath",
+  "UnsupportedPlatform",
+  "IoError",
+]);
+
+export const revealSavedItemArgsSchema = z.strictObject({
+  session_id: hex32Schema,
+  item_index: z.number().int().min(0).max(0xffff_ffff),
+});
+
+export const hostCommandErrorSchema = z.strictObject({
+  code: hostErrorCodeSchema,
+  detail: z
+    .string()
+    .min(1)
+    .refine((s) => utf8ByteLength(s) <= 256, "host error detail must be <= 256 UTF-8 bytes"),
+});
+
+export const PREFERENCE_KEYS = [
+  "receive_dir",
+  "resume_quota_bytes",
+  "resume_ttl_hours",
+  "compat_publish_mode",
+  "material_mode",
+  "appearance",
+  "motion",
+  "unknown_retention_path_policy",
+  "notification_privacy",
+  "device_name",
+  "web_portal_enabled",
+  "web_portal_port",
+  "listen_port",
+  "presence_auto_refresh",
+] as const;
+
+export const preferenceKeySchema = z.enum(PREFERENCE_KEYS);
+
+const preferenceValueSchemas = {
+  receive_dir: safeAbsolutePathSchema.refine((s) => utf8ByteLength(s) <= 4096),
+  resume_quota_bytes: u64DecimalSchema,
+  resume_ttl_hours: z.number().int().min(1).max(8760),
+  compat_publish_mode: z.boolean(),
+  material_mode: z.enum(["auto", "glass", "solid"]),
+  appearance: z.enum(["system", "light", "dark"]),
+  motion: z.enum(["auto", "reduced"]),
+  unknown_retention_path_policy: z.enum(["block", "ask", "allow"]),
+  notification_privacy: z.enum(["hide_content", "show_sender_and_count"]),
+  device_name: z
+    .string()
+    .min(1)
+    .refine((s) => !hasControlChar(s) && utf8ByteLength(s) <= 64),
+  web_portal_enabled: z.boolean(),
+  web_portal_port: portalPortSchema,
+  listen_port: portalPortSchema,
+  presence_auto_refresh: z.boolean(),
+} as const;
+
+export function isValidPreferenceEntry(key: string, value: unknown): boolean {
+  const keyParsed = preferenceKeySchema.safeParse(key);
+  if (!keyParsed.success) {
+    return false;
+  }
+  const valueSchema = preferenceValueSchemas[keyParsed.data];
+  return valueSchema.safeParse(value).success;
+}
+
+export const dtoTimelineFileItemSchema = z.strictObject({
+  file_index: z.number().int().min(0).max(0xffff_ffff),
+  rel_path: z.string().min(1),
+  final_name: z.string().min(1).optional(),
+  size_bytes: u64DecimalSchema,
+  item_state: z.enum(["saved", "failed", "incomplete"]),
+});
+
+export const dtoTimelineItemSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("chat"),
+    msg_id: z.string().regex(UUID_LOWER_RE),
+    direction: z.enum(["send", "recv"]),
+    body: z.string(),
+    delivery_state: z.enum(["sent", "delivered"]),
+    path_tier: z.string().min(1),
+    timestamp_ms: u64DecimalSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("transfer"),
+    session_id: hex32Schema,
+    direction: z.enum(["send", "recv", "web_recv"]),
+    terminal_state: z.enum(["PeerSaved", "Cancelled", "Rejected", "Failed"]),
+    transport_tier: z.string().min(1),
+    total_files: u64DecimalSchema,
+    saved_files: u64DecimalSchema,
+    failed_files: u64DecimalSchema,
+    created_at_ms: u64DecimalSchema,
+    finished_at_ms: u64DecimalSchema.optional(),
+    items: z.array(dtoTimelineFileItemSchema),
+  }),
+]);
+
+export const dtoRecentConversationSchema = z.strictObject({
+  peer_id: hex64Schema,
+  last_activity_ms: u64DecimalSchema,
+  last_kind: timelineKindSchema,
+  last_preview: z.string(),
+  unread_count: u64DecimalSchema,
+});
+
+export const dtoReceivedFileSchema = z.strictObject({
+  item_id: itemIdSchema,
+  session_id: hex32Schema,
+  file_index: z.number().int().min(0).max(0xffff_ffff),
+  file_name: z.string().min(1),
+  rel_path: z.string().min(1),
+  source_kind: receivedFileSourceKindSchema,
+  peer_id: hex64Schema.nullable(),
+  source_label: z.string().min(1),
+  category: receivedFileConcreteCategorySchema,
+  size_bytes: u64DecimalSchema,
+  saved_at_ms: u64DecimalSchema,
+  exists_on_disk: z.boolean(),
+});
+
+export const preferencesSnapshotValuesSchema = z.strictObject({
+  receive_dir: preferenceValueSchemas.receive_dir.nullable(),
+  resume_quota_bytes: preferenceValueSchemas.resume_quota_bytes,
+  resume_ttl_hours: preferenceValueSchemas.resume_ttl_hours,
+  compat_publish_mode: preferenceValueSchemas.compat_publish_mode,
+  material_mode: preferenceValueSchemas.material_mode,
+  appearance: preferenceValueSchemas.appearance,
+  motion: preferenceValueSchemas.motion,
+  unknown_retention_path_policy: preferenceValueSchemas.unknown_retention_path_policy,
+  notification_privacy: preferenceValueSchemas.notification_privacy,
+  device_name: preferenceValueSchemas.device_name.nullable(),
+  web_portal_enabled: preferenceValueSchemas.web_portal_enabled,
+  web_portal_port: preferenceValueSchemas.web_portal_port,
+  listen_port: preferenceValueSchemas.listen_port.nullable(),
+  presence_auto_refresh: preferenceValueSchemas.presence_auto_refresh,
+});
 
 export const coreCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("start_pairing"), target: dtoTargetSchema }),
@@ -451,6 +632,85 @@ export const coreCommandSchema = z.discriminatedUnion("type", [
     peer_id: hex64Schema,
     alias: peerAliasInputSchema.nullable(),
   }),
+  z.strictObject({ type: z.literal("refresh_presence") }),
+  z.strictObject({
+    type: z.literal("load_peer_timeline"),
+    peer_id: hex64Schema,
+    before_ms: u64DecimalSchema.optional(),
+    before_kind: timelineKindSchema.optional(),
+    before_id: z.string().min(1).optional(),
+    limit: z.number().int().min(1).max(MAX_PEER_TIMELINE_LIMIT),
+  }).refine(
+    (cmd) => {
+      const hasMs = cmd.before_ms !== undefined;
+      const hasKind = cmd.before_kind !== undefined;
+      const hasId = cmd.before_id !== undefined;
+      if (!hasMs && !hasKind && !hasId) {
+        return true;
+      }
+      if (!hasMs || !hasKind || !hasId || !cmd.before_kind || !cmd.before_id) {
+        return false;
+      }
+      return cmd.before_kind === "transfer"
+        ? HEX32_RE.test(cmd.before_id) && !/^0{32}$/.test(cmd.before_id)
+        : UUID_LOWER_RE.test(cmd.before_id);
+    },
+    { message: "load_peer_timeline cursor tuple must be all-or-nothing with valid ID" },
+  ),
+  z.strictObject({
+    type: z.literal("list_recent_conversations"),
+    limit: z.number().int().min(1).max(MAX_RECENT_CONVERSATIONS_LIMIT),
+  }),
+  z.strictObject({ type: z.literal("mark_conversation_read"), peer_id: hex64Schema }),
+  z.strictObject({ type: z.literal("get_preferences") }),
+  z.strictObject({
+    type: z.literal("set_preference"),
+    key: preferenceKeySchema,
+    value: z.unknown(),
+  }).refine((cmd) => isValidPreferenceEntry(cmd.key, cmd.value), {
+    message: "preference value does not match strict schema for key",
+  }),
+  z.strictObject({
+    type: z.literal("list_received_files"),
+    query: z
+      .string()
+      .refine((s) => !s.includes("\0") && utf8ByteLength(s) <= MAX_RECEIVED_FILES_QUERY_BYTES)
+      .optional(),
+    category: receivedFileCategorySchema,
+    source: receivedFileSourceSchema,
+    peer_id: hex64Schema.optional(),
+    sort: receivedFileSortSchema,
+    before_sort_key: z.string().min(1).optional(),
+    before_item_id: itemIdSchema.optional(),
+    limit: z.number().int().min(1).max(MAX_RECEIVED_FILES_LIMIT),
+  }).refine(
+    (cmd) => {
+      if (cmd.source === "peer" && cmd.peer_id === undefined) {
+        return false;
+      }
+      if (cmd.source !== "peer" && cmd.peer_id !== undefined) {
+        return false;
+      }
+      const hasKey = cmd.before_sort_key !== undefined;
+      const hasId = cmd.before_item_id !== undefined;
+      if (hasKey !== hasId) {
+        return false;
+      }
+      if (hasKey && cmd.before_sort_key !== undefined) {
+        if (cmd.sort === "name_asc") {
+          return cmd.before_sort_key.length > 0 && !cmd.before_sort_key.includes("\0");
+        }
+        return isDecimalU64(cmd.before_sort_key);
+      }
+      return true;
+    },
+    { message: "list_received_files source/cursor constraints failed" },
+  ),
+  z.strictObject({
+    type: z.literal("remove_received_records"),
+    item_ids: z.array(itemIdSchema).min(1).max(MAX_REMOVE_RECEIVED_RECORDS),
+  }),
+  z.strictObject({ type: z.literal("clear_missing_received_records") }),
   z.strictObject({ type: z.literal("shutdown") }),
 ]);
 
@@ -693,6 +953,48 @@ export const coreEventSchema = z.discriminatedUnion("type", [
     alias: peerAliasInputSchema.nullable(),
   }),
   z.strictObject({
+    type: z.literal("peer_timeline_page"),
+    peer_id: hex64Schema,
+    items: z.array(dtoTimelineItemSchema),
+    has_more: z.boolean(),
+    next_before_ms: u64DecimalSchema.nullable(),
+    next_before_kind: timelineKindSchema.nullable(),
+    next_before_id: z.string().min(1).nullable(),
+  }),
+  z.strictObject({
+    type: z.literal("recent_conversations_snapshot"),
+    conversations: z.array(dtoRecentConversationSchema),
+    truncated: z.boolean(),
+  }),
+  z.strictObject({
+    type: z.literal("preferences_snapshot"),
+    values: preferencesSnapshotValuesSchema,
+  }),
+  z.strictObject({
+    type: z.literal("preference_updated"),
+    key: preferenceKeySchema,
+    value: z.unknown(),
+  }),
+  z.strictObject({
+    type: z.literal("received_files_page"),
+    items: z.array(dtoReceivedFileSchema),
+    has_more: z.boolean(),
+    next_before_sort_key: z.string().nullable(),
+    next_before_item_id: itemIdSchema.nullable(),
+    total_matched: u64DecimalSchema,
+  }),
+  z.strictObject({
+    type: z.literal("received_records_removed"),
+    removed_item_ids: z.array(itemIdSchema),
+    skipped_item_ids: z.array(itemIdSchema),
+  }),
+  z.strictObject({ type: z.literal("web_portal_stopped") }),
+  z.strictObject({
+    type: z.literal("relay_invite_issued"),
+    role: relayInviteRoleSchema,
+    invite_code: z.string().startsWith("GYR1-").max(1400),
+  }),
+  z.strictObject({
     type: z.literal("error"),
     code: errorCodeSchema,
     detail: z.string().max(1024),
@@ -783,6 +1085,8 @@ export const hostEnvSchema = z.strictObject({
   device_name: z.string(),
   app_version: z.string(),
   lan_candidates: z.array(lanCandidateSchema).optional(),
+  portal_disabled_by_env: z.boolean().optional(),
+  portal_port_override: portalPortSchema.nullable().optional(),
 });
 
 // --- Backup Manifest (closed key set, zero secrets guaranteed) ---
@@ -828,6 +1132,17 @@ export type PeerPresence = z.infer<typeof peerPresenceSchema>;
 export type LanCandidateKind = z.infer<typeof lanCandidateKindSchema>;
 export type LanCandidate = z.infer<typeof lanCandidateSchema>;
 export type DtoKnownPeer = z.infer<typeof dtoKnownPeerSchema>;
+export type DtoTimelineFileItem = z.infer<typeof dtoTimelineFileItemSchema>;
+export type DtoTimelineItem = z.infer<typeof dtoTimelineItemSchema>;
+export type DtoRecentConversation = z.infer<typeof dtoRecentConversationSchema>;
+export type DtoReceivedFile = z.infer<typeof dtoReceivedFileSchema>;
+export type ReceivedFileCategory = z.infer<typeof receivedFileCategorySchema>;
+export type ReceivedFileSource = z.infer<typeof receivedFileSourceSchema>;
+export type ReceivedFileSort = z.infer<typeof receivedFileSortSchema>;
+export type PreferenceKey = z.infer<typeof preferenceKeySchema>;
+export type PreferencesSnapshotValues = z.infer<typeof preferencesSnapshotValuesSchema>;
+export type HostCommandError = z.infer<typeof hostCommandErrorSchema>;
+export type RevealSavedItemArgs = z.infer<typeof revealSavedItemArgsSchema>;
 
 /** Monotonic generation gate helper (guards late cross-connection/stale callbacks). */
 export interface GenerationGate {

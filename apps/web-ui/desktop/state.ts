@@ -7,17 +7,28 @@ import { getConnTierMeta } from "../shared/conn_tier_badge.js";
 import type { ConnTier } from "../shared/conn_tier_badge.js";
 import { resolveErrorCatalogEntry } from "../shared/error_catalog.js";
 import { ratioFromDecimalStrings } from "../shared/format.js";
+import {
+  isValidPreferenceEntry,
+  preferencesSnapshotValuesSchema,
+} from "../shared/schemas.js";
 import type {
   BackupManifest,
   CoreEvent,
   DiscoverySource,
   DtoFile,
+  DtoReceivedFile,
+  DtoRecentConversation,
   DtoTarget,
   HostEnv,
   InquiryFailReason,
   PeerPresence,
   PortalSnapshot,
+  PreferenceKey,
+  PreferencesSnapshotValues,
   R3DiagnosticReport,
+  ReceivedFileCategory,
+  ReceivedFileSort,
+  ReceivedFileSource,
 } from "../shared/schemas.js";
 import {
   createToastQueue,
@@ -196,6 +207,44 @@ export interface ShutdownMetrics {
   readonly orphanTasks: string;
 }
 
+export interface PeerTimelineCursorState {
+  readonly hasMore: boolean;
+  readonly nextBeforeMs: string | null;
+  readonly nextBeforeKind: "chat" | "transfer" | null;
+  readonly nextBeforeId: string | null;
+  readonly loading: boolean;
+}
+
+export interface ReceivedFilesFilter {
+  readonly query: string;
+  readonly category: ReceivedFileCategory;
+  readonly source: ReceivedFileSource;
+  readonly peerId: string | null;
+  readonly sort: ReceivedFileSort;
+}
+
+export interface IssuedRelayInvites {
+  readonly sender: string | null;
+  readonly receiver: string | null;
+}
+
+export const DEFAULT_PREFERENCES: PreferencesSnapshotValues = {
+  receive_dir: null,
+  resume_quota_bytes: "10737418240",
+  resume_ttl_hours: 24,
+  compat_publish_mode: false,
+  material_mode: "auto",
+  appearance: "system",
+  motion: "auto",
+  unknown_retention_path_policy: "block",
+  notification_privacy: "hide_content",
+  device_name: null,
+  web_portal_enabled: false,
+  web_portal_port: 8443,
+  listen_port: null,
+  presence_auto_refresh: true,
+};
+
 export interface DesktopState {
   readonly activeView: DesktopViewId;
   readonly hostEnv: HostEnv;
@@ -250,6 +299,21 @@ export interface DesktopState {
   readonly inquiryPreview: InquiryPreviewState | null;
   readonly systemEventsByPeer: Readonly<Record<string, readonly SystemTimelineEvent[]>>;
   readonly sessionSavedFiles: readonly SessionSavedFileRecord[];
+  readonly preferences: PreferencesSnapshotValues;
+  readonly preferencesLoaded: boolean;
+  readonly recentConversations: readonly DtoRecentConversation[];
+  readonly recentConversationsTruncated: boolean;
+  readonly peerTimelineCursorByPeer: Readonly<Record<string, PeerTimelineCursorState>>;
+  readonly receivedFiles: readonly DtoReceivedFile[];
+  readonly receivedFilesTotalMatched: string;
+  readonly receivedFilesHasMore: boolean;
+  readonly receivedFilesNextCursor: { readonly sortKey: string | null; readonly itemId: string | null };
+  readonly receivedFilesLoading: boolean;
+  readonly receivedFilesAppending: boolean;
+  readonly receivedFilesFilter: ReceivedFilesFilter;
+  readonly issuedRelayInvites: IssuedRelayInvites;
+  readonly historyDegradedNotice: { readonly key: string; readonly message: string } | null;
+  readonly lastPresenceRefreshAtMs: number | null;
   readonly nowMs: number;
 }
 
@@ -309,6 +373,27 @@ export function createInitialDesktopState(isPreview: boolean): DesktopState {
     inquiryPreview: null,
     systemEventsByPeer: {},
     sessionSavedFiles: [],
+    preferences: DEFAULT_PREFERENCES,
+    preferencesLoaded: false,
+    recentConversations: [],
+    recentConversationsTruncated: false,
+    peerTimelineCursorByPeer: {},
+    receivedFiles: [],
+    receivedFilesTotalMatched: "0",
+    receivedFilesHasMore: false,
+    receivedFilesNextCursor: { sortKey: null, itemId: null },
+    receivedFilesLoading: false,
+    receivedFilesAppending: false,
+    receivedFilesFilter: {
+      query: "",
+      category: "all",
+      source: "all",
+      peerId: null,
+      sort: "time_desc",
+    },
+    issuedRelayInvites: { sender: null, receiver: null },
+    historyDegradedNotice: null,
+    lastPresenceRefreshAtMs: null,
     nowMs,
   };
 }
@@ -364,6 +449,12 @@ export type DesktopAction =
   | { readonly type: "CLEAR_OFFLINE_SEND_PROBE"; readonly peerId: string }
   | { readonly type: "ADD_LOCAL_CHAT_FAILED"; readonly peerId: string; readonly body: string; readonly statusNote: string }
   | { readonly type: "REMOVE_SESSION_SAVED_FILE"; readonly id: string }
+  | { readonly type: "SET_RECEIVED_FILES_FILTER"; readonly patch: Partial<ReceivedFilesFilter> }
+  | { readonly type: "SET_RECEIVED_FILES_LOADING"; readonly loading: boolean; readonly append?: boolean }
+  | { readonly type: "SET_PEER_TIMELINE_LOADING"; readonly peerId: string; readonly loading: boolean }
+  | { readonly type: "MARK_PRESENCE_REFRESH_TRIGGERED"; readonly atMs: number }
+  | { readonly type: "CLEAR_ISSUED_RELAY_INVITES" }
+  | { readonly type: "CLEAR_HISTORY_DEGRADED_NOTICE" }
   | { readonly type: "CORE_EVENT"; readonly event: CoreEvent };
 
 export function connTierEnumToNumber(
@@ -1385,6 +1476,9 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           address: event.address,
           expiresAtMs: event.expires_at_ms ?? null,
         },
+        issuedRelayInvites: event.listening
+          ? state.issuedRelayInvites
+          : { sender: null, receiver: null },
       };
 
     case "relay_invited":
@@ -1610,6 +1704,277 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       };
     }
 
+    case "peer_timeline_page": {
+      const existingMsgs = state.chatMessagesByPeer[event.peer_id] ?? [];
+      const seenMsgIds = new Set(existingMsgs.map((m) => m.msgId));
+      const mergedMsgs: ChatMessageEntry[] = [...existingMsgs];
+      const nextTransfers: Record<string, TransferRecord> = { ...state.transfers };
+      const nextTransferOrder: string[] = [...state.transferOrder];
+      const seenSids = new Set(nextTransferOrder);
+
+      for (const item of event.items) {
+        if (item.kind === "chat") {
+          if (seenMsgIds.has(item.msg_id)) {
+            continue;
+          }
+          seenMsgIds.add(item.msg_id);
+          const tier = item.path_tier === "Tier0Direct"
+            ? 0
+            : item.path_tier === "Tier1HolePunch"
+              ? 1
+              : item.path_tier === "Tier2PeerRelay"
+                ? 2
+                : item.path_tier === "Tier3ServerRelay"
+                  ? 3
+                  : null;
+          mergedMsgs.push({
+            msgId: item.msg_id,
+            peerId: event.peer_id,
+            direction: item.direction === "send" ? "out" : "in",
+            body: item.body,
+            utcMs: item.timestamp_ms,
+            tier,
+            status: item.direction === "recv" ? "received" : item.delivery_state,
+            errorCode: null,
+          });
+        } else {
+          // Never overwrite live/in-flight transfer record state with an older DB snapshot.
+          if (nextTransfers[item.session_id] !== undefined) {
+            continue;
+          }
+          const updatedAt = parseMsString(item.finished_at_ms ?? item.created_at_ms) ?? nowMs;
+          const totalFilesNum = Number(item.total_files);
+          const firstItem = item.items[0];
+          const rootName = firstItem?.final_name ?? firstItem?.rel_path ?? `${item.total_files} 个文件`;
+          const totalBytes = item.items
+            .reduce((sum, f) => {
+              try {
+                return sum + BigInt(f.size_bytes);
+              } catch {
+                return sum;
+              }
+            }, 0n)
+            .toString();
+          nextTransfers[item.session_id] = {
+            sessionId: item.session_id,
+            peerId: event.peer_id,
+            deviceName: getPeerDisplayName(state, event.peer_id),
+            direction: item.direction,
+            rootName,
+            isDirectory: item.items.length > 1,
+            totalFiles: Number.isFinite(totalFilesNum) ? totalFilesNum : item.items.length,
+            totalBytes,
+            phase: item.terminal_state,
+            progressRatio: item.terminal_state === "PeerSaved" ? 1 : 0,
+            savedCount: item.saved_files,
+            failedCount: item.failed_files,
+            incompleteCount: "0",
+            errorCode: null,
+            decideDeadlineMs: null,
+            files: item.items.map((f) => ({
+              index: f.file_index,
+              relPath: f.rel_path,
+              size: f.size_bytes,
+              bytesDone: f.item_state === "saved" ? f.size_bytes : "0",
+              progressRatio: f.item_state === "saved" ? 1 : 0,
+              savedFinalName: f.final_name ?? null,
+            })),
+            expanded: false,
+            updatedAtMs: updatedAt,
+            transferStartedAtMs: parseMsString(item.created_at_ms) ?? updatedAt,
+            bytesDoneTotal: item.terminal_state === "PeerSaved" ? totalBytes : "0",
+          };
+          if (!seenSids.has(item.session_id)) {
+            seenSids.add(item.session_id);
+            nextTransferOrder.push(item.session_id);
+          }
+        }
+      }
+
+      mergedMsgs.sort((a, b) => {
+        const diff = (parseMsString(a.utcMs) ?? 0) - (parseMsString(b.utcMs) ?? 0);
+        return diff !== 0 ? diff : a.msgId.localeCompare(b.msgId);
+      });
+
+      return {
+        ...state,
+        chatMessagesByPeer: {
+          ...state.chatMessagesByPeer,
+          [event.peer_id]: mergedMsgs,
+        },
+        transfers: nextTransfers,
+        transferOrder: nextTransferOrder,
+        peerTimelineCursorByPeer: {
+          ...state.peerTimelineCursorByPeer,
+          [event.peer_id]: {
+            hasMore: event.has_more,
+            nextBeforeMs: event.next_before_ms,
+            nextBeforeKind: event.next_before_kind,
+            nextBeforeId: event.next_before_id,
+            loading: false,
+          },
+        },
+      };
+    }
+
+    case "recent_conversations_snapshot": {
+      const totalUnread = event.conversations.reduce((sum, conv) => {
+        const n = Number(conv.unread_count);
+        return Number.isFinite(n) && n > 0 ? sum + n : sum;
+      }, 0);
+      return {
+        ...state,
+        recentConversations: event.conversations,
+        recentConversationsTruncated: event.truncated,
+        unreadChatCount: state.activeView === "conversations" ? state.unreadChatCount : totalUnread,
+      };
+    }
+
+    case "preferences_snapshot": {
+      const parsed = preferencesSnapshotValuesSchema.safeParse(event.values);
+      if (!parsed.success) {
+        return state;
+      }
+      const vals = parsed.data;
+      const nextMat: MaterialMode =
+        vals.material_mode === "auto"
+          ? state.hostEnv.dmabuf_disabled
+            ? "solid"
+            : state.hostEnv.default_material
+          : vals.material_mode;
+      const nextMotion: ReducedMotionPreference = vals.motion === "reduced" ? "reduce" : "auto";
+      return {
+        ...state,
+        preferences: vals,
+        preferencesLoaded: true,
+        materialMode: nextMat,
+        themePreference: vals.appearance,
+        reducedMotionPreference: nextMotion,
+        receiveDirOverride: vals.receive_dir ?? state.receiveDirOverride,
+        receiveDirSet: vals.receive_dir !== null || state.receiveDirSet,
+        hostEnv: {
+          ...state.hostEnv,
+          compat_publish_mode: vals.compat_publish_mode,
+          receive_dir: vals.receive_dir ?? state.hostEnv.receive_dir,
+        },
+      };
+    }
+
+    case "preference_updated": {
+      if (!isValidPreferenceEntry(event.key, event.value)) {
+        return state;
+      }
+      const key: PreferenceKey = event.key;
+      const nextPrefs: PreferencesSnapshotValues = {
+        ...state.preferences,
+        [key]: event.value,
+      } as PreferencesSnapshotValues;
+      let nextMaterial = state.materialMode;
+      let nextTheme = state.themePreference;
+      let nextMotion = state.reducedMotionPreference;
+      let nextReceiveDir = state.receiveDirOverride;
+      let nextReceiveDirSet = state.receiveDirSet;
+      let nextHostEnv = state.hostEnv;
+
+      if (key === "material_mode") {
+        nextMaterial =
+          nextPrefs.material_mode === "auto"
+            ? state.hostEnv.dmabuf_disabled
+              ? "solid"
+              : state.hostEnv.default_material
+            : nextPrefs.material_mode;
+      } else if (key === "appearance") {
+        nextTheme = nextPrefs.appearance;
+      } else if (key === "motion") {
+        nextMotion = nextPrefs.motion === "reduced" ? "reduce" : "auto";
+      } else if (key === "receive_dir" && nextPrefs.receive_dir !== null) {
+        nextReceiveDir = nextPrefs.receive_dir;
+        nextReceiveDirSet = true;
+        nextHostEnv = { ...nextHostEnv, receive_dir: nextPrefs.receive_dir };
+      } else if (key === "compat_publish_mode") {
+        nextHostEnv = { ...nextHostEnv, compat_publish_mode: nextPrefs.compat_publish_mode };
+      }
+      return {
+        ...state,
+        preferences: nextPrefs,
+        materialMode: nextMaterial,
+        themePreference: nextTheme,
+        reducedMotionPreference: nextMotion,
+        receiveDirOverride: nextReceiveDir,
+        receiveDirSet: nextReceiveDirSet,
+        hostEnv: nextHostEnv,
+      };
+    }
+
+    case "received_files_page": {
+      const mergedItems = state.receivedFilesAppending
+        ? [
+            ...state.receivedFiles,
+            ...event.items.filter(
+              (incoming) => !state.receivedFiles.some((cur) => cur.item_id === incoming.item_id),
+            ),
+          ]
+        : event.items;
+      return {
+        ...state,
+        receivedFiles: mergedItems,
+        receivedFilesHasMore: event.has_more,
+        receivedFilesNextCursor: {
+          sortKey: event.next_before_sort_key,
+          itemId: event.next_before_item_id,
+        },
+        receivedFilesTotalMatched: event.total_matched,
+        receivedFilesLoading: false,
+        receivedFilesAppending: false,
+      };
+    }
+
+    case "received_records_removed": {
+      const removedSet = new Set(event.removed_item_ids);
+      const nextItems = state.receivedFiles.filter((f) => !removedSet.has(f.item_id));
+      let nextTotal = state.receivedFilesTotalMatched;
+      try {
+        const diff = BigInt(state.receivedFilesTotalMatched) - BigInt(event.removed_item_ids.length);
+        nextTotal = (diff > 0n ? diff : 0n).toString();
+      } catch {
+        nextTotal = String(nextItems.length);
+      }
+      const msg =
+        event.removed_item_ids.length > 0
+          ? `已移除 ${event.removed_item_ids.length} 条记录（未删除硬盘文件）`
+          : "没有需要移除的失效记录";
+      return {
+        ...state,
+        receivedFiles: nextItems,
+        receivedFilesTotalMatched: nextTotal,
+        toasts: pushToast(state.toasts, { id: "received-records-removed", message: msg, tone: "info" }, nowMs),
+      };
+    }
+
+    case "web_portal_stopped":
+      return {
+        ...state,
+        portal: {
+          ...DISCONNECTED_PORTAL_SNAPSHOT,
+          locked_until_ms: null,
+        },
+        toasts: pushToast(
+          state.toasts,
+          { id: "portal-stopped", message: "已关闭手机传文件", tone: "info" },
+          nowMs,
+        ),
+      };
+
+    case "relay_invite_issued":
+      // Local transient state ONLY: NEVER log, toast, or copy automatically.
+      return {
+        ...state,
+        issuedRelayInvites: {
+          ...state.issuedRelayInvites,
+          [event.role]: event.invite_code,
+        },
+      };
+
     case "error": {
       const isFatalTrustError =
         event.code === "StoreCorruptOrUnreadable" ||
@@ -1619,6 +1984,8 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         event.code === "CompatPublishIncomplete" ||
         event.code === "DiskPublishUnsupportedFs" ||
         event.code === "PublishedButSourceRetained";
+      const isHistoryDegraded = event.code === "HistoryStoreCorrupt";
+      const dedupKey = `${event.code}:${event.detail}`;
       const notice: CoreErrorNotice = {
         code: event.code,
         detail: event.detail || formatErrorCopy(event.code),
@@ -1628,10 +1995,18 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       return {
         ...state,
         trustStoreState: isFatalTrustError ? "corrupt_or_unreadable" : state.trustStoreState,
+        historyAvailable: isHistoryDegraded ? false : state.historyAvailable,
+        historyDegradedNotice: isHistoryDegraded
+          ? { key: dedupKey, message: "历史记录暂时不可用，当前仅影响记录查询，实时收发不受影响。" }
+          : state.historyDegradedNotice,
+        receivedFilesLoading: isHistoryDegraded ? false : state.receivedFilesLoading,
+        receivedFilesAppending: isHistoryDegraded ? false : state.receivedFilesAppending,
         lastError: notice,
         persistentError: isFatalTrustError || isPersistentPublishError ? notice : state.persistentError,
         toasts:
-          isFatalTrustError || isPersistentPublishError
+          isFatalTrustError ||
+          isPersistentPublishError ||
+          (isHistoryDegraded && state.historyDegradedNotice?.key === dedupKey)
             ? state.toasts
             : pushToast(
                 state.toasts,
@@ -2059,6 +2434,47 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
           state.nowMs,
         ),
       };
+
+    case "SET_RECEIVED_FILES_FILTER":
+      return {
+        ...state,
+        receivedFilesFilter: { ...state.receivedFilesFilter, ...action.patch },
+        receivedFilesLoading: true,
+        receivedFilesAppending: false,
+      };
+
+    case "SET_RECEIVED_FILES_LOADING":
+      return {
+        ...state,
+        receivedFilesLoading: action.loading,
+        receivedFilesAppending: action.append === true && action.loading,
+      };
+
+    case "SET_PEER_TIMELINE_LOADING": {
+      const prev = state.peerTimelineCursorByPeer[action.peerId] ?? {
+        hasMore: false,
+        nextBeforeMs: null,
+        nextBeforeKind: null,
+        nextBeforeId: null,
+        loading: false,
+      };
+      return {
+        ...state,
+        peerTimelineCursorByPeer: {
+          ...state.peerTimelineCursorByPeer,
+          [action.peerId]: { ...prev, loading: action.loading },
+        },
+      };
+    }
+
+    case "MARK_PRESENCE_REFRESH_TRIGGERED":
+      return { ...state, lastPresenceRefreshAtMs: action.atMs };
+
+    case "CLEAR_ISSUED_RELAY_INVITES":
+      return { ...state, issuedRelayInvites: { sender: null, receiver: null } };
+
+    case "CLEAR_HISTORY_DEGRADED_NOTICE":
+      return { ...state, historyDegradedNotice: null };
 
     case "CORE_EVENT":
       return applyCoreEvent(state, action.event);

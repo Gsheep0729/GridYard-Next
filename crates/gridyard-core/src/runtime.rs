@@ -34,15 +34,44 @@ use crate::{
 };
 
 mod dispatch;
+mod wave2_handlers;
+
+/// Desktop-shell startup options for B7/B13 persisted preferences without altering `CoreConfig`.
+#[derive(Debug, Clone, Default)]
+pub struct DesktopStartOptions {
+    /// Persist OS-assigned/fallback `listen_port` into `app_preferences.listen_port`.
+    pub persist_listen_port: bool,
+    /// Read `web_portal_enabled` (default `false`) and `web_portal_port` (default `8443`) on start.
+    pub persist_portal_preferences: bool,
+    /// Optional dev override from `GY_PORTAL_PORT` (`1024..=65535`); never auto-enables or persists.
+    pub portal_port_override: Option<u16>,
+    /// Process-level highest-priority force disable from `GY_DISABLE_PORTAL=1/true`.
+    pub portal_disabled_by_env: bool,
+    /// Optional `<host>.local` SAN passed to portal certificate creation.
+    pub portal_host_local_name: Option<String>,
+}
 
 /// Core command/event channel capacity; sends wait rather than dropping commands or events.
 pub const CORE_CHANNEL_CAPACITY: usize = 256;
+
+/// Non-IPC host-only queries routed through the Core actor (never enter `CoreCommand` / DTOs).
+enum HostQuery {
+    ResolveSavedItem {
+        session_id: String,
+        item_index: u32,
+        reply: oneshot::Sender<Result<PathBuf, CoreError>>,
+    },
+    NotificationPrivacy {
+        reply: oneshot::Sender<gridyard_storage::NotificationPrivacy>,
+    },
+}
 
 /// A command together with its explicit oneshot acknowledgement.
 pub struct CoreRequest {
     command: CoreCommand,
     reply: oneshot::Sender<Result<(), CoreError>>,
     summary_reply: Option<oneshot::Sender<Result<BackupSummaryDto, CoreError>>>,
+    host_query: Option<HostQuery>,
 }
 
 impl CoreRequest {
@@ -79,6 +108,8 @@ impl CoreRequest {
 pub struct CoreHandle {
     commands: mpsc::Sender<CoreRequest>,
     compat_publish_mode: Arc<AtomicBool>,
+    portal_handle_slot: Arc<tokio::sync::RwLock<Option<PortalHandle>>>,
+    live_receive_dir: Arc<tokio::sync::RwLock<Option<PathBuf>>>,
 }
 
 impl CoreHandle {
@@ -90,6 +121,7 @@ impl CoreHandle {
                 command,
                 reply,
                 summary_reply: None,
+                host_query: None,
             })
             .await
             .map_err(|_| CoreError::new(ErrorCode::IoError, "core command channel is closed"))?;
@@ -110,6 +142,7 @@ impl CoreHandle {
                 command: CoreCommand::ExportBackupSummary,
                 reply,
                 summary_reply: Some(summary_tx),
+                host_query: None,
             })
             .await
             .map_err(|_| CoreError::new(ErrorCode::IoError, "core command channel is closed"))?;
@@ -125,6 +158,85 @@ impl CoreHandle {
     #[must_use]
     pub fn compat_publish_mode(&self) -> bool {
         self.compat_publish_mode.load(Ordering::SeqCst)
+    }
+
+    /// Read the live optional web-portal handle (updated dynamically on B7 `start`/`stop`).
+    pub async fn portal_handle(&self) -> Option<PortalHandle> {
+        self.portal_handle_slot.read().await.clone()
+    }
+
+    /// Read the authoritative currently effective `receive_dir` (updated on `SetReceiveDir`).
+    pub async fn receive_dir(&self) -> Option<PathBuf> {
+        self.live_receive_dir.read().await.clone()
+    }
+
+    /// Non-IPC B16 helper: resolve a saved received item strictly inside the live `receive_dir`.
+    pub async fn resolve_saved_item_path(
+        &self,
+        session_id: &str,
+        item_index: u32,
+    ) -> Result<PathBuf, CoreError> {
+        let (reply, _ack) = oneshot::channel();
+        let (q_tx, q_rx) = oneshot::channel();
+        self.commands
+            .send(CoreRequest {
+                command: CoreCommand::GetPreferences,
+                reply,
+                summary_reply: None,
+                host_query: Some(HostQuery::ResolveSavedItem {
+                    session_id: session_id.to_owned(),
+                    item_index,
+                    reply: q_tx,
+                }),
+            })
+            .await
+            .map_err(|_| CoreError::new(ErrorCode::IoError, "core command channel is closed"))?;
+        q_rx.await.map_err(|_| {
+            CoreError::new(
+                ErrorCode::IoError,
+                "resolve saved item acknowledgement dropped",
+            )
+        })?
+    }
+
+    /// Non-IPC B16 helper: canonicalize the live `receive_dir` if it exists and is a directory.
+    pub async fn resolve_receive_dir_for_open(&self) -> Result<PathBuf, CoreError> {
+        let root = self
+            .live_receive_dir
+            .read()
+            .await
+            .clone()
+            .ok_or_else(|| CoreError::new(ErrorCode::PermissionDenied, "receive_dir unset"))?;
+        let canonical = std::fs::canonicalize(&root)
+            .map_err(|_| CoreError::new(ErrorCode::PermissionDenied, "receive_dir unavailable"))?;
+        if !canonical.is_dir() {
+            return Err(CoreError::new(
+                ErrorCode::PermissionDenied,
+                "receive_dir unavailable",
+            ));
+        }
+        Ok(canonical)
+    }
+
+    /// Non-IPC B15 helper: read `notification_privacy` with fail-safe fallback to `HideContent`.
+    pub async fn notification_privacy(&self) -> gridyard_storage::NotificationPrivacy {
+        let (reply, _ack) = oneshot::channel();
+        let (q_tx, q_rx) = oneshot::channel();
+        if self
+            .commands
+            .send(CoreRequest {
+                command: CoreCommand::GetPreferences,
+                reply,
+                summary_reply: None,
+                host_query: Some(HostQuery::NotificationPrivacy { reply: q_tx }),
+            })
+            .await
+            .is_err()
+        {
+            return gridyard_storage::NotificationPrivacy::HideContent;
+        }
+        q_rx.await
+            .unwrap_or(gridyard_storage::NotificationPrivacy::HideContent)
     }
 }
 
@@ -151,6 +263,13 @@ pub struct CoreRuntime {
     outgoing_sources: HashMap<SessionId, (PeerTarget, Vec<TransferSource>)>,
     pending_chats: HashMap<String, gridyard_storage::ChatMessage>,
     shutdown_requested: bool,
+    last_viewed_ms: HashMap<Hex64, u64>,
+    portal_port_override: Option<u16>,
+    portal_disabled_by_env: bool,
+    portal_host_local_name: Option<String>,
+    announced_addrs: Vec<IpAddr>,
+    portal_handle_slot: Arc<tokio::sync::RwLock<Option<PortalHandle>>>,
+    live_receive_dir: Arc<tokio::sync::RwLock<Option<PathBuf>>>,
     pub(super) portal: Option<Portal>,
     pub(super) commands: mpsc::Receiver<CoreRequest>,
     events: mpsc::Sender<CoreEvent>,
@@ -162,7 +281,7 @@ impl CoreRuntime {
     pub async fn start(
         config: CoreConfig,
     ) -> Result<(Self, CoreHandle, mpsc::Receiver<CoreEvent>), CoreError> {
-        Self::start_inner(config, false).await
+        Self::start_inner(config, DesktopStartOptions::default()).await
     }
 
     /// Start Core with persistent `app_preferences.listen_port` binding/fallback/write-back
@@ -171,13 +290,30 @@ impl CoreRuntime {
     pub async fn start_with_persisted_listen_port(
         config: CoreConfig,
     ) -> Result<(Self, CoreHandle, mpsc::Receiver<CoreEvent>), CoreError> {
-        Self::start_inner(config, true).await
+        Self::start_inner(
+            config,
+            DesktopStartOptions {
+                persist_listen_port: true,
+                ..DesktopStartOptions::default()
+            },
+        )
+        .await
+    }
+
+    /// Start Core for the desktop shell with persisted `listen_port`, `web_portal_enabled`,
+    /// `web_portal_port`, and explicit env overrides (`GY_PORTAL_PORT`, `GY_DISABLE_PORTAL`).
+    pub async fn start_desktop(
+        config: CoreConfig,
+        options: DesktopStartOptions,
+    ) -> Result<(Self, CoreHandle, mpsc::Receiver<CoreEvent>), CoreError> {
+        Self::start_inner(config, options).await
     }
 
     async fn start_inner(
         config: CoreConfig,
-        persist_listen_port: bool,
+        options: DesktopStartOptions,
     ) -> Result<(Self, CoreHandle, mpsc::Receiver<CoreEvent>), CoreError> {
+        let persist_listen_port = options.persist_listen_port;
         if config.web_portal.is_some() && config.receive_dir.is_none() {
             return Err(CoreError::new(
                 ErrorCode::ProtocolViolation,
@@ -272,7 +408,52 @@ impl CoreRuntime {
             .unwrap_or(gridyard_net::config::DEFAULT_DISCO_PORT);
         let pairing = PairingActor::new(net.peer_id(), net.local_pubkey());
 
-        let portal = if let Some(settings) = &config.web_portal {
+        let effective_portal_settings = if options.persist_portal_preferences {
+            if options.portal_disabled_by_env || config.receive_dir.is_none() {
+                None
+            } else {
+                let enabled = if storage.history().is_available() {
+                    matches!(
+                        storage
+                            .history()
+                            .get_preference(gridyard_storage::PreferenceKey::WebPortalEnabled)
+                            .await,
+                        Ok(Some(gridyard_storage::PreferenceValue::WebPortalEnabled(
+                            true
+                        )))
+                    )
+                } else {
+                    false
+                };
+                if enabled {
+                    let saved_port = if storage.history().is_available() {
+                        match storage
+                            .history()
+                            .get_preference(gridyard_storage::PreferenceKey::WebPortalPort)
+                            .await
+                        {
+                            Ok(Some(gridyard_storage::PreferenceValue::WebPortalPort(p))) => {
+                                Some(p)
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                    .unwrap_or(gridyard_storage::DEFAULT_WEB_PORTAL_PORT);
+                    Some(crate::WebPortalSettings {
+                        port: options.portal_port_override.unwrap_or(saved_port),
+                        host_local_name: options.portal_host_local_name.clone(),
+                    })
+                } else {
+                    None
+                }
+            }
+        } else {
+            config.web_portal.clone()
+        };
+
+        let portal = if let Some(settings) = &effective_portal_settings {
             let Some(receive_dir) = config.receive_dir.as_ref() else {
                 let original = CoreError::new(
                     ErrorCode::ProtocolViolation,
@@ -358,6 +539,10 @@ impl CoreRuntime {
                 .await;
         }
         let compat_publish_mode = Arc::new(AtomicBool::new(false));
+        let portal_handle_slot = Arc::new(tokio::sync::RwLock::new(
+            portal.as_ref().map(Portal::handle),
+        ));
+        let live_receive_dir = Arc::new(tokio::sync::RwLock::new(config.receive_dir.clone()));
 
         Ok((
             Self {
@@ -379,6 +564,15 @@ impl CoreRuntime {
                 outgoing_sources: HashMap::new(),
                 pending_chats: HashMap::new(),
                 shutdown_requested: false,
+                last_viewed_ms: HashMap::new(),
+                portal_port_override: options.portal_port_override,
+                portal_disabled_by_env: options.portal_disabled_by_env,
+                portal_host_local_name: options
+                    .portal_host_local_name
+                    .or_else(|| config.web_portal.and_then(|s| s.host_local_name)),
+                announced_addrs: config.announced_addrs,
+                portal_handle_slot: Arc::clone(&portal_handle_slot),
+                live_receive_dir: Arc::clone(&live_receive_dir),
                 portal,
                 commands,
                 events,
@@ -386,6 +580,8 @@ impl CoreRuntime {
             CoreHandle {
                 commands: command_tx,
                 compat_publish_mode,
+                portal_handle_slot,
+                live_receive_dir,
             },
             event_rx,
         ))
@@ -458,7 +654,7 @@ impl CoreRuntime {
     }
 
     /// Apply a web-portal command through the portal's bounded handle API.
-    pub async fn handle_portal_command(&self, command: CoreCommand) -> Result<(), CoreError> {
+    pub async fn handle_portal_command(&mut self, command: CoreCommand) -> Result<(), CoreError> {
         command.validate()?;
         let CoreCommand::WebPortal { action } = command else {
             return Err(CoreError::new(
@@ -466,45 +662,63 @@ impl CoreRuntime {
                 "command is outside the web portal actor",
             ));
         };
-        let portal = self.portal_handle().ok_or_else(|| {
-            CoreError::new(ErrorCode::ProtocolViolation, "web portal is disabled")
-        })?;
         match action {
-            crate::WebPortalAction::RevokeSessions => {
-                let _ = portal.revoke_all_sessions().await.map_err(portal_error)?;
-            }
-            crate::WebPortalAction::RotatePin => {
-                // The returned PIN is intentionally never placed in a Core DTO or log.
-                let _ = portal.rotate_pin().await.map_err(portal_error)?;
-            }
+            crate::WebPortalAction::Start { port } => return self.start_portal_inner(port).await,
+            crate::WebPortalAction::Stop => return self.stop_portal_inner().await,
             crate::WebPortalAction::ChangePort { port } => {
-                let _ = portal.change_port(port).await.map_err(portal_error)?;
+                if let Some(portal) = self.portal_handle() {
+                    let _ = portal.change_port(port).await.map_err(portal_error)?;
+                }
+                let _ = self
+                    .persist_preference(gridyard_storage::PreferenceValue::WebPortalPort(port))
+                    .await;
+                return Ok(());
             }
-            crate::WebPortalAction::EnableCompatHttp { confirmation } => {
-                let _ = portal
-                    .enable_compat_http(&confirmation)
-                    .await
-                    .map_err(portal_error)?;
-            }
-            crate::WebPortalAction::DisableCompatHttp => {
-                portal.disable_compat_http().await.map_err(portal_error)?;
-            }
-            crate::WebPortalAction::RefreshCertificate {
-                lan_addrs,
-                host_local_name,
-            } => {
-                let lan_addrs = lan_addrs
-                    .into_iter()
-                    .map(|address| {
-                        address.parse::<IpAddr>().map_err(|_| {
-                            CoreError::new(ErrorCode::ProtocolViolation, "invalid portal address")
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let _ = portal
-                    .update_addresses(lan_addrs, host_local_name)
-                    .await
-                    .map_err(portal_error)?;
+            other => {
+                let portal = self.portal_handle().ok_or_else(|| {
+                    CoreError::new(ErrorCode::ProtocolViolation, "web portal is disabled")
+                })?;
+                match other {
+                    crate::WebPortalAction::RevokeSessions => {
+                        let _ = portal.revoke_all_sessions().await.map_err(portal_error)?;
+                    }
+                    crate::WebPortalAction::RotatePin => {
+                        // The returned PIN is intentionally never placed in a Core DTO or log.
+                        let _ = portal.rotate_pin().await.map_err(portal_error)?;
+                    }
+                    crate::WebPortalAction::EnableCompatHttp { confirmation } => {
+                        let _ = portal
+                            .enable_compat_http(&confirmation)
+                            .await
+                            .map_err(portal_error)?;
+                    }
+                    crate::WebPortalAction::DisableCompatHttp => {
+                        portal.disable_compat_http().await.map_err(portal_error)?;
+                    }
+                    crate::WebPortalAction::RefreshCertificate {
+                        lan_addrs,
+                        host_local_name,
+                    } => {
+                        let lan_addrs = lan_addrs
+                            .into_iter()
+                            .map(|address| {
+                                address.parse::<IpAddr>().map_err(|_| {
+                                    CoreError::new(
+                                        ErrorCode::ProtocolViolation,
+                                        "invalid portal address",
+                                    )
+                                })
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let _ = portal
+                            .update_addresses(lan_addrs, host_local_name)
+                            .await
+                            .map_err(portal_error)?;
+                    }
+                    crate::WebPortalAction::Start { .. }
+                    | crate::WebPortalAction::Stop
+                    | crate::WebPortalAction::ChangePort { .. } => {}
+                }
             }
         }
         Ok(())
@@ -670,7 +884,10 @@ impl CoreRuntime {
                 })
                 .await
             }
-            PortalEvent::Stopped => Ok(()),
+            PortalEvent::Stopped => {
+                *self.portal_handle_slot.write().await = None;
+                self.publish_event(CoreEvent::WebPortalStopped).await
+            }
         }
     }
 
@@ -2044,7 +2261,7 @@ mod tests {
             .handle_portal_event(PortalEvent::Stopped)
             .await
             .expect("adapt stopped event");
-        assert!(events.try_recv().is_err());
+        assert!(matches!(events.try_recv(), Ok(CoreEvent::WebPortalStopped)));
         runtime.shutdown().await.expect("runtime shutdown");
     }
 
