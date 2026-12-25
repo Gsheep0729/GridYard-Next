@@ -13,6 +13,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
+  CARGO_NET_OFFLINE: "false"
 
 jobs:
   package-linux:
@@ -43,6 +44,11 @@ jobs:
           GY_ONLINE: "1"
         run: |
           (cd apps/web-ui && npm ci)
+          ZBUS_TREE="$(cargo tree --locked --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml -i zbus)"
+          echo "${ZBUS_TREE}"
+          ZBUS_VERSIONS="$(printf '%s\n' "${ZBUS_TREE}" | grep -Eo '^zbus v[0-9]+\.[0-9]+\.[0-9]+' | sort -u)"
+          test "$(printf '%s\n' "${ZBUS_VERSIONS}" | grep -c '^zbus v5\.')" -eq 1
+          ! printf '%s\n' "${ZBUS_VERSIONS}" | grep -Eq '^zbus v([^5]|5[0-9])'
           bash scripts/build_server_release.sh
           bash scripts/package_linux.sh
           (cd target/dist/linux && sha256sum gridyard-server gridyard-desktop_*.deb sbom.json > SHA256SUMS.txt)

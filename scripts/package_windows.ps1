@@ -53,6 +53,12 @@ function Run-Step {
     }
 }
 
+$PrevCargoNetOffline = $env:CARGO_NET_OFFLINE
+if ([string]::IsNullOrWhiteSpace($env:CARGO_NET_OFFLINE)) {
+    # Override root .cargo/config.toml offline = true for online native builds unless caller opted in.
+    $env:CARGO_NET_OFFLINE = "false"
+}
+try {
 Write-Host "==> GridYard Windows packaging pipeline (version=$Version, out=$OutDir)"
 
 # 1. Frontend check, build, and tests
@@ -66,7 +72,8 @@ Run-Step "[1/6] apps/web-ui npm ci, typecheck, build --check-portal" {
         node scripts/build.mjs --check-portal
         if ($LASTEXITCODE -ne 0) { throw "build --check-portal failed ($LASTEXITCODE)" }
         if (-not $SkipTests) {
-            node --test tests\*.test.mjs ..\..\crates\gridyard-web-portal\tests\panel_fingerprint.test.mjs
+            $testFiles = @(Get-ChildItem -Path tests -Filter *.test.mjs | Sort-Object Name | ForEach-Object { $_.FullName })
+            & node --test @testFiles ..\..\crates\gridyard-web-portal\tests\panel_fingerprint.test.mjs
             if ($LASTEXITCODE -ne 0) { throw "frontend tests failed ($LASTEXITCODE)" }
         }
     } finally {
@@ -190,4 +197,7 @@ if (-not $DryRun) {
     $lines | Set-Content -Encoding ASCII -Path $sumsFile
     Write-Host "==> Checksums written to $sumsFile"
     $lines | ForEach-Object { Write-Host "    $_" }
+}
+} finally {
+    Restore-EnvVar -Name "CARGO_NET_OFFLINE" -Value $PrevCargoNetOffline
 }

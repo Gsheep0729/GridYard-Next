@@ -81,6 +81,7 @@ VERSION="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encod
 SBOM_PATH="${OUT_DIR}/sbom.json"
 DMG_PATH="${OUT_DIR}/GridYard_${VERSION}_${ARCH}.dmg"
 SERVER_OUT="${OUT_DIR}/gridyard-server"
+export CARGO_NET_OFFLINE="${CARGO_NET_OFFLINE:-false}"
 
 echo "==> GridYard macOS packaging pipeline"
 echo "    VERSION     = ${VERSION}"

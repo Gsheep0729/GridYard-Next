@@ -473,7 +473,7 @@ function renderFingerprintGrid(): void {
     p.className = "gy-fp-placeholder";
     p.textContent =
       state.mode === "preview"
-        ? "等待服务端注入完整 64 位 SHA-256 指纹"
+        ? "等待服务端注入完整 64 位证书指纹"
         : "当前模式未提供 HTTPS 证书指纹";
     container.appendChild(p);
     return;

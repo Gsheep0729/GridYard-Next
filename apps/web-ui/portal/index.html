@@ -107,7 +107,7 @@
 
       <ol class="gy-guide-list">
         <li>自签证书由本机桌面端生成，未向公网 CA 登记，浏览器默认会弹出风险提示。</li>
-        <li>输入 PIN 前，请在浏览器地址栏「证书详情」中逐行比对以下完整 64 位 DER SHA-256 指纹。</li>
+        <li>输入 PIN 前，请在浏览器地址栏「证书详情」中逐行核对以下完整 64 位证书指纹（SHA-256）。</li>
         <li>若有任何字符不一致，请立即关闭本页，切勿输入 PIN 或上传文件。</li>
       </ol>
       <p class="gy-note">本页展示不能替代浏览器证书详情中的人工核对；若当前浏览器无法查看证书指纹，则无法排除同网段冒充风险。</p>
@@ -222,7 +222,7 @@
             <dd id="receipt-bytes" class="gy-tabular">-</dd>
           </div>
           <div class="gy-receipt-row">
-            <dt>SHA-256</dt>
+            <dt>文件校验码（SHA-256）</dt>
             <dd id="receipt-sha256" class="gy-mono gy-wrap-anywhere">-</dd>
           </div>
         </dl>

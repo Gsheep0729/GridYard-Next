@@ -619,6 +619,8 @@ async fn b4_b11_b18_b16_end_to_end_and_zero_disk_delete() {
     let _ = storage.shutdown();
 }
 
+// Relies on Unix chmod 0o555 on app_dir to prevent SQLite quarantine/rebuild on corrupt DB.
+#[cfg(unix)]
 #[tokio::test]
 async fn b4_b18_degraded_history_returns_empty_page_and_error() {
     let dir = TempDir::new("degraded");

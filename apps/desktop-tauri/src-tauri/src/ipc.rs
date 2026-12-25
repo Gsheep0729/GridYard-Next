@@ -435,6 +435,8 @@ pub async fn open_receive_dir(
         .to_str()
         .ok_or_else(|| host_error(ErrorCode::UnsafePath, "non-utf8 receive directory"))?
         .to_owned();
+    #[cfg(windows)]
+    let path_str = simplify_windows_verbatim_path(&path_str);
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     {
         let join = tauri::async_runtime::spawn_blocking(move || {
@@ -456,6 +458,30 @@ pub async fn open_receive_dir(
             "open directory is unsupported on this platform",
         ))
     }
+}
+
+#[cfg(any(windows, test))]
+fn simplify_windows_verbatim_path(path: &str) -> String {
+    if path.contains('\0') {
+        return path.to_owned();
+    }
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        if !rest.split(['\\', '/']).any(|seg| seg == "..") {
+            return format!(r"\\{rest}");
+        }
+        return path.to_owned();
+    }
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        let mut chars = rest.chars();
+        let is_drive_prefix = matches!(
+            (chars.next(), chars.next(), chars.next()),
+            (Some(drive), Some(':'), Some('\\')) if drive.is_ascii_alphabetic()
+        );
+        if is_drive_prefix && rest.len() <= 248 && !rest.split(['\\', '/']).any(|seg| seg == "..") {
+            return rest.to_owned();
+        }
+    }
+    path.to_owned()
 }
 
 fn sanitize_picked_path(path: &Path) -> Option<String> {
@@ -517,8 +543,8 @@ mod tests {
     use gridyard_proto::error_code::ErrorCode;
 
     use super::{
-        host_error, is_hex32_lower, map_host_code, sanitize_picked_path, NotificationTracker,
-        MAX_HOST_DETAIL_BYTES,
+        host_error, is_hex32_lower, map_host_code, sanitize_picked_path,
+        simplify_windows_verbatim_path, NotificationTracker, MAX_HOST_DETAIL_BYTES,
     };
 
     #[test]
@@ -577,5 +603,31 @@ mod tests {
         assert_eq!(tracker.on_chat_hidden(), (2, 3));
         assert_eq!(tracker.clear_unread_on_focus(), 1);
         assert_eq!(tracker.on_offer_resolved("s1"), 0);
+    }
+
+    #[test]
+    fn simplify_windows_verbatim_path_handles_drive_unc_and_long_paths() {
+        assert_eq!(
+            simplify_windows_verbatim_path(r"\\?\C:\Users\Alice\Downloads\GridYard"),
+            r"C:\Users\Alice\Downloads\GridYard"
+        );
+        assert_eq!(
+            simplify_windows_verbatim_path(r"\\?\UNC\server\share\dir"),
+            r"\\server\share\dir"
+        );
+        assert_eq!(
+            simplify_windows_verbatim_path(r"C:\Users\Alice\Downloads"),
+            r"C:\Users\Alice\Downloads"
+        );
+        assert_eq!(
+            simplify_windows_verbatim_path("/home/u/Downloads"),
+            "/home/u/Downloads"
+        );
+        let long_path = format!(r"\\?\C:\{}", "a".repeat(250));
+        assert_eq!(simplify_windows_verbatim_path(&long_path), long_path);
+        assert_eq!(
+            simplify_windows_verbatim_path(r"\\?\C:\Users\..\secret"),
+            r"\\?\C:\Users\..\secret"
+        );
     }
 }

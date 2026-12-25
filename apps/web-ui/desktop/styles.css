@@ -1708,10 +1708,24 @@ body {
   flex-wrap: wrap;
 }
 
+.gy-files-search-group {
+  display: flex;
+  align-items: center;
+  gap: var(--gy-space-2);
+  flex: 1 1 240px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
 .gy-files-search-wrap {
   position: relative;
   flex: 1;
-  min-width: 220px;
+  min-width: 0;
+}
+
+.gy-files-search-btn {
+  height: var(--gy-input-height);
+  flex-shrink: 0;
 }
 
 .gy-files-search-icon {
@@ -2071,8 +2085,8 @@ body {
     width: 100%;
     flex-wrap: wrap;
   }
-  .gy-files-search-wrap {
-    min-width: 100%;
+  .gy-files-search-group {
+    flex: 1 1 100%;
   }
   .gy-page-scroll {
     padding: var(--gy-space-3);

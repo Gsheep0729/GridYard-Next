@@ -481,7 +481,7 @@ fn parse_windows_ipconfig_candidates(text: &str) -> Vec<RawInterfaceAddr> {
     out
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 fn parse_windows_ipconfig_addrs(text: &str) -> Vec<IpAddr> {
     parse_windows_ipconfig_candidates(text)
         .into_iter()
@@ -543,7 +543,7 @@ fn parse_macos_ifconfig_candidates(
     out
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(test)]
 fn parse_macos_ifconfig_addrs(text: &str) -> Vec<IpAddr> {
     parse_macos_ifconfig_candidates(text, None)
         .into_iter()

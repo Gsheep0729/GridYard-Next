@@ -101,7 +101,7 @@ fn is_single_safe_file_name(name: &str) -> bool {
 }
 
 fn safe_rel_parent(rel_path: &str) -> Option<PathBuf> {
-    if rel_path.contains('\0') {
+    if rel_path.contains('\0') || rel_path.contains('\\') {
         return None;
     }
     let path = Path::new(rel_path);
@@ -120,6 +120,74 @@ fn safe_rel_parent(rel_path: &str) -> Option<PathBuf> {
         }
     }
     Some(clean)
+}
+
+#[cfg(any(windows, test))]
+fn split_windows_verbatim_and_norm(raw: &str) -> Option<(bool, Vec<&str>)> {
+    if raw.contains('\0') {
+        return None;
+    }
+    let (is_unc, rest) = if let Some(after) = raw.strip_prefix(r"\\?\UNC\") {
+        (true, after)
+    } else if let Some(after) = raw.strip_prefix(r"\\?\") {
+        (false, after)
+    } else if let Some(after) = raw.strip_prefix(r"\\") {
+        (true, after)
+    } else {
+        (false, raw)
+    };
+    let mut segs = Vec::new();
+    for seg in rest.split(['\\', '/']) {
+        if seg.is_empty() {
+            continue;
+        }
+        if seg == "." || seg == ".." {
+            return None;
+        }
+        segs.push(seg);
+    }
+    if segs.is_empty() {
+        return None;
+    }
+    Some((is_unc, segs))
+}
+
+#[cfg(any(windows, test))]
+fn is_strictly_inside_windows_str(root: &str, target: &str) -> bool {
+    let (Some((root_unc, root_segs)), Some((target_unc, target_segs))) = (
+        split_windows_verbatim_and_norm(root),
+        split_windows_verbatim_and_norm(target),
+    ) else {
+        return false;
+    };
+    if root_unc != target_unc || target_segs.len() <= root_segs.len() {
+        return false;
+    }
+    root_segs
+        .iter()
+        .zip(target_segs.iter())
+        .all(|(r, t)| r.eq_ignore_ascii_case(t))
+}
+
+fn is_strictly_inside_canonical_dir(canonical_receive_dir: &Path, canonical_target: &Path) -> bool {
+    let direct = canonical_target != canonical_receive_dir
+        && canonical_target.strip_prefix(canonical_receive_dir).is_ok();
+    #[cfg(windows)]
+    {
+        if direct {
+            return true;
+        }
+        return canonical_receive_dir
+            .to_str()
+            .zip(canonical_target.to_str())
+            .is_some_and(|(root_str, target_str)| {
+                is_strictly_inside_windows_str(root_str, target_str)
+            });
+    }
+    #[cfg(not(windows))]
+    {
+        direct
+    }
 }
 
 /// 在当前已规范化的 `receive_dir` 边界内只读解析单个已保存接收项路径（零写盘）。
@@ -151,9 +219,7 @@ pub fn resolve_item_inside_receive_dir(
     let candidate = canonical_receive_dir.join(rel_parent).join(name);
     match std::fs::canonicalize(&candidate) {
         Ok(canonical_target) => {
-            if canonical_target != canonical_receive_dir
-                && canonical_target.strip_prefix(canonical_receive_dir).is_ok()
-            {
+            if is_strictly_inside_canonical_dir(canonical_receive_dir, &canonical_target) {
                 Ok(canonical_target)
             } else {
                 Err(DiskPresence::UnsafeOrInvalid)
@@ -204,5 +270,53 @@ mod tests {
         assert!(code.starts_with("GYR1-"));
         assert!(!code.contains('='));
         assert!(code.len() >= 260 && code.len() <= 362, "len={}", code.len());
+    }
+
+    #[test]
+    fn safe_rel_parent_rejects_backslash_abs_and_nul() {
+        assert!(safe_rel_parent(r"..\outside\a.txt").is_none());
+        assert!(safe_rel_parent(r"sub\..\a.txt").is_none());
+        assert!(safe_rel_parent("/abs/a.txt").is_none());
+        assert!(safe_rel_parent("a\0b").is_none());
+        assert_eq!(
+            safe_rel_parent("nested/sub/file.pdf"),
+            Some(PathBuf::from("nested/sub"))
+        );
+    }
+
+    #[test]
+    fn windows_verbatim_and_case_insensitive_boundary_checks() {
+        assert!(is_strictly_inside_windows_str(
+            r"\\?\C:\Recv",
+            r"\\?\C:\Recv\sub\a.pdf"
+        ));
+        assert!(is_strictly_inside_windows_str(
+            r"C:\Recv",
+            r"\\?\C:\Recv\a.pdf"
+        ));
+        assert!(is_strictly_inside_windows_str(
+            r"\\?\c:\Recv",
+            r"\\?\C:\recv\A.pdf"
+        ));
+        assert!(is_strictly_inside_windows_str(
+            r"\\?\UNC\srv\sh\recv",
+            r"\\?\UNC\SRV\SH\recv\a.pdf"
+        ));
+        assert!(!is_strictly_inside_windows_str(
+            r"\\?\C:\Recv",
+            r"\\?\C:\Recv"
+        ));
+        assert!(!is_strictly_inside_windows_str(
+            r"\\?\C:\Recv",
+            r"\\?\C:\Recv2\a.pdf"
+        ));
+        assert!(!is_strictly_inside_windows_str(
+            r"\\?\C:\Recv",
+            r"\\?\UNC\C\Recv\a.pdf"
+        ));
+        assert!(!is_strictly_inside_windows_str(
+            r"\\?\C:\Recv",
+            r"\\?\C:\Recv\..\Recv2\a.pdf"
+        ));
     }
 }
