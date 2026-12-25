@@ -53,6 +53,11 @@ pub struct HostEnvDto {
     pub app_version: &'static str,
     /// 经物理网卡四档排序的局域网候选地址列表（`DEC-024` / `01` 附录 A.4）。
     pub lan_candidates: Vec<LanCandidateDto>,
+    /// 进程环境变量 `GY_DISABLE_PORTAL=1/true` 是否强制禁用门户。
+    pub portal_disabled_by_env: bool,
+    /// 可选的开发覆盖端口（来自 `GY_PORTAL_PORT`，不落库不隐式启用）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub portal_port_override: Option<u16>,
 }
 
 /// 平台标识符。

@@ -142,6 +142,8 @@ pub(crate) struct NodeCtx {
     pub(crate) probe_gate: tokio::sync::Semaphore,
     /// 兼容发布模式开关（默认 `false` = 严格无覆盖原子发布 fail-closed）。
     pub(crate) compat_publish_mode: Arc<AtomicBool>,
+    /// 临时中继宿主会话级授权开关（默认取 `config.relay_host_enabled`，生产恒 `false`，不跨重启）。
+    pub(crate) relay_host_authorized: Arc<AtomicBool>,
 }
 
 impl NodeCtx {
@@ -338,6 +340,7 @@ impl NetNode {
         let (command_tx, command_rx) = mpsc::channel(QUEUE);
         let (event_tx, event_rx) = mpsc::channel(QUEUE);
         let (hub_tx, hub_rx) = mpsc::channel(QUEUE);
+        let initial_relay_authorized = config.relay_host_enabled;
         let ctx = Arc::new(NodeCtx {
             config,
             identity,
@@ -353,6 +356,7 @@ impl NetNode {
             link_sequence: AtomicU64::new(1),
             probe_gate: tokio::sync::Semaphore::new(1),
             compat_publish_mode: Arc::new(AtomicBool::new(false)),
+            relay_host_authorized: Arc::new(AtomicBool::new(initial_relay_authorized)),
         });
         let disco = disco_socket.map(|socket| match explicit_disco_targets {
             Some(targets) => {
@@ -1442,13 +1446,26 @@ impl NodeActor {
                 let result = if let Some(host) = &self.relay_host {
                     Ok(host.info.clone())
                 } else {
-                    crate::relay::RelayHost::start(Arc::clone(&self.ctx)).map(|host| {
-                        let info = host.info.clone();
-                        self.relay_host = Some(host);
-                        info
-                    })
+                    let prev = self.ctx.relay_host_authorized.swap(true, Ordering::SeqCst);
+                    match crate::relay::RelayHost::start(Arc::clone(&self.ctx)) {
+                        Ok(host) => {
+                            let info = host.info.clone();
+                            self.relay_host = Some(host);
+                            Ok(info)
+                        }
+                        Err(err) => {
+                            self.ctx.relay_host_authorized.store(prev, Ordering::SeqCst);
+                            Err(err)
+                        }
+                    }
                 };
+                let changed_info = result.as_ref().ok().cloned();
                 let _ = reply.send(result);
+                if let Some(info) = changed_info {
+                    self.ctx
+                        .emit(NetEvent::RelayHostChanged { info: Some(info) })
+                        .await;
+                }
             }
             NetCommand::IssueRelayInvites {
                 pairing_id,
@@ -1479,9 +1496,39 @@ impl NodeActor {
                     }
                 });
             }
-            NetCommand::StopRelayHost => {
+            NetCommand::StopRelayHost { reply } => {
                 if let Some(host) = self.relay_host.take() {
                     let _ = host.stop().await;
+                }
+                self.ctx
+                    .relay_host_authorized
+                    .store(false, Ordering::SeqCst);
+                let _ = reply.send(Ok(()));
+                self.ctx
+                    .emit(NetEvent::RelayHostChanged { info: None })
+                    .await;
+            }
+            NetCommand::ProbePresence { targets, reply } => {
+                let Some(disco) = self.disco.as_ref() else {
+                    let _ = reply.send(());
+                    return;
+                };
+                if let Err(err) = disco
+                    .tx()
+                    .try_send(crate::disco::DiscoCommand::PresenceRound { targets, reply })
+                {
+                    let reply = match err {
+                        mpsc::error::TrySendError::Full(
+                            crate::disco::DiscoCommand::PresenceRound { reply, .. },
+                        )
+                        | mpsc::error::TrySendError::Closed(
+                            crate::disco::DiscoCommand::PresenceRound { reply, .. },
+                        ) => Some(reply),
+                        _ => None,
+                    };
+                    if let Some(reply) = reply {
+                        let _ = reply.send(());
+                    }
                 }
             }
             NetCommand::SetCompatPublishMode { enabled, reply } => {
@@ -2474,6 +2521,7 @@ mod tests {
             link_sequence: AtomicU64::new(1),
             probe_gate: tokio::sync::Semaphore::new(1),
             compat_publish_mode: Arc::new(AtomicBool::new(false)),
+            relay_host_authorized: Arc::new(AtomicBool::new(false)),
         });
 
         // 塞满全部 256 个 Hub 槽位。
@@ -2583,5 +2631,46 @@ mod tests {
             .unwrap();
         assert!(started.elapsed() <= Duration::from_secs(2));
         assert_eq!(node.live_task_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn relay_host_direct_start_without_authorization_is_denied() {
+        let dir = TestDir::new();
+        let owner = Arc::new(TaskOwner::new());
+        let cancel = CancellationToken::new();
+        let (hub_tx, _hub_rx) = mpsc::channel(QUEUE);
+        let (event_tx, _event_rx) = mpsc::channel(QUEUE);
+        let (staging, _) = StagingStore::open(
+            &dir.0.join("staging"),
+            transfer::meta::DEFAULT_QUOTA_BYTES,
+            transfer::meta::DEFAULT_TTL_MS,
+            Arc::clone(&owner),
+        )
+        .await
+        .unwrap();
+        let identity = Identity::load_or_create(&dir.0).unwrap().0;
+        let ctx = Arc::new(NodeCtx {
+            config: dir.config(),
+            identity,
+            listen_port: 35_100,
+            staging: Arc::new(staging),
+            tracker: Arc::clone(&owner),
+            cancel,
+            hub_tx,
+            sessions: Arc::new(Mutex::new(SessionRegistry::new())),
+            transfer_resume: Arc::new(Mutex::new(HashMap::new())),
+            transfer_peers: Mutex::new(HashMap::new()),
+            event_tx,
+            link_sequence: AtomicU64::new(1),
+            probe_gate: tokio::sync::Semaphore::new(1),
+            compat_publish_mode: Arc::new(AtomicBool::new(false)),
+            relay_host_authorized: Arc::new(AtomicBool::new(false)),
+        });
+        let err = match crate::relay::RelayHost::start(ctx) {
+            Ok(_) => panic!("RelayHost::start must fail when relay_host_authorized is false"),
+            Err(err) => err,
+        };
+        assert_eq!(err.code, ErrorCode::PermissionDenied);
+        assert_eq!(err.detail, "relay_host_not_authorized");
     }
 }

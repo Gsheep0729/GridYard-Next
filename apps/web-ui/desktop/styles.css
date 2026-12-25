@@ -237,12 +237,13 @@ body {
 
 .gy-nav-badge {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 0;
+  right: 0;
   min-width: 16px;
   height: 16px;
   padding: 0 var(--gy-space-1);
   border-radius: var(--gy-badge-radius);
+  box-shadow: 0 0 0 2px var(--gy-bg-rail);
   font-size: var(--gy-text-xs);
   font-family: var(--gy-font-mono);
   font-variant-numeric: tabular-nums;
@@ -1425,6 +1426,8 @@ body {
 .gy-inspector-addr {
   font-size: var(--gy-text-xs);
   color: var(--gy-text-secondary);
+  text-align: left;
+  word-break: break-all;
 }
 
 /* ===== Progress Bar (Compositor scaleX) ===== */
@@ -1780,6 +1783,21 @@ body {
 
 .gy-file-row:last-child {
   border-bottom: none;
+}
+
+.gy-file-row-missing {
+  opacity: 0.65;
+}
+
+.gy-badge-muted {
+  background: var(--gy-surface-muted);
+  color: var(--gy-text-secondary);
+  margin-left: var(--gy-space-2);
+}
+
+.gy-badge-info {
+  background: var(--gy-accent-primary);
+  color: var(--gy-accent-on-primary);
 }
 
 .gy-file-row-main {

@@ -169,9 +169,9 @@ export GY_PORTAL_PORT=8443
 | `GY_RECEIVE_DIR` | 覆盖默认文件接收目录 | 下载目录 `/GridYard`（若无下载目录则回落 `<GY_APP_DATA_DIR>/received`） |
 | `GY_DEVICE_NAME` | 覆盖本机设备显示名（最多 64 字符） | `HOSTNAME` / `COMPUTERNAME` / `GridYard-Desktop` |
 | `GY_LAN_ADDRS` | **空白分隔**的候选局域网 IP 列表（仅允许回环/私网/链路本地/ULA；不支持纯逗号分隔） | 自动本地枚举 |
-| `GY_PORTAL_PORT` | 局域网 Web 门户 HTTPS 端口（`< 1024` 或非法值会静默回落 `8443`） | `8443` |
+| `GY_PORTAL_PORT` | 局域网 Web 门户 HTTPS 开发调试端口覆盖（`1024..=65535`，非法值忽略并回落持久化 `web_portal_port`；不隐式开启门户、不自动改写持久化端口） | 读取 `web_portal_port`（缺省 `8443`） |
 | `GY_LISTEN_PORT` | 原生 P2P 监听端口（`0` 表示自动选择） | `0` |
-| `GY_DISABLE_PORTAL` | 设为 `1` 或 `true` 时关闭内嵌 Web 门户 | 关闭（即默认启用门户） |
+| `GY_DISABLE_PORTAL` | 进程级最高优先强制禁用开关（设为 `1` 或 `true` 拒绝启动门户且不改写偏好） | 关闭（门户默认关闭，读 `web_portal_enabled`） |
 
 桌面端在 stderr 输出轻量脱敏 `tracing` 日志（自动脱敏 `PIN`/`Token`/`ticket`/`sig`/`auth`/`Sec-WebSocket-Protocol` 等字段，单行 UTF-8 安全截断至 `2048 B`）。
 

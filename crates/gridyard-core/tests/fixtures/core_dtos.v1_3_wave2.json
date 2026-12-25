@@ -1,0 +1,445 @@
+{
+  "schema": "gridyard.core_dto.v1_3_wave2",
+  "u64Encoding": "decimal-string",
+  "commands": [
+    {
+      "name": "refresh_presence",
+      "json": { "type": "refresh_presence" }
+    },
+    {
+      "name": "load_peer_timeline_first_page",
+      "json": {
+        "type": "load_peer_timeline",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "limit": 50
+      }
+    },
+    {
+      "name": "load_peer_timeline_transfer_cursor",
+      "json": {
+        "type": "load_peer_timeline",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "before_ms": "1766640000000",
+        "before_kind": "transfer",
+        "before_id": "0123456789abcdef0123456789abcdef",
+        "limit": 100
+      }
+    },
+    {
+      "name": "load_peer_timeline_chat_cursor",
+      "json": {
+        "type": "load_peer_timeline",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "before_ms": "1766640000000",
+        "before_kind": "chat",
+        "before_id": "123e4567-e89b-12d3-a456-426614174000",
+        "limit": 20
+      }
+    },
+    {
+      "name": "list_recent_conversations",
+      "json": { "type": "list_recent_conversations", "limit": 50 }
+    },
+    {
+      "name": "mark_conversation_read",
+      "json": {
+        "type": "mark_conversation_read",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "name": "get_preferences",
+      "json": { "type": "get_preferences" }
+    },
+    {
+      "name": "set_preference_presence_auto_refresh",
+      "json": {
+        "type": "set_preference",
+        "key": "presence_auto_refresh",
+        "value": false
+      }
+    },
+    {
+      "name": "set_preference_resume_quota_bytes",
+      "json": {
+        "type": "set_preference",
+        "key": "resume_quota_bytes",
+        "value": "5368709120"
+      }
+    },
+    {
+      "name": "set_preference_notification_privacy",
+      "json": {
+        "type": "set_preference",
+        "key": "notification_privacy",
+        "value": "show_sender_and_count"
+      }
+    },
+    {
+      "name": "set_preference_web_portal_port",
+      "json": {
+        "type": "set_preference",
+        "key": "web_portal_port",
+        "value": 9443
+      }
+    },
+    {
+      "name": "list_received_files_all",
+      "json": {
+        "type": "list_received_files",
+        "category": "all",
+        "source": "all",
+        "sort": "time_desc",
+        "limit": 50
+      }
+    },
+    {
+      "name": "list_received_files_peer_cursor",
+      "json": {
+        "type": "list_received_files",
+        "query": "报告",
+        "category": "document",
+        "source": "peer",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sort": "size_desc",
+        "before_sort_key": "4096",
+        "before_item_id": "0123456789abcdef0123456789abcdef:0",
+        "limit": 25
+      }
+    },
+    {
+      "name": "list_received_files_web_name_asc",
+      "json": {
+        "type": "list_received_files",
+        "category": "image",
+        "source": "web_portal",
+        "sort": "name_asc",
+        "before_sort_key": "photo.png",
+        "before_item_id": "fedcba9876543210fedcba9876543210:1",
+        "limit": 100
+      }
+    },
+    {
+      "name": "remove_received_records",
+      "json": {
+        "type": "remove_received_records",
+        "item_ids": ["0123456789abcdef0123456789abcdef:0"]
+      }
+    },
+    {
+      "name": "clear_missing_received_records",
+      "json": { "type": "clear_missing_received_records" }
+    },
+    {
+      "name": "web_portal_start_default",
+      "json": { "type": "web_portal", "action": { "start": {} } }
+    },
+    {
+      "name": "web_portal_start_port",
+      "json": { "type": "web_portal", "action": { "start": { "port": 9443 } } }
+    },
+    {
+      "name": "web_portal_stop",
+      "json": { "type": "web_portal", "action": "stop" }
+    }
+  ],
+  "events": [
+    {
+      "name": "peer_timeline_page",
+      "json": {
+        "type": "peer_timeline_page",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "items": [
+          {
+            "kind": "transfer",
+            "session_id": "0123456789abcdef0123456789abcdef",
+            "direction": "recv",
+            "terminal_state": "PeerSaved",
+            "transport_tier": "Tier0Direct",
+            "total_files": "1",
+            "saved_files": "1",
+            "failed_files": "0",
+            "created_at_ms": "1766640000100",
+            "finished_at_ms": "1766640000500",
+            "items": [
+              {
+                "file_index": 0,
+                "rel_path": "docs/report.pdf",
+                "final_name": "report.pdf",
+                "size_bytes": "2048",
+                "item_state": "saved"
+              }
+            ]
+          },
+          {
+            "kind": "chat",
+            "msg_id": "123e4567-e89b-12d3-a456-426614174000",
+            "direction": "recv",
+            "body": "收到文档了吗",
+            "delivery_state": "delivered",
+            "path_tier": "Tier0Direct",
+            "timestamp_ms": "1766640000050"
+          }
+        ],
+        "has_more": true,
+        "next_before_ms": "1766640000050",
+        "next_before_kind": "chat",
+        "next_before_id": "123e4567-e89b-12d3-a456-426614174000"
+      }
+    },
+    {
+      "name": "recent_conversations_snapshot",
+      "json": {
+        "type": "recent_conversations_snapshot",
+        "conversations": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "last_activity_ms": "1766640000500",
+            "last_kind": "chat",
+            "last_preview": "收到文档了吗",
+            "unread_count": "2"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "preferences_snapshot_14_keys",
+      "json": {
+        "type": "preferences_snapshot",
+        "values": {
+          "receive_dir": null,
+          "resume_quota_bytes": "10737418240",
+          "resume_ttl_hours": 24,
+          "compat_publish_mode": false,
+          "material_mode": "auto",
+          "appearance": "system",
+          "motion": "auto",
+          "unknown_retention_path_policy": "block",
+          "notification_privacy": "hide_content",
+          "device_name": "LAB-PC",
+          "web_portal_enabled": false,
+          "web_portal_port": 8443,
+          "listen_port": 35200,
+          "presence_auto_refresh": true
+        }
+      }
+    },
+    {
+      "name": "preference_updated",
+      "json": {
+        "type": "preference_updated",
+        "key": "presence_auto_refresh",
+        "value": false
+      }
+    },
+    {
+      "name": "received_files_page",
+      "json": {
+        "type": "received_files_page",
+        "items": [
+          {
+            "item_id": "0123456789abcdef0123456789abcdef:0",
+            "session_id": "0123456789abcdef0123456789abcdef",
+            "file_index": 0,
+            "file_name": "report.pdf",
+            "rel_path": "docs/report.pdf",
+            "source_kind": "p2p",
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "source_label": "宿舍主机",
+            "category": "document",
+            "size_bytes": "2048",
+            "saved_at_ms": "1766640000500",
+            "exists_on_disk": true
+          },
+          {
+            "item_id": "fedcba9876543210fedcba9876543210:0",
+            "session_id": "fedcba9876543210fedcba9876543210",
+            "file_index": 0,
+            "file_name": "photo.png",
+            "rel_path": "photo.png",
+            "source_kind": "web_portal",
+            "peer_id": null,
+            "source_label": "手机网页上传",
+            "category": "image",
+            "size_bytes": "8192",
+            "saved_at_ms": "1766640000200",
+            "exists_on_disk": false
+          }
+        ],
+        "has_more": false,
+        "next_before_sort_key": null,
+        "next_before_item_id": null,
+        "total_matched": "2"
+      }
+    },
+    {
+      "name": "received_records_removed",
+      "json": {
+        "type": "received_records_removed",
+        "removed_item_ids": ["fedcba9876543210fedcba9876543210:0"],
+        "skipped_item_ids": []
+      }
+    },
+    {
+      "name": "web_portal_stopped",
+      "json": { "type": "web_portal_stopped" }
+    },
+    {
+      "name": "relay_invite_issued_sender",
+      "json": {
+        "type": "relay_invite_issued",
+        "role": "sender",
+        "invite_code": "GYR1-eyJyZWxheV9hZGRyIjoiMTkyLjE2OC4xLjEwOjM1MjAwIn0"
+      }
+    },
+    {
+      "name": "relay_invite_issued_receiver",
+      "json": {
+        "type": "relay_invite_issued",
+        "role": "receiver",
+        "invite_code": "GYR1-eyJyZWxheV9hZGRyIjoiMTkyLjE2OC4xLjEwOjM1MjAwIn0"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "refresh_presence_extra_field",
+      "kind": "command",
+      "stage": "serde",
+      "json": { "type": "refresh_presence", "force": true }
+    },
+    {
+      "name": "load_peer_timeline_limit_zero",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "load_peer_timeline",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "limit": 0
+      }
+    },
+    {
+      "name": "load_peer_timeline_limit_101",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "load_peer_timeline",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "limit": 101
+      }
+    },
+    {
+      "name": "load_peer_timeline_half_cursor",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "load_peer_timeline",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "before_ms": "1766640000000",
+        "limit": 20
+      }
+    },
+    {
+      "name": "list_recent_conversations_limit_51",
+      "kind": "command",
+      "stage": "validate",
+      "json": { "type": "list_recent_conversations", "limit": 51 }
+    },
+    {
+      "name": "set_preference_http_compat_forbidden",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "set_preference",
+        "key": "http_compat_enabled",
+        "value": true
+      }
+    },
+    {
+      "name": "set_preference_resume_quota_number",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "set_preference",
+        "key": "resume_quota_bytes",
+        "value": 1024
+      }
+    },
+    {
+      "name": "set_preference_presence_auto_refresh_string",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "set_preference",
+        "key": "presence_auto_refresh",
+        "value": "true"
+      }
+    },
+    {
+      "name": "list_received_files_bad_category",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "list_received_files",
+        "category": "exe",
+        "source": "all",
+        "sort": "time_desc",
+        "limit": 20
+      }
+    },
+    {
+      "name": "list_received_files_peer_missing_id",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "list_received_files",
+        "category": "all",
+        "source": "peer",
+        "sort": "time_desc",
+        "limit": 20
+      }
+    },
+    {
+      "name": "list_received_files_all_with_peer_id",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "list_received_files",
+        "category": "all",
+        "source": "all",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sort": "time_desc",
+        "limit": 20
+      }
+    },
+    {
+      "name": "remove_received_records_empty",
+      "kind": "command",
+      "stage": "validate",
+      "json": { "type": "remove_received_records", "item_ids": [] }
+    },
+    {
+      "name": "remove_received_records_bad_id",
+      "kind": "command",
+      "stage": "validate",
+      "json": { "type": "remove_received_records", "item_ids": ["not-an-id"] }
+    },
+    {
+      "name": "web_portal_start_low_port",
+      "kind": "command",
+      "stage": "validate",
+      "json": { "type": "web_portal", "action": { "start": { "port": 80 } } }
+    },
+    {
+      "name": "relay_invite_issued_admin_role",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "type": "relay_invite_issued",
+        "role": "admin",
+        "invite_code": "GYR1-bad"
+      }
+    }
+  ]
+}

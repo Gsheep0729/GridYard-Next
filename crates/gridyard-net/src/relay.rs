@@ -69,7 +69,7 @@ pub(crate) struct RelayHost {
 
 impl RelayHost {
     pub(crate) fn start(ctx: Arc<NodeCtx>) -> Result<Self, NetError> {
-        if !ctx.config.relay_host_enabled {
+        if !ctx.relay_host_authorized.load(Ordering::SeqCst) {
             return Err(error(
                 ErrorCode::PermissionDenied,
                 "relay_host_not_authorized",

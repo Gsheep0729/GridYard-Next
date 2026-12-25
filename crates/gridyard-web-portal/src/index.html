@@ -1201,7 +1201,7 @@ code {
   font-weight: var(--gy-weight-semibold);
   color: var(--gy-input-fg);
   background: var(--gy-pin-cell-bg);
-  border: 1.5px solid var(--gy-pin-cell-border);
+  border: 1px solid var(--gy-pin-cell-border);
   border-radius: var(--gy-pin-cell-radius);
   transition: background-color var(--gy-dur-fast) var(--gy-ease-standard),
     opacity var(--gy-dur-fast) var(--gy-ease-standard);
@@ -1378,7 +1378,7 @@ code {
   min-height: 112px;
   padding: var(--gy-space-5) var(--gy-space-4);
   border-radius: var(--gy-radius-lg);
-  border: 1.5px dashed var(--gy-border-strong);
+  border: 1px dashed var(--gy-border-strong);
   background: var(--gy-surface-muted);
   color: var(--gy-text-primary);
   text-align: center;
@@ -1531,6 +1531,7 @@ code {
 
 .gy-footer p {
   margin: 0;
+  text-wrap: balance;
 }
 
 /* ===== Hidden utility (after display rules, no !important needed) ===== */
@@ -1648,7 +1649,7 @@ code {
         <strong>警告：当前为明文 HTTP 兼容模式（未加密）</strong>
       </div>
       <p id="compat-countdown-line" class="gy-banner-meta gy-tabular" hidden>
-        端口 <span id="compat-port">-</span> · 剩余时长 <span id="compat-countdown">10:00</span>（到期自动关闭）
+        端口 <span id="compat-port">-</span>，剩余时长 <span id="compat-countdown">10:00</span>（到期自动关闭）
       </p>
       <ul class="gy-risk-list">
         <li>非 Secure Context：浏览器加密接口（<code>crypto.subtle</code>）不可用。</li>
@@ -1678,9 +1679,9 @@ code {
     <aside id="mismatch-banner" class="gy-banner gy-banner-danger" role="alert" aria-live="assertive" hidden>
       <div class="gy-banner-head">
         <span class="gy-icon-slot" data-icon="shield-off" data-icon-size="18" aria-hidden="true"></span>
-        <strong>校验不一致 · CertificateFingerprintMismatch</strong>
+        <strong>校验不一致</strong>
       </div>
-      <p id="mismatch-text" class="gy-banner-text">证书指纹与桌面端展示不一致，连接可能被冒充，已中止流程并永久禁用本页 PIN 输入与上传。请立即关闭页面，勿输入 PIN。</p>
+      <p id="mismatch-text" class="gy-banner-text">证书指纹与桌面端展示不一致，已禁用本页输入与上传。请关闭本页并回电脑核对，切勿输入 PIN。</p>
     </aside>
 
     <aside id="lock-banner" class="gy-banner gy-banner-danger" role="alert" aria-live="assertive" hidden>
@@ -1689,7 +1690,7 @@ code {
         <strong>PIN 连续错误 5 次，已锁定 60 秒</strong>
       </div>
       <p class="gy-banner-meta gy-tabular">
-        请在 <strong id="lock-countdown">60s</strong> 后重试（约 <span id="lock-until">--:--:--</span> 解锁）
+        <strong id="lock-countdown">剩余 60 秒</strong>后可重试（约 <span id="lock-until">--:--:--</span> 解锁）
       </p>
       <p class="gy-banner-text">当前会话令牌已作废轮换。等待倒计时结束后，在本地桌面端查看新生成的 6 位 PIN。</p>
     </aside>
@@ -1812,7 +1813,7 @@ code {
       <aside id="upload-error-banner" class="gy-banner gy-banner-danger gy-sub-banner" role="alert" aria-live="assertive" hidden>
         <div class="gy-banner-head">
           <span class="gy-icon-slot" data-icon="alert" data-icon-size="18" aria-hidden="true"></span>
-          <strong id="upload-error-title">上传中断 · 结果待确认</strong>
+          <strong id="upload-error-title">上传中断，结果待确认</strong>
         </div>
         <p id="upload-error-text" class="gy-banner-text">未能完成文件保存，浏览器未收到服务端终态回执，请在桌面端核查正式文件与 .part 临时文件（一期不支持浏览器断点续传，请重新发送）。</p>
       </aside>
@@ -1843,7 +1844,7 @@ code {
     </section>
 
     <footer class="gy-footer">
-      <p>GridYard-Next · 零外网纯局域网传输 · 全部路径校验与终态裁决均在桌面端执行</p>
+      <p>GridYard-Next，零外网纯局域网传输，全部路径校验与终态裁决均在桌面端执行，本地桌面端即本次 Web 互传终点</p>
     </footer>
   </main>
 

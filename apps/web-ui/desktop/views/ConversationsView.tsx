@@ -23,6 +23,7 @@ import {
 import type { ViewActions } from "./types.js";
 
 const RESCAN_COOLDOWN_MS = 10_000;
+const PRESENCE_COOLDOWN_MS = 5_000;
 
 function presenceDotClass(peer: PeerEntry): string {
   if (peer.trustState === "MismatchLocked") return "gy-peer-dot gy-peer-dot-locked";
@@ -85,7 +86,13 @@ export function ConversationsView({
       nearbyPeers.push(peer);
     }
   }
-  regularPeers.sort((a, b) => b.lastSeenMs - a.lastSeenMs);
+  const recentByPeer = new Map(state.recentConversations.map((c) => [c.peer_id, c]));
+  regularPeers.sort((a, b) => {
+    const aAct = Number(recentByPeer.get(a.peerId)?.last_activity_ms ?? 0);
+    const bAct = Number(recentByPeer.get(b.peerId)?.last_activity_ms ?? 0);
+    if (aAct !== bAct) return bAct - aAct;
+    return b.lastSeenMs - a.lastSeenMs;
+  });
 
   const selectedPeer =
     state.selectedPeerForChat !== null ? state.peers[state.selectedPeerForChat] ?? null : null;
@@ -95,6 +102,18 @@ export function ConversationsView({
     state.lastRescanAtMs !== null
       ? Math.max(0, Math.ceil((RESCAN_COOLDOWN_MS - (state.nowMs - state.lastRescanAtMs)) / 1000))
       : 0;
+  const presenceCooldownSec =
+    state.lastPresenceRefreshAtMs !== null
+      ? Math.max(0, Math.ceil((PRESENCE_COOLDOWN_MS - (state.nowMs - state.lastPresenceRefreshAtMs)) / 1000))
+      : 0;
+
+  const selectPeer = (peerId: string): void => {
+    actions.dispatch({ type: "SELECT_CHAT_PEER", peerId });
+    if (!state.isPreview) {
+      void actions.runCommand({ type: "mark_conversation_read", peer_id: peerId });
+      void actions.loadPeerTimeline(peerId, { append: false });
+    }
+  };
 
   const handleLookupInput = (): void => {
     const trimmed = addrInput.trim();
@@ -294,7 +313,7 @@ export function ConversationsView({
                       type="button"
                       key={peer.peerId}
                       className={`gy-peer-item ${state.selectedPeerForChat === peer.peerId ? "selected" : ""}`}
-                      onClick={() => actions.dispatch({ type: "SELECT_CHAT_PEER", peerId: peer.peerId })}
+                      onClick={() => selectPeer(peer.peerId)}
                     >
                       <span className={presenceDotClass(peer)} />
                       <span className="gy-peer-item-main">
@@ -316,31 +335,54 @@ export function ConversationsView({
               )}
 
               <section className="gy-peer-section" aria-label="常用设备">
-                <div className="gy-peer-section-head">常用设备</div>
+                <div className="gy-row-between">
+                  <div className="gy-peer-section-head">常用设备</div>
+                  <button
+                    type="button"
+                    className="gy-btn gy-btn-ghost gy-btn-sm"
+                    disabled={state.isPreview || presenceCooldownSec > 0}
+                    onClick={() => void actions.refreshPresence()}
+                  >
+                    {presenceCooldownSec > 0 ? `刷新（${presenceCooldownSec}s）` : "刷新在线"}
+                  </button>
+                </div>
                 {regularPeers.length === 0 && actionPeers.length === 0 ? (
                   <div className="gy-empty-list-state">
                     <span>还没有已配对设备，可在「附近」查找或使用右侧引导添加。</span>
                   </div>
                 ) : (
-                  regularPeers.map((peer) => (
-                    <button
-                      type="button"
-                      key={peer.peerId}
-                      className={`gy-peer-item ${state.selectedPeerForChat === peer.peerId ? "selected" : ""}`}
-                      onClick={() => actions.dispatch({ type: "SELECT_CHAT_PEER", peerId: peer.peerId })}
-                    >
-                      <span className={presenceDotClass(peer)} />
-                      <span className="gy-peer-item-main">
-                        <span className="gy-peer-item-top">
-                          <span className="gy-peer-item-name">{getPeerDisplayLabel(peer, state.peers)}</span>
-                          {(peer.tier === 2 || peer.tier === 3) && (
-                            <span className="gy-badge gy-badge-relay">经中继</span>
-                          )}
+                  regularPeers.map((peer) => {
+                    const recent = recentByPeer.get(peer.peerId);
+                    const unread = recent !== undefined ? Number(recent.unread_count) : 0;
+                    const subText =
+                      recent !== undefined && recent.last_preview.length > 0
+                        ? recent.last_preview
+                        : peerSubLine(peer);
+                    return (
+                      <button
+                        type="button"
+                        key={peer.peerId}
+                        className={`gy-peer-item ${state.selectedPeerForChat === peer.peerId ? "selected" : ""}`}
+                        onClick={() => selectPeer(peer.peerId)}
+                      >
+                        <span className={presenceDotClass(peer)} />
+                        <span className="gy-peer-item-main">
+                          <span className="gy-peer-item-top">
+                            <span className="gy-peer-item-name">{getPeerDisplayLabel(peer, state.peers)}</span>
+                            {unread > 0 && (
+                              <span className="gy-badge gy-badge-info gy-tabular">
+                                {unread > 99 ? "99+" : String(unread)}
+                              </span>
+                            )}
+                            {(peer.tier === 2 || peer.tier === 3) && (
+                              <span className="gy-badge gy-badge-relay">经中继</span>
+                            )}
+                          </span>
+                          <span className="gy-peer-item-sub">{subText}</span>
                         </span>
-                        <span className="gy-peer-item-sub">{peerSubLine(peer)}</span>
-                      </span>
-                    </button>
-                  ))
+                      </button>
+                    );
+                  })
                 )}
               </section>
             </>

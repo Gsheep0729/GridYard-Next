@@ -7,17 +7,24 @@ import {
   backupManifestSchema,
   coreCommandSchema,
   coreEventSchema,
+  hostCommandErrorSchema,
   hostEnvSchema,
   portalSnapshotSchema,
+  revealSavedItemArgsSchema,
   safeAbsolutePathSchema,
 } from "../shared/schemas.js";
 import type {
   BackupManifest,
   CoreCommand,
   CoreEvent,
+  HostCommandError,
   HostEnv,
   PortalSnapshot,
 } from "../shared/schemas.js";
+
+export type HostActionResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: HostCommandError };
 
 const nativeDropPayloadSchema = z.strictObject({
   paths: z.array(safeAbsolutePathSchema),
@@ -213,41 +220,79 @@ export async function pickDirectory(): Promise<string | null> {
   }
 }
 
-export async function sendPortalLifecycleCommand(running: boolean): Promise<void> {
+export async function sendPortalLifecycleCommand(
+  running: boolean,
+  port?: number,
+): Promise<void> {
   const enabled = z.boolean().parse(running);
+  const command: CoreCommand = coreCommandSchema.parse({
+    type: "web_portal",
+    action: enabled ? { start: port !== undefined ? { port } : {} } : "stop",
+  });
   if (!isTauriRuntime()) {
     throw new Error("PREVIEW_MODE_READ_ONLY");
   }
-  await invokeTauri("core_command", {
-    command: { type: "web_portal", action: enabled ? "start" : "stop" },
-  });
+  await invokeTauri("core_command", { command });
 }
 
-export async function openReceiveDir(): Promise<boolean> {
+function normalizeHostError(err: unknown, fallbackCode: HostCommandError["code"], detail: string): HostCommandError {
+  const parsed = hostCommandErrorSchema.safeParse(err);
+  if (parsed.success) {
+    return parsed.data;
+  }
+  if (typeof err === "string") {
+    try {
+      const jsonParsed = hostCommandErrorSchema.safeParse(JSON.parse(err));
+      if (jsonParsed.success) {
+        return jsonParsed.data;
+      }
+    } catch {
+      // Fall through to generic host error without echoing raw stderr/paths.
+    }
+  }
+  return { code: fallbackCode, detail };
+}
+
+export async function openReceiveDir(): Promise<HostActionResult> {
   if (!isTauriRuntime()) {
-    return false;
+    return { ok: false, error: { code: "UnsupportedPlatform", detail: "preview mode" } };
   }
   try {
     await invokeTauri("open_receive_dir");
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: normalizeHostError(err, "IoError", "failed to open receive directory"),
+    };
   }
 }
 
-export async function revealSavedItem(finalPath: string): Promise<boolean> {
-  if (!isTauriRuntime()) {
-    return false;
-  }
-  const parsed = safeAbsolutePathSchema.safeParse(finalPath);
+export async function revealSavedItem(
+  sessionId: string,
+  itemIndex: number,
+): Promise<HostActionResult> {
+  const parsed = revealSavedItemArgsSchema.safeParse({
+    session_id: sessionId,
+    item_index: itemIndex,
+  });
   if (!parsed.success) {
-    return false;
+    return { ok: false, error: { code: "ProtocolViolation", detail: "invalid item locator" } };
+  }
+  if (!isTauriRuntime()) {
+    return { ok: false, error: { code: "UnsupportedPlatform", detail: "preview mode" } };
   }
   try {
-    await invokeTauri("reveal_saved_item", { path: parsed.data });
-    return true;
-  } catch {
-    return false;
+    await invokeTauri("reveal_saved_item", {
+      session_id: parsed.data.session_id,
+      item_index: parsed.data.item_index,
+    });
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: normalizeHostError(err, "IoError", "failed to reveal item"),
+    };
   }
 }
 

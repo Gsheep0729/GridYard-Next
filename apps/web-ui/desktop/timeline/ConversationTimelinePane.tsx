@@ -165,6 +165,25 @@ export function ConversationTimelinePane({
       )}
 
       <div className="gy-timeline-stream">
+        {state.historyDegradedNotice !== null && (
+          <div className="gy-tl-system gy-tl-system-warning" role="status">
+            {state.historyDegradedNotice.message}
+          </div>
+        )}
+        {state.peerTimelineCursorByPeer[peer.peerId]?.hasMore === true && (
+          <div className="gy-tl-system">
+            <button
+              type="button"
+              className="gy-btn gy-btn-ghost gy-btn-sm"
+              disabled={state.peerTimelineCursorByPeer[peer.peerId]?.loading === true}
+              onClick={() => void actions.loadPeerTimeline(peer.peerId, { append: true })}
+            >
+              {state.peerTimelineCursorByPeer[peer.peerId]?.loading === true
+                ? "正在加载更早记录"
+                : "加载更早记录"}
+            </button>
+          </div>
+        )}
         {timeline.length === 0 ? (
           <div className="gy-empty-stream">
             <span>

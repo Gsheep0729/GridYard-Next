@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Automated ratchet gates G1, G2, G3, G4, G5, G10, G13 for apps/web-ui (DESIGN.md §5).
-// Phase 3 IA refactor backlog items are locked at exact measured counts (actual <= baseline)
-// so regressions fail immediately without faking zero or weakening rules.
+// Automated hard gates G1, G2, G3, G4, G5, G10, G13 for apps/web-ui (DESIGN.md §5).
+// Desktop, shared, and portal are all hard-gated at 0 (Wave 2 portal sweep closed G2/G5/enum leak).
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -36,7 +35,7 @@ const DESKTOP_AND_SHARED_UI_FILES = [
 const PORTAL_LEGACY_UI_FILES = walk(resolve(webUiRoot, "portal"), (p) => /\.(ts|html)$/.test(p));
 
 const G1_LEAK_RE =
-  /\bDEC-\d+\b|::|\bfail-closed\b|\bu64\b|\bR3\b|\bobservedFacts\b|\bclaimedRootCause\b|\bpairing_id\b|\bticket_id\b|\bmac_hex\b|\bexpires_at_ms\b|\bMismatchLocked\b|\bStoreCorruptOrUnreadable\b|\bgridyard-[a-z-]+\b|\bTier\d\b/g;
+  /\bDEC-\d+\b|::|\bfail-closed\b|\bu64\b|\bR3\b|\bobservedFacts\b|\bclaimedRootCause\b|\bpairing_id\b|\bticket_id\b|\bmac_hex\b|\bexpires_at_ms\b|\bMismatchLocked\b|\bStoreCorruptOrUnreadable\b|\bCertificateFingerprintMismatch\b|\bgridyard-[a-z-]+\b|\bTier\d\b/g;
 // Appendix C.2 #5 relaxed rule: forbid decorative " · " and " | "; allow normal "/".
 const G2_SEP_RE = / · | \| /g;
 const G3_EMOJI_RE = /\p{Extended_Pictographic}/gu;
@@ -56,12 +55,12 @@ const DESKTOP_BASELINES = {
   G13: 0,
 };
 
-// Portal legacy files are intentionally untouched pending pages.rs cleanup (user ruling in T-020).
+// Portal files are hard-gated at 0 after Wave 2 portal sweep (pages.rs + portal/*).
 const PORTAL_LEGACY_BASELINES = {
   G1: 0,
-  G2: 15,
+  G2: 0,
   G3: 0,
-  G5: 2,
+  G5: 0,
   G10: 0,
 };
 
@@ -124,7 +123,7 @@ function scanCoreCssViolations(cssText) {
   return hits;
 }
 
-describe("G1-G5, G10, G13 copy & style gates (desktop+shared=0 hard gate; portal legacy locked)", () => {
+describe("G1-G5, G10, G13 copy & style gates (desktop+shared+portal=0 hard gate)", () => {
   it("G1: internal/source-term leaks are 0 across desktop, shared, and portal", () => {
     const deskHits = [];
     for (const file of DESKTOP_AND_SHARED_UI_FILES) {
@@ -155,7 +154,7 @@ describe("G1-G5, G10, G13 copy & style gates (desktop+shared=0 hard gate; portal
     );
   });
 
-  it("G2: decorative ' · ' / ' | ' separators are 0 on desktop/shared and locked on portal legacy", () => {
+  it("G2: decorative ' · ' / ' | ' separators are 0 across desktop, shared, and portal", () => {
     for (const ok of ["3 / 10", "12.4 MB/s", "Wi-Fi/网线"]) {
       assert.deepEqual(ok.match(G2_SEP_RE) ?? [], [], `G2 must allow '/': ${ok}`);
     }
@@ -239,7 +238,7 @@ describe("G1-G5, G10, G13 copy & style gates (desktop+shared=0 hard gate; portal
     );
   });
 
-  it("G5: core CSS properties are 0-violation on desktop and locked on portal legacy", () => {
+  it("G5: core CSS properties are 0-violation across desktop and portal", () => {
     const allowedSample = `
       .panel { width: 280px; min-width: 56px; max-width: 320px; border: 1px solid var(--gy-border-subtle); padding: 0; }
       @media (max-width: 760px) { .panel { outline-width: 2px; } }

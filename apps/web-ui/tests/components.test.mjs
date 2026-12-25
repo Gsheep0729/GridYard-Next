@@ -934,15 +934,46 @@ describe("migrated pure UI-lab components", () => {
     assert.equal(portalCompatHtml.includes("data:image/svg+xml;charset=utf-8,"), false);
     assert.ok(portalCompatHtml.includes("明文 HTTP 兼容模式禁止生成二维码"));
 
-    // 6. FilesView honest Wave 1 skeleton: zero primary filled buttons & session-saved items only.
+    // 6. FilesView Wave 2 B18: zero primary filled buttons, real DB records, honest missing dimming, zero disk delete copy.
     let filesState = desktopState.createInitialDesktopState(false);
     filesState = desktopState.reduceDesktopState(filesState, {
       type: "CORE_EVENT",
       event: {
-        type: "web_portal_upload_completed",
-        file_name: "notes.pdf",
-        bytes: "2048",
-        sha256_hex: "d".repeat(64),
+        type: "received_files_page",
+        items: [
+          {
+            item_id: `${"1".repeat(32)}:0`,
+            session_id: "1".repeat(32),
+            file_index: 0,
+            file_name: "notes.pdf",
+            rel_path: "docs/notes.pdf",
+            source_kind: "web_portal",
+            peer_id: null,
+            source_label: "手机网页上传",
+            category: "document",
+            size_bytes: "2048",
+            saved_at_ms: "1766640000000",
+            exists_on_disk: true,
+          },
+          {
+            item_id: `${"2".repeat(32)}:0`,
+            session_id: "2".repeat(32),
+            file_index: 0,
+            file_name: "gone.png",
+            rel_path: "gone.png",
+            source_kind: "p2p",
+            peer_id: peerA,
+            source_label: "测试电脑",
+            category: "image",
+            size_bytes: "4096",
+            saved_at_ms: "1766639900000",
+            exists_on_disk: false,
+          },
+        ],
+        has_more: false,
+        next_before_sort_key: null,
+        next_before_item_id: null,
+        total_matched: "2",
       },
     });
     const filesHtml = ssr.renderToStaticMarkup(
@@ -950,7 +981,23 @@ describe("migrated pure UI-lab components", () => {
     );
     assert.equal(filesHtml.includes("gy-btn-primary"), false);
     assert.ok(filesHtml.includes("notes.pdf"));
-    assert.ok(filesHtml.includes("仅展示本次运行中已完整保存的文件"));
+    assert.ok(filesHtml.includes("gone.png"));
+    assert.ok(filesHtml.includes("文件已移动或删除"));
+    assert.ok(filesHtml.includes("移除记录不会删除硬盘上的文件"));
+    assert.equal(filesHtml.includes("安全"), false);
+
+    // 6b. relay_invite_issued stores transiently without pushing any toast.
+    const beforeInviteToasts = filesState.toasts.items.length;
+    const afterInvite = desktopState.reduceDesktopState(filesState, {
+      type: "CORE_EVENT",
+      event: {
+        type: "relay_invite_issued",
+        role: "sender",
+        invite_code: "GYR1-secret-placeholder",
+      },
+    });
+    assert.equal(afterInvite.issuedRelayInvites.sender, "GYR1-secret-placeholder");
+    assert.equal(afterInvite.toasts.items.length, beforeInviteToasts);
 
     // 7. Strict bucket dedup & timeline merge & IP priority sorting.
     const dedupState = desktopState.reduceDesktopState(

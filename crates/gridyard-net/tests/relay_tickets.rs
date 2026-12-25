@@ -356,11 +356,13 @@ async fn tickets_are_atomic_single_use_scoped_bounded_and_memory_only() {
         before_files,
         "relay never writes tickets, MAC keys or forwarded traffic"
     );
+    let (stop_tx, stop_rx) = oneshot::channel();
     host.handle
         .command_tx()
-        .send(NetCommand::StopRelayHost)
+        .send(NetCommand::StopRelayHost { reply: stop_tx })
         .await
         .unwrap();
+    stop_rx.await.unwrap().unwrap();
     sockets(0).await;
     // 重启宿主生成新内存密钥；上一实例未过期票据也无法在新宿主使用。
     let restarted = start(&host).await;
@@ -462,11 +464,13 @@ async fn unjoined_invites_release_pairing_slot_after_ticket_ttl() {
     let _ = issue(&host, &a_target, &b_target, 1)
         .await
         .expect("stale unjoined slot must be reclaimed after ticket TTL");
+    let (stop_tx, stop_rx) = oneshot::channel();
     host.handle
         .command_tx()
-        .send(NetCommand::StopRelayHost)
+        .send(NetCommand::StopRelayHost { reply: stop_tx })
         .await
         .unwrap();
+    stop_rx.await.unwrap().unwrap();
     host.shutdown().await;
     a.shutdown().await;
     b.shutdown().await;

@@ -1,34 +1,47 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// View 3: Files Manager (Wave 1 honest skeleton) — displays ONLY files fully saved
-// during the current session (zero fabricated history or disk-existence checks).
-// Zero primary filled buttons per PRODUCT.md §5 & DESIGN.md §3.1.
+// View 3: Files Manager (Wave 2 B18 + B16) — flat sections, ZERO primary filled buttons,
+// real SQLite pagination/search/7-category/3-source/3-sort, honest missing-file dimming,
+// inline confirm guaranteeing zero disk file deletion, and B16 session_id+item_index reveal.
 
 import { useState } from "react";
 import type { JSX } from "react";
 
 import { formatBytes } from "../../shared/format.js";
+import type {
+  DtoReceivedFile,
+  ReceivedFileCategory,
+  ReceivedFileSort,
+} from "../../shared/schemas.js";
 import { Icon } from "../icons.js";
-import type { DesktopState, SessionSavedFileRecord } from "../state.js";
-import {
-  classifyFileCategory,
-  FILE_CATEGORY_ICON,
-  FILE_CATEGORY_LABELS,
-  formatTimeShort,
-  getTimeBucket,
-  TIME_BUCKET_ORDER,
-} from "../timeline/timeline_model.js";
-import type { FileCategory, TimeBucket } from "../timeline/timeline_model.js";
+import type { DesktopIconName } from "../icons.js";
+import { getPeerDisplayName, parseMsString } from "../state.js";
+import type { DesktopState } from "../state.js";
+import { formatTimeShort, getTimeBucket, TIME_BUCKET_ORDER } from "../timeline/timeline_model.js";
+import type { TimeBucket } from "../timeline/timeline_model.js";
 import type { ViewActions } from "./types.js";
 
-type SortMode = "time" | "size" | "name";
+const CATEGORY_TABS: readonly {
+  readonly id: ReceivedFileCategory;
+  readonly label: string;
+  readonly icon?: DesktopIconName;
+}[] = [
+  { id: "all", label: "全部" },
+  { id: "document", label: "文档", icon: "file-doc" },
+  { id: "image", label: "图片", icon: "file-image" },
+  { id: "audio_video", label: "音视频", icon: "file-media" },
+  { id: "archive", label: "压缩包", icon: "file-archive" },
+  { id: "folder", label: "文件夹", icon: "folder" },
+  { id: "other", label: "其他", icon: "file" },
+];
 
-function parseSizeBigInt(raw: string): bigint {
-  try {
-    return BigInt(raw);
-  } catch {
-    return 0n;
-  }
-}
+const CATEGORY_ICON: Readonly<Record<Exclude<ReceivedFileCategory, "all">, DesktopIconName>> = {
+  document: "file-doc",
+  image: "file-image",
+  audio_video: "file-media",
+  archive: "file-archive",
+  folder: "folder",
+  other: "file",
+};
 
 export function FilesView({
   state,
@@ -37,114 +50,118 @@ export function FilesView({
   readonly state: DesktopState;
   readonly actions: ViewActions;
 }): JSX.Element {
-  const [search, setSearch] = useState("");
-  const [category, setCategory] = useState<FileCategory>("all");
-  const [sourceFilter, setSourceFilter] = useState("all");
-  const [sortMode, setSortMode] = useState<SortMode>("time");
+  const filter = state.receivedFilesFilter;
+  const [searchDraft, setSearchDraft] = useState(filter.query);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [confirmClearMissing, setConfirmClearMissing] = useState(false);
 
   const receiveDir = state.receiveDirOverride ?? state.hostEnv.receive_dir;
-  const uniqueSources = new Map<string, string>();
-  for (const item of state.sessionSavedFiles) {
-    if (item.sourceKind === "peer" && item.sourcePeerId !== null) {
-      uniqueSources.set(`peer:${item.sourcePeerId}`, item.sourceName);
+  const hasMissing = state.receivedFiles.some((item) => !item.exists_on_disk);
+  const sourceValue =
+    filter.source === "peer" && filter.peerId !== null
+      ? `peer:${filter.peerId}`
+      : filter.source;
+
+  const peerSources = new Map<string, string>();
+  for (const pid of state.peerOrder) {
+    const peer = state.peers[pid];
+    if (peer !== undefined && peer.trustState === "Trusted") {
+      peerSources.set(pid, getPeerDisplayName(state, pid));
+    }
+  }
+  for (const item of state.receivedFiles) {
+    if (item.source_kind === "p2p" && item.peer_id !== null && !peerSources.has(item.peer_id)) {
+      peerSources.set(item.peer_id, item.source_label);
     }
   }
 
-  const query = search.trim().toLowerCase();
-  const filtered = state.sessionSavedFiles.filter((item) => {
-    if (category !== "all" && classifyFileCategory(item.fileName, item.isDirectory) !== category) {
-      return false;
-    }
-    if (sourceFilter === "portal" && item.sourceKind !== "portal") {
-      return false;
-    }
-    if (sourceFilter.startsWith("peer:")) {
-      const targetId = sourceFilter.slice(5);
-      if (item.sourceKind !== "peer" || item.sourcePeerId !== targetId) {
-        return false;
-      }
-    }
-    if (query.length > 0) {
-      return (
-        item.fileName.toLowerCase().includes(query) ||
-        item.sourceName.toLowerCase().includes(query)
-      );
-    }
-    return true;
-  });
+  const applyFilter = (patch: Partial<typeof filter>): void => {
+    setConfirmRemoveId(null);
+    setConfirmClearMissing(false);
+    void actions.loadReceivedFiles({ append: false, override: patch });
+  };
 
-  const sorted = [...filtered].sort((a, b) => {
-    if (sortMode === "size") {
-      const diff = parseSizeBigInt(b.sizeBytes) - parseSizeBigInt(a.sizeBytes);
-      return diff > 0n ? 1 : diff < 0n ? -1 : 0;
-    }
-    if (sortMode === "name") {
-      return a.fileName.localeCompare(b.fileName);
-    }
-    return b.savedAtMs - a.savedAtMs;
-  });
+  const handleConfirmRemove = (itemId: string): void => {
+    setConfirmRemoveId(null);
+    void actions.runCommand({
+      type: "remove_received_records",
+      item_ids: [itemId],
+    });
+  };
 
-  const grouped = new Map<TimeBucket, SessionSavedFileRecord[]>();
-  if (sortMode === "time") {
-    for (const item of sorted) {
-      const bucket = getTimeBucket(item.savedAtMs, state.nowMs);
-      const list = grouped.get(bucket) ?? [];
-      list.push(item);
-      grouped.set(bucket, list);
-    }
-  }
+  const handleConfirmClearMissing = (): void => {
+    setConfirmClearMissing(false);
+    void actions.runCommand({ type: "clear_missing_received_records" });
+  };
 
-  const renderFileRow = (item: SessionSavedFileRecord): JSX.Element => {
-    const cat = classifyFileCategory(item.fileName, item.isDirectory);
+  const renderRow = (item: DtoReceivedFile): JSX.Element => {
+    const savedMs = parseMsString(item.saved_at_ms) ?? state.nowMs;
+    const isConfirming = confirmRemoveId === item.item_id;
+    const hasSubdir = item.rel_path.includes("/");
     return (
-      <div className="gy-file-row" key={item.id}>
+      <div
+        className={`gy-file-row ${item.exists_on_disk ? "" : "gy-file-row-missing"}`}
+        key={item.item_id}
+      >
         <div className="gy-file-row-main">
           <span className="gy-file-row-icon">
-            <Icon name={FILE_CATEGORY_ICON[cat]} size={20} />
+            <Icon name={CATEGORY_ICON[item.category]} size={20} />
           </span>
           <div className="gy-file-row-text">
-            <div className="gy-file-row-name">{item.fileName}</div>
+            <div className="gy-file-row-name">
+              <span>{item.file_name}</span>
+              {!item.exists_on_disk && (
+                <span className="gy-badge gy-badge-muted">文件已移动或删除</span>
+              )}
+            </div>
             <div className="gy-file-row-meta">
-              <span className="gy-mono gy-tabular">{formatBytes(item.sizeBytes)}</span>
-              <span>{item.sourceName}</span>
-              <span className="gy-mono gy-tabular">{formatTimeShort(item.savedAtMs)}</span>
+              <span className="gy-mono gy-tabular">{formatBytes(item.size_bytes)}</span>
+              <span>{item.source_label}</span>
+              {hasSubdir && <span className="gy-mono">{item.rel_path}</span>}
+              <span className="gy-mono gy-tabular">{formatTimeShort(savedMs)}</span>
             </div>
           </div>
         </div>
         <div className="gy-file-row-actions">
-          <button
-            type="button"
-            className="gy-btn gy-btn-sm"
-            onClick={() => void actions.revealSavedItem(item.finalPath)}
-          >
-            <Icon name="folder" size={14} />
-            <span>打开所在文件夹</span>
-          </button>
-          <button
-            type="button"
-            className="gy-btn gy-btn-link gy-btn-sm"
-            onClick={() => {
-              actions.dispatch({ type: "ADD_PENDING_SOURCES", paths: [item.finalPath] });
-              actions.dispatch({ type: "SET_VIEW", view: "fanout" });
-            }}
-          >
-            <span>转发</span>
-          </button>
-          <button
-            type="button"
-            className="gy-btn gy-btn-link gy-btn-sm"
-            onClick={() => void actions.copyText(item.finalPath, "已复制文件路径")}
-          >
-            <span>复制路径</span>
-          </button>
-          <button
-            type="button"
-            className="gy-btn gy-btn-ghost gy-btn-sm"
-            title="仅从列表移除，不删除磁盘文件"
-            onClick={() => actions.dispatch({ type: "REMOVE_SESSION_SAVED_FILE", id: item.id })}
-          >
-            <span>移除记录</span>
-          </button>
+          {isConfirming ? (
+            <>
+              <span className="gy-muted-text">仅移除记录，不删除硬盘文件</span>
+              <button
+                type="button"
+                className="gy-btn gy-btn-danger-outline gy-btn-sm"
+                onClick={() => handleConfirmRemove(item.item_id)}
+              >
+                确认移除
+              </button>
+              <button
+                type="button"
+                className="gy-btn gy-btn-ghost gy-btn-sm"
+                onClick={() => setConfirmRemoveId(null)}
+              >
+                取消
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="gy-btn gy-btn-sm"
+                disabled={!item.exists_on_disk || state.isPreview}
+                onClick={() => void actions.revealSavedItem(item.session_id, item.file_index)}
+              >
+                <Icon name="folder" size={14} />
+                <span>打开所在文件夹</span>
+              </button>
+              <button
+                type="button"
+                className="gy-btn gy-btn-ghost gy-btn-sm"
+                disabled={state.isPreview}
+                onClick={() => setConfirmRemoveId(item.item_id)}
+              >
+                {item.exists_on_disk ? "移除记录" : "清除失效记录"}
+              </button>
+            </>
+          )}
         </div>
       </div>
     );
@@ -157,10 +174,48 @@ export function FilesView({
           <div>
             <h1 className="gy-view-title">文件管理</h1>
             <p className="gy-view-subtitle">
-              查看和管理已保存到这台电脑的文件（仅展示本次运行中已完整保存的文件，重启后列表重新记录）。
+              查看已完整保存的接收记录，移除记录不会删除硬盘上的文件。
             </p>
           </div>
+          {hasMissing && !confirmClearMissing && (
+            <button
+              type="button"
+              className="gy-btn gy-btn-sm"
+              disabled={state.isPreview}
+              onClick={() => setConfirmClearMissing(true)}
+            >
+              清除失效记录
+            </button>
+          )}
         </header>
+
+        {confirmClearMissing && (
+          <div className="gy-notice-bar gy-notice-warning gy-wrap" role="alert">
+            <span>仅移除记录，不删除硬盘文件；将清理当前列表中已移动或删除的记录。</span>
+            <div className="gy-row">
+              <button
+                type="button"
+                className="gy-btn gy-btn-danger-outline gy-btn-sm"
+                onClick={handleConfirmClearMissing}
+              >
+                确认清除失效记录
+              </button>
+              <button
+                type="button"
+                className="gy-btn gy-btn-ghost gy-btn-sm"
+                onClick={() => setConfirmClearMissing(false)}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+
+        {state.historyDegradedNotice !== null && (
+          <div className="gy-notice-bar gy-notice-warning" role="status">
+            <span>{state.historyDegradedNotice.message}</span>
+          </div>
+        )}
 
         <section className="gy-files-dir-bar" aria-label="接收目录">
           <div className="gy-files-dir-info">
@@ -178,7 +233,7 @@ export function FilesView({
             <button
               type="button"
               className="gy-btn gy-btn-sm"
-              disabled={receiveDir === null}
+              disabled={receiveDir === null || state.isPreview}
               onClick={() => void actions.openReceiveDir()}
             >
               <Icon name="folder" size={14} />
@@ -196,6 +251,8 @@ export function FilesView({
             <button
               type="button"
               className="gy-btn gy-btn-link gy-btn-sm"
+              disabled={state.portal.running}
+              title={state.portal.running ? "请先关闭手机传文件后再更换目录" : "更换本地接收目录"}
               onClick={() => void actions.pickReceiveDir()}
             >
               更改目录
@@ -206,92 +263,156 @@ export function FilesView({
         <section className="gy-files-panel" aria-label="已保存文件列表">
           <div className="gy-files-filter-zone">
             <div className="gy-files-filter-top">
-              <div className="gy-files-search-wrap">
-                <span className="gy-files-search-icon">
-                  <Icon name="search" size={15} />
-                </span>
-                <input
-                  className="gy-input gy-files-search-input"
-                  aria-label="搜索文件名或来源设备"
-                  placeholder="搜索文件名或来源设备"
-                  value={search}
-                  onChange={(ev) => setSearch(ev.target.value)}
-                />
+              <div className="gy-row gy-input-grow">
+                <div className="gy-files-search-wrap">
+                  <span className="gy-files-search-icon">
+                    <Icon name="search" size={15} />
+                  </span>
+                  <input
+                    className="gy-input gy-files-search-input"
+                    aria-label="搜索文件名或来源设备"
+                    placeholder="搜索文件名或来源设备"
+                    value={searchDraft}
+                    onChange={(ev) => {
+                      const next = ev.target.value;
+                      setSearchDraft(next);
+                      if (next.trim().length === 0) {
+                        applyFilter({ query: "" });
+                      }
+                    }}
+                    onKeyDown={(ev) => {
+                      if (ev.key === "Enter") {
+                        applyFilter({ query: searchDraft.trim() });
+                      }
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="gy-btn gy-btn-sm"
+                  onClick={() => applyFilter({ query: searchDraft.trim() })}
+                >
+                  搜索
+                </button>
               </div>
               <select
                 className="gy-files-select"
                 aria-label="按来源筛选"
-                value={sourceFilter}
-                onChange={(ev) => setSourceFilter(ev.target.value)}
+                value={sourceValue}
+                onChange={(ev) => {
+                  const v = ev.target.value;
+                  if (v === "all" || v === "web_portal") {
+                    applyFilter({ source: v, peerId: null });
+                  } else if (v.startsWith("peer:")) {
+                    applyFilter({ source: "peer", peerId: v.slice(5) });
+                  }
+                }}
               >
                 <option value="all">全部来源</option>
-                <option value="portal">手机传文件</option>
-                {[...uniqueSources.entries()].map(([val, name]) => (
-                  <option value={val} key={val}>
-                    {name}
+                <option value="web_portal">手机网页上传</option>
+                {[...peerSources.entries()].map(([pid, label]) => (
+                  <option value={`peer:${pid}`} key={pid}>
+                    {label}
                   </option>
                 ))}
               </select>
               <select
                 className="gy-files-select"
                 aria-label="排序方式"
-                value={sortMode}
+                value={filter.sort}
                 onChange={(ev) => {
                   const v = ev.target.value;
-                  setSortMode(v === "size" || v === "name" ? v : "time");
+                  const nextSort: ReceivedFileSort =
+                    v === "size_desc" || v === "name_asc" ? v : "time_desc";
+                  applyFilter({ sort: nextSort });
                 }}
               >
-                <option value="time">按时间</option>
-                <option value="size">按大小</option>
-                <option value="name">按名称</option>
+                <option value="time_desc">按时间</option>
+                <option value="size_desc">按大小</option>
+                <option value="name_asc">按名称</option>
               </select>
             </div>
 
             <div className="gy-files-cat-tabs" role="tablist" aria-label="文件分类">
-              {FILE_CATEGORY_LABELS.map((cat) => (
+              {CATEGORY_TABS.map((cat) => (
                 <button
                   type="button"
                   key={cat.id}
                   role="tab"
-                  aria-selected={category === cat.id}
-                  className={`gy-files-cat-btn ${category === cat.id ? "active" : ""}`}
-                  onClick={() => setCategory(cat.id)}
+                  aria-selected={filter.category === cat.id}
+                  className={`gy-files-cat-btn ${filter.category === cat.id ? "active" : ""}`}
+                  onClick={() => applyFilter({ category: cat.id })}
                 >
-                  {cat.id !== "all" && (
-                    <Icon name={FILE_CATEGORY_ICON[cat.id]} size={14} />
-                  )}
+                  {cat.icon !== undefined && <Icon name={cat.icon} size={14} />}
                   <span>{cat.label}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          {sorted.length === 0 ? (
+          {state.receivedFilesLoading && state.receivedFiles.length === 0 ? (
+            <div className="gy-files-empty">
+              <span>正在读取已保存文件记录</span>
+            </div>
+          ) : state.receivedFiles.length === 0 ? (
             <div className="gy-files-empty">
               <Icon name="folder" size={24} />
               <span>
-                {state.sessionSavedFiles.length === 0
-                  ? "本次会话尚未完整保存任何文件"
-                  : "没有符合当前筛选条件的文件"}
+                {filter.query.length > 0 || filter.category !== "all" || filter.source !== "all"
+                  ? "没有符合当前筛选条件的文件"
+                  : "暂无已完整保存的接收记录"}
               </span>
-              <span className="gy-muted-text">所有文件均直接保存在接收目录中，移除记录不会删除磁盘文件。</span>
+              <span className="gy-muted-text">
+                所有接收文件均直接保存在接收目录中，移除记录不会删除硬盘文件。
+              </span>
             </div>
-          ) : sortMode === "time" ? (
-            TIME_BUCKET_ORDER.map((bucket) => {
-              const items = grouped.get(bucket);
-              if (items === undefined || items.length === 0) return null;
-              return (
-                <div key={bucket}>
-                  <div className="gy-files-group-head">
-                    <span>{bucket}</span>
-                    <span className="gy-mono gy-tabular">{items.length}</span>
-                  </div>
-                  {items.map(renderFileRow)}
-                </div>
-              );
-            })
           ) : (
-            sorted.map(renderFileRow)
+            <>
+              {filter.sort === "time_desc" ? (
+                (() => {
+                  const grouped = new Map<TimeBucket, DtoReceivedFile[]>();
+                  for (const item of state.receivedFiles) {
+                    const bucket = getTimeBucket(parseMsString(item.saved_at_ms) ?? state.nowMs, state.nowMs);
+                    const list = grouped.get(bucket) ?? [];
+                    list.push(item);
+                    grouped.set(bucket, list);
+                  }
+                  return TIME_BUCKET_ORDER.map((bucket) => {
+                    const list = grouped.get(bucket);
+                    if (list === undefined || list.length === 0) return null;
+                    return (
+                      <div key={bucket}>
+                        <div className="gy-files-group-head">
+                          <span>{bucket}</span>
+                          <span className="gy-mono gy-tabular">{list.length}</span>
+                        </div>
+                        {list.map(renderRow)}
+                      </div>
+                    );
+                  });
+                })()
+              ) : (
+                <>
+                  <div className="gy-files-group-head">
+                    <span>匹配记录</span>
+                    <span className="gy-mono gy-tabular">{state.receivedFilesTotalMatched}</span>
+                  </div>
+                  {state.receivedFiles.map(renderRow)}
+                </>
+              )}
+              {state.receivedFilesHasMore && (
+                <div className="gy-files-empty">
+                  <button
+                    type="button"
+                    className="gy-btn gy-btn-sm"
+                    disabled={state.receivedFilesLoading}
+                    onClick={() => void actions.loadReceivedFiles({ append: true })}
+                  >
+                    {state.receivedFilesLoading ? "正在加载" : "加载更多记录"}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
       </div>

@@ -157,7 +157,7 @@ export function FingerprintGrid({
     return (
       <div className="gy-fp-box">
         <span className="gy-fp-tag">{title}</span>
-        <span className="gy-muted-text">尚未获取到合法的 64 位小写 hex 指纹</span>
+        <span className="gy-muted-text">启动后显示 64 位连接证书指纹</span>
       </div>
     );
   }

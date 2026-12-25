@@ -24,18 +24,17 @@ export function PhonePortalView({
   readonly actions: ViewActions;
 }): JSX.Element {
   const { portal, nowMs } = state;
-  const [portInput, setPortInput] = useState(
-    portal.port !== null ? String(portal.port) : "8443",
-  );
+  const portalDisabledByEnv = state.hostEnv.portal_disabled_by_env === true;
+  const portalPortOverride = state.hostEnv.portal_port_override ?? null;
+  const defaultPort = portal.port ?? portalPortOverride ?? state.preferences.web_portal_port;
+  const [portInput, setPortInput] = useState(String(defaultPort));
   const [lanIpsInput, setLanIpsInput] = useState("");
   const [hostLocalInput, setHostLocalInput] = useState("");
   const [portalFormError, setPortalFormError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (portal.port !== null) {
-      setPortInput(String(portal.port));
-    }
-  }, [portal.port]);
+    setPortInput(String(portal.port ?? portalPortOverride ?? state.preferences.web_portal_port));
+  }, [portal.port, portalPortOverride, state.preferences.web_portal_port]);
 
   const lockedUntil = parseMsString(portal.locked_until_ms);
   const lockRemainingMs = lockedUntil !== null ? Math.max(0, lockedUntil - nowMs) : 0;
@@ -57,10 +56,14 @@ export function PhonePortalView({
       return;
     }
     setPortalFormError(null);
-    void actions.runCommand(
-      { type: "web_portal", action: { change_port: { port: portNum } } },
-      `已请求切换端口至 ${portNum}`,
-    );
+    if (portal.running) {
+      void actions.runCommand(
+        { type: "web_portal", action: { change_port: { port: portNum } } },
+        `已请求切换端口至 ${portNum}`,
+      );
+    } else {
+      void actions.setPreference("web_portal_port", portNum, `已保存默认端口 ${portNum}`);
+    }
   };
 
   const handleRefreshCert = (): void => {
@@ -114,7 +117,7 @@ export function PhonePortalView({
               <button
                 type="button"
                 className="gy-btn gy-btn-primary"
-                disabled={isLocked}
+                disabled={isLocked || portalDisabledByEnv}
                 onClick={() => void actions.setPortalRunning(true)}
               >
                 <Icon name="phone" size={14} />
@@ -137,6 +140,22 @@ export function PhonePortalView({
             </button>
           </div>
         </header>
+
+        {portalDisabledByEnv && (
+          <div className="gy-notice-bar gy-notice-warning" role="status">
+            <span>当前启动环境已禁用手机传文件功能，移除禁用环境变量后方可开启。</span>
+          </div>
+        )}
+
+        {portalPortOverride !== null && !portalDisabledByEnv && (
+          <div className="gy-notice-bar gy-notice-info" role="status">
+            <span>
+              当前会话使用环境变量临时覆盖端口{" "}
+              <strong className="gy-mono gy-tabular">{portalPortOverride}</strong>
+              ，不会改动已保存的默认端口。
+            </span>
+          </div>
+        )}
 
         {isLocked && (
           <div className="gy-notice-bar gy-notice-danger gy-stack-sm" role="alert">
@@ -232,7 +251,7 @@ export function PhonePortalView({
               ) : (
                 <div className="gy-no-qr-box">
                   <Icon name="qrcode" size={20} />
-                  <span>等待 HTTPS 地址就绪后生成二维码</span>
+                  <span>启动后生成二维码</span>
                 </div>
               )}
             </div>
@@ -274,6 +293,7 @@ export function PhonePortalView({
               <button
                 type="button"
                 className="gy-btn gy-btn-sm"
+                disabled={!portal.running}
                 onClick={() => actions.dispatch({ type: "SET_HTTP_COMPAT_DIALOG", open: true })}
               >
                 临时开启明文 HTTP
@@ -316,7 +336,7 @@ export function PhonePortalView({
                   />
                 </div>
                 <button type="button" className="gy-btn gy-btn-sm gy-btn-align-end" onClick={handleChangePort}>
-                  切换端口
+                  {portal.running ? "切换端口" : "保存端口"}
                 </button>
               </div>
               <div className="gy-grid-2">

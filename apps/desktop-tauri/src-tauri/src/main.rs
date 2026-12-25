@@ -26,10 +26,12 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use gridyard_core::{CoreCommand, CoreConfig, CoreRuntime, WebPortalSettings};
+use gridyard_core::{CoreCommand, CoreConfig, CoreEvent, CoreRuntime, DesktopStartOptions};
 use gridyard_net::config::ListenConfig;
 use gridyard_proto::error_code::ErrorCode;
+use gridyard_storage::NotificationPrivacy;
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Mutex;
 use tracing::field::{Field, Visit};
 use tracing::{span, Event, Level, Metadata, Subscriber};
@@ -38,9 +40,83 @@ use crate::host::{
     default_material, detect_lan_addrs, detect_lan_candidates, is_dmabuf_disabled,
     resolve_app_data_dir, resolve_device_name, resolve_receive_dir,
 };
-use crate::ipc::{AppState, CoreRuntimeSlot};
+use crate::ipc::{sync_tray_pending, AppState, CoreRuntimeSlot, NotificationTracker};
 use crate::single_instance::{notify_existing_instance, ActivateListener};
-use crate::tray::{setup_tray, show_main_window};
+use crate::tray::{setup_tray, show_main_window, TrayHandle};
+
+enum NotificationKind<'a> {
+    TransferOffer {
+        device_name: &'a str,
+        total_files: u32,
+    },
+    ChatMessage {
+        unread_count: usize,
+    },
+}
+
+fn sanitize_notification_name(raw: &str) -> String {
+    let redacted = gridyard_core::logging::redact(raw);
+    let mut out = String::with_capacity(redacted.len().min(64));
+    for ch in redacted.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        if out.len() + ch.len_utf8() > 64 {
+            break;
+        }
+        out.push(ch);
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        "对端设备".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn format_notification(
+    privacy: NotificationPrivacy,
+    kind: NotificationKind<'_>,
+) -> (String, String) {
+    let title = "GridYard".to_owned();
+    let body = match (privacy, kind) {
+        (NotificationPrivacy::HideContent, NotificationKind::TransferOffer { .. }) => {
+            "收到文件传输请求".to_owned()
+        }
+        (NotificationPrivacy::HideContent, NotificationKind::ChatMessage { .. }) => {
+            "收到新消息".to_owned()
+        }
+        (
+            NotificationPrivacy::ShowSenderAndCount,
+            NotificationKind::TransferOffer {
+                device_name,
+                total_files,
+            },
+        ) => {
+            let safe_name = sanitize_notification_name(device_name);
+            format!("来自 {safe_name} 的传输请求（{total_files} 个文件）")
+        }
+        (
+            NotificationPrivacy::ShowSenderAndCount,
+            NotificationKind::ChatMessage { unread_count },
+        ) => {
+            format!("收到 {unread_count} 条新消息")
+        }
+    };
+    (title, body)
+}
+
+fn is_main_window_hidden(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return true;
+    };
+    !window.is_visible().unwrap_or(true) || window.is_minimized().unwrap_or(false)
+}
+
+fn send_desktop_notification(app: &AppHandle, title: String, body: String) {
+    // 通知守护进程缺失或权限被拒时静默降级，绝不写终态错误码或发 CoreEvent::Error。
+    let _ = app.notification().builder().title(title).body(body).show();
+}
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(6);
 const HELPER_JOIN_TIMEOUT: Duration = Duration::from_secs(1);
@@ -334,6 +410,16 @@ fn handle_window_event(app: &AppHandle, tray_available: bool, event: &WindowEven
                 initiate_graceful_shutdown(app, 0);
             }
         }
+        WindowEvent::Focused(true) => {
+            if let Some(state) = app.try_state::<AppState>() {
+                let count = state
+                    .notifications
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clear_unread_on_focus();
+                sync_tray_pending(&state.tray_handle, count);
+            }
+        }
         WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
             let collected: Vec<String> = paths
                 .iter()
@@ -363,11 +449,10 @@ fn main() -> ExitCode {
         );
     }
 
-    let portal_port: u16 = std::env::var("GY_PORTAL_PORT")
+    let portal_port_override: Option<u16> = std::env::var("GY_PORTAL_PORT")
         .ok()
         .and_then(|v| v.parse::<u16>().ok())
-        .filter(|p| *p >= 1024)
-        .unwrap_or(8443);
+        .filter(|p| *p >= 1024);
     let listen_port: u16 = std::env::var("GY_LISTEN_PORT")
         .ok()
         .and_then(|v| v.parse::<u16>().ok())
@@ -408,18 +493,18 @@ fn main() -> ExitCode {
         params: Default::default(),
         receive_dir: Some(receive_dir.clone()),
         auto_accept_incoming: false,
-        web_portal: if disable_portal {
-            None
-        } else {
-            Some(WebPortalSettings {
-                port: portal_port,
-                host_local_name: None,
-            })
-        },
+        web_portal: None,
         outbound_tap: None,
     };
 
-    let started = rt.block_on(CoreRuntime::start_with_persisted_listen_port(core_config));
+    let desktop_options = DesktopStartOptions {
+        persist_listen_port: true,
+        persist_portal_preferences: true,
+        portal_port_override,
+        portal_disabled_by_env: disable_portal,
+        portal_host_local_name: None,
+    };
+    let started = rt.block_on(CoreRuntime::start_desktop(core_config, desktop_options));
     let (runtime, core_handle, mut core_events) = match started {
         Ok(tuple) => tuple,
         Err(err) if err.code == ErrorCode::AnotherInstanceRunning => {
@@ -441,7 +526,6 @@ fn main() -> ExitCode {
         }
     };
 
-    let portal_handle = runtime.portal_handle();
     let locked_until_ms = Arc::new(Mutex::new(None::<u64>));
     let event_lock_state = Arc::clone(&locked_until_ms);
 
@@ -452,6 +536,11 @@ fn main() -> ExitCode {
     let rt_handle = rt.handle().clone();
     let activate_slot = Arc::new(std::sync::Mutex::new(None::<ActivateListener>));
     let activate_slot_setup = Arc::clone(&activate_slot);
+    let tray_slot = Arc::new(std::sync::Mutex::new(None::<TrayHandle>));
+    let tray_slot_setup = Arc::clone(&tray_slot);
+    let notifications = Arc::new(std::sync::Mutex::new(NotificationTracker::default()));
+    let notifications_events = Arc::clone(&notifications);
+    let core_for_events = core_handle.clone();
     let event_forward_slot: crate::ipc::EventForwardSlot = Arc::new(std::sync::Mutex::new(None));
     let event_forward_setup = Arc::clone(&event_forward_slot);
     let core_for_signals = core_handle.clone();
@@ -459,11 +548,12 @@ fn main() -> ExitCode {
 
     let state = AppState {
         core: core_handle,
-        portal: portal_handle,
         rt_handle: rt_handle.clone(),
         runtime_task: Arc::clone(&runtime_task),
         event_forward_task: Arc::clone(&event_forward_slot),
         activate_listener: Arc::clone(&activate_slot),
+        tray_handle: Arc::clone(&tray_slot),
+        notifications,
         locked_until_ms,
         tray_available: Arc::new(AtomicBool::new(false)),
         shutdown_started: Arc::new(AtomicBool::new(false)),
@@ -472,12 +562,16 @@ fn main() -> ExitCode {
         receive_dir: receive_dir.to_string_lossy().into_owned(),
         device_name,
         lan_candidates,
+        portal_disabled_by_env: disable_portal,
+        portal_port_override,
     };
 
     let context = tauri::generate_context!();
     let app_build = tauri::Builder::default()
         .plugin(navigation_guard_plugin())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(state)
         .on_webview_event(|_, _| {})
         .invoke_handler(tauri::generate_handler![
@@ -487,12 +581,18 @@ fn main() -> ExitCode {
             ipc::export_backup_summary,
             ipc::pick_files,
             ipc::pick_directory,
+            ipc::reveal_saved_item,
+            ipc::open_receive_dir,
         ])
         .setup(move |app| {
             let app_handle = app.handle().clone();
-            let tray_ok = setup_tray(&app_handle, |handle| {
+            let tray_handle = setup_tray(&app_handle, |handle| {
                 initiate_graceful_shutdown(handle, 0);
             });
+            let tray_ok = tray_handle.is_some();
+            *tray_slot_setup
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = tray_handle;
             if let Some(st) = app.try_state::<AppState>() {
                 st.tray_available.store(tray_ok, Ordering::SeqCst);
             }
@@ -517,6 +617,7 @@ fn main() -> ExitCode {
 
             // 脱敏 CoreEvent 转发至前端 WebView（零业务裁决；接入取消信号以支持有界退出）。
             let events_app = app_handle.clone();
+            let tray_for_events = Arc::clone(&tray_slot_setup);
             let (events_cancel_tx, mut events_cancel_rx) = tokio::sync::watch::channel(false);
             let events_handle = rt_handle.spawn(async move {
                 loop {
@@ -534,13 +635,57 @@ fn main() -> ExitCode {
                         break;
                     };
                     match &event {
-                        gridyard_core::CoreEvent::WebPortalPinLocked {
+                        CoreEvent::WebPortalPinLocked {
                             locked_until_ms: until,
                         } => {
                             *event_lock_state.lock().await = Some(*until);
                         }
-                        gridyard_core::CoreEvent::WebPortalPinUnlocked => {
+                        CoreEvent::WebPortalPinUnlocked | CoreEvent::WebPortalStopped => {
                             *event_lock_state.lock().await = None;
+                        }
+                        CoreEvent::TransferOffered {
+                            session_id,
+                            device_name,
+                            total_files,
+                            ..
+                        } => {
+                            let count = notifications_events
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .on_offer(session_id.clone());
+                            sync_tray_pending(&tray_for_events, count);
+                            if is_main_window_hidden(&events_app) {
+                                let privacy = core_for_events.notification_privacy().await;
+                                let (title, body) = format_notification(
+                                    privacy,
+                                    NotificationKind::TransferOffer {
+                                        device_name,
+                                        total_files: *total_files,
+                                    },
+                                );
+                                send_desktop_notification(&events_app, title, body);
+                            }
+                        }
+                        CoreEvent::TransferFinished { session_id, .. }
+                        | CoreEvent::TransferInterrupted { session_id, .. } => {
+                            let count = notifications_events
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .on_offer_resolved(session_id);
+                            sync_tray_pending(&tray_for_events, count);
+                        }
+                        CoreEvent::ChatReceived { .. } if is_main_window_hidden(&events_app) => {
+                            let (unread_count, total_count) = notifications_events
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .on_chat_hidden();
+                            sync_tray_pending(&tray_for_events, total_count);
+                            let privacy = core_for_events.notification_privacy().await;
+                            let (title, body) = format_notification(
+                                privacy,
+                                NotificationKind::ChatMessage { unread_count },
+                            );
+                            send_desktop_notification(&events_app, title, body);
                         }
                         _ => {}
                     }
@@ -629,9 +774,10 @@ mod tests {
     use tracing::{span, Event, Level, Metadata, Subscriber};
 
     use super::{
-        format_event_line, is_allowed_desktop_navigation, sensitive_field, truncate_log_line,
-        EventVisitor, StderrSubscriber, MAX_LOG_LINE_BYTES,
+        format_event_line, format_notification, is_allowed_desktop_navigation, sensitive_field,
+        truncate_log_line, EventVisitor, NotificationKind, StderrSubscriber, MAX_LOG_LINE_BYTES,
     };
+    use gridyard_storage::NotificationPrivacy;
 
     struct CaptureVisitor(Arc<Mutex<Vec<String>>>);
 
@@ -940,5 +1086,49 @@ mod tests {
                 ("hyper", Level::ERROR, true),
             ]
         );
+    }
+
+    #[test]
+    fn notification_formatting_respects_privacy_matrix_and_zero_leaks() {
+        let (title_h, body_h) = format_notification(
+            NotificationPrivacy::HideContent,
+            NotificationKind::TransferOffer {
+                device_name: "Alice-Laptop",
+                total_files: 3,
+            },
+        );
+        assert_eq!(title_h, "GridYard");
+        assert_eq!(body_h, "收到文件传输请求");
+        assert!(!body_h.contains("Alice"));
+        assert!(!body_h.contains('3'));
+        assert!(!body_h.contains("安全"));
+
+        let (title_s, body_s) = format_notification(
+            NotificationPrivacy::ShowSenderAndCount,
+            NotificationKind::TransferOffer {
+                device_name: "Alice-Laptop\nPIN=123456",
+                total_files: 3,
+            },
+        );
+        assert_eq!(title_s, "GridYard");
+        assert!(body_s.contains("Alice-Laptop"));
+        assert!(body_s.contains("3 个文件"));
+        assert!(!body_s.contains('\n'));
+        assert!(!body_s.contains("123456"));
+        assert!(!body_s.contains("安全"));
+
+        let (_, chat_h) = format_notification(
+            NotificationPrivacy::HideContent,
+            NotificationKind::ChatMessage { unread_count: 5 },
+        );
+        assert_eq!(chat_h, "收到新消息");
+        assert!(!chat_h.contains('5'));
+
+        let (_, chat_s) = format_notification(
+            NotificationPrivacy::ShowSenderAndCount,
+            NotificationKind::ChatMessage { unread_count: 5 },
+        );
+        assert_eq!(chat_s, "收到 5 条新消息");
+        assert!(!chat_s.contains("安全"));
     }
 }

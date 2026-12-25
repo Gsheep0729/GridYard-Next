@@ -9,7 +9,7 @@ import type { JSX, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createRoot } from "react-dom/client";
 
 import { formatCountdownMs } from "../shared/format.js";
-import type { CoreCommand, HTTP_COMPAT_CONFIRM_PHRASE } from "../shared/schemas.js";
+import type { CoreCommand, HTTP_COMPAT_CONFIRM_PHRASE, PreferenceKey } from "../shared/schemas.js";
 
 import {
   exportBackupSummary,
@@ -42,7 +42,7 @@ import {
   peerToDtoTarget,
   reduceDesktopState,
 } from "./state.js";
-import type { DesktopViewId, PeerEntry } from "./state.js";
+import type { DesktopViewId, PeerEntry, ReceivedFilesFilter } from "./state.js";
 import { MyDeviceSheet } from "./timeline/MyDeviceSheet.js";
 import { ConversationsView } from "./views/ConversationsView.js";
 import { FanoutQueueView } from "./views/FanoutQueueView.js";
@@ -67,6 +67,8 @@ const NAV_ITEMS: readonly NavItemDef[] = [
 
 const OFFLINE_PROBE_TIMEOUT_MS = 2500;
 const RESCAN_COOLDOWN_MS = 10_000;
+const PRESENCE_MANUAL_COOLDOWN_MS = 5_000;
+const PRESENCE_AUTO_INTERVAL_MS = 60_000;
 
 function DesktopApp(): JSX.Element {
   const [state, dispatch] = useReducer(
@@ -220,6 +222,35 @@ function DesktopApp(): JSX.Element {
               dispatch({ type: "CORE_EVENT", event });
               if (event.type === "started") {
                 void sendCommand({ type: "list_known_peers" }).catch(() => {});
+                void sendCommand({ type: "get_preferences" }).catch(() => {});
+                void sendCommand({ type: "list_recent_conversations", limit: 50 }).catch(() => {});
+                void sendCommand({
+                  type: "list_received_files",
+                  category: "all",
+                  source: "all",
+                  sort: "time_desc",
+                  limit: 50,
+                }).catch(() => {});
+                if (stateRef.current.preferences.presence_auto_refresh) {
+                  dispatch({ type: "MARK_PRESENCE_REFRESH_TRIGGERED", atMs: Date.now() });
+                  void sendCommand({ type: "refresh_presence" }).catch(() => {});
+                }
+              }
+              if (event.type === "transfer_finished" || event.type === "web_portal_upload_completed") {
+                void sendCommand({ type: "list_recent_conversations", limit: 50 }).catch(() => {});
+                const f = stateRef.current.receivedFilesFilter;
+                void sendCommand({
+                  type: "list_received_files",
+                  query: f.query.length > 0 ? f.query : undefined,
+                  category: f.category,
+                  source: f.source,
+                  peer_id: f.source === "peer" && f.peerId !== null ? f.peerId : undefined,
+                  sort: f.sort,
+                  limit: 50,
+                }).catch(() => {});
+              }
+              if (event.type === "chat_received") {
+                void sendCommand({ type: "list_recent_conversations", limit: 50 }).catch(() => {});
               }
               if (
                 event.type === "peer_connection_changed" &&
@@ -259,6 +290,15 @@ function DesktopApp(): JSX.Element {
           unlisteners.push(unsubCore);
 
           void sendCommand({ type: "list_known_peers" }).catch(() => {});
+          void sendCommand({ type: "get_preferences" }).catch(() => {});
+          void sendCommand({ type: "list_recent_conversations", limit: 50 }).catch(() => {});
+          void sendCommand({
+            type: "list_received_files",
+            category: "all",
+            source: "all",
+            sort: "time_desc",
+            limit: 50,
+          }).catch(() => {});
 
           const unsubDrop = await subscribeNativeFileDrop((paths) => {
             const cur = stateRef.current;
@@ -309,6 +349,33 @@ function DesktopApp(): JSX.Element {
     }, 500);
     return () => window.clearInterval(id);
   }, []);
+
+  // B14 foreground 60s automatic presence polling (pauses when hidden/blurred; catches up on focus).
+  useEffect(() => {
+    if (state.isPreview || !state.preferences.presence_auto_refresh) {
+      return;
+    }
+    const maybeAutoRefresh = (): void => {
+      if (document.hidden || !document.hasFocus()) {
+        return;
+      }
+      const now = Date.now();
+      const last = stateRef.current.lastPresenceRefreshAtMs;
+      if (last === null || now - last >= PRESENCE_AUTO_INTERVAL_MS) {
+        dispatch({ type: "MARK_PRESENCE_REFRESH_TRIGGERED", atMs: now });
+        void sendCommand({ type: "refresh_presence" }).catch(() => {});
+      }
+    };
+    const intervalId = window.setInterval(maybeAutoRefresh, PRESENCE_AUTO_INTERVAL_MS);
+    const onFocusOrVis = (): void => maybeAutoRefresh();
+    window.addEventListener("focus", onFocusOrVis);
+    document.addEventListener("visibilitychange", onFocusOrVis);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", onFocusOrVis);
+      document.removeEventListener("visibilitychange", onFocusOrVis);
+    };
+  }, [state.isPreview, state.preferences.presence_auto_refresh]);
 
   // Prevent WebKitGTK default navigation when dragging files onto the window.
   useEffect(() => {
@@ -547,30 +614,111 @@ function DesktopApp(): JSX.Element {
     }
   }, []);
 
+  const refreshPresence = useCallback(async (): Promise<void> => {
+    const now = Date.now();
+    const last = stateRef.current.lastPresenceRefreshAtMs;
+    if (last !== null && now - last < PRESENCE_MANUAL_COOLDOWN_MS) {
+      return;
+    }
+    dispatch({ type: "MARK_PRESENCE_REFRESH_TRIGGERED", atMs: now });
+    await runCommand({ type: "refresh_presence" }, "正在刷新在线状态");
+  }, [runCommand]);
+
+  const loadPeerTimeline = useCallback(
+    async (peerId: string, opts?: { readonly append?: boolean }): Promise<void> => {
+      const append = opts?.append === true;
+      const cursor = stateRef.current.peerTimelineCursorByPeer[peerId];
+      if (append && (cursor === undefined || !cursor.hasMore || cursor.loading)) {
+        return;
+      }
+      dispatch({ type: "SET_PEER_TIMELINE_LOADING", peerId, loading: true });
+      const ok = await runCommand({
+        type: "load_peer_timeline",
+        peer_id: peerId,
+        before_ms: append ? cursor?.nextBeforeMs ?? undefined : undefined,
+        before_kind: append ? cursor?.nextBeforeKind ?? undefined : undefined,
+        before_id: append ? cursor?.nextBeforeId ?? undefined : undefined,
+        limit: 50,
+      });
+      if (!ok) {
+        dispatch({ type: "SET_PEER_TIMELINE_LOADING", peerId, loading: false });
+      }
+    },
+    [runCommand],
+  );
+
+  const loadReceivedFiles = useCallback(
+    async (opts?: {
+      readonly append?: boolean;
+      readonly override?: Partial<ReceivedFilesFilter>;
+    }): Promise<void> => {
+      const append = opts?.append === true;
+      const nextFilter: ReceivedFilesFilter = {
+        ...stateRef.current.receivedFilesFilter,
+        ...opts?.override,
+      };
+      if (opts?.override !== undefined) {
+        dispatch({ type: "SET_RECEIVED_FILES_FILTER", patch: opts.override });
+      } else {
+        dispatch({ type: "SET_RECEIVED_FILES_LOADING", loading: true, append });
+      }
+      const nextCursor = stateRef.current.receivedFilesNextCursor;
+      const ok = await runCommand({
+        type: "list_received_files",
+        query: nextFilter.query.length > 0 ? nextFilter.query : undefined,
+        category: nextFilter.category,
+        source: nextFilter.source,
+        peer_id:
+          nextFilter.source === "peer" && nextFilter.peerId !== null
+            ? nextFilter.peerId
+            : undefined,
+        sort: nextFilter.sort,
+        before_sort_key: append ? nextCursor.sortKey ?? undefined : undefined,
+        before_item_id: append ? nextCursor.itemId ?? undefined : undefined,
+        limit: 50,
+      });
+      if (!ok) {
+        dispatch({ type: "SET_RECEIVED_FILES_LOADING", loading: false, append: false });
+      }
+    },
+    [runCommand],
+  );
+
+  const setPreference = useCallback(
+    async (key: PreferenceKey, value: unknown, okToast?: string): Promise<boolean> => {
+      return runCommand({ type: "set_preference", key, value }, okToast);
+    },
+    [runCommand],
+  );
+
   const openReceiveDirAction = useCallback(async (): Promise<void> => {
-    const ok = await openReceiveDir();
-    if (!ok) {
+    const res = await openReceiveDir();
+    if (!res.ok) {
+      const msg = state.isPreview
+        ? "当前为只读预览模式，未连接本地桌面服务"
+        : formatErrorCopy(res.error.code);
       dispatch({
         type: "PUSH_TOAST",
         id: "open-dir-unavailable",
-        message: state.isPreview
-          ? "当前为只读预览模式，未连接本地桌面服务"
-          : "暂时无法打开下载目录，请复制路径后在文件管理器中打开",
+        message: msg,
         tone: "warning",
       });
     }
   }, [state.isPreview]);
 
   const revealSavedItemAction = useCallback(
-    async (finalPath: string): Promise<void> => {
-      const ok = await revealSavedItem(finalPath);
-      if (!ok) {
+    async (sessionId: string, itemIndex: number): Promise<void> => {
+      const res = await revealSavedItem(sessionId, itemIndex);
+      if (!res.ok) {
+        const msg = state.isPreview
+          ? "当前为只读预览模式，未连接本地桌面服务"
+          : res.error.code === "UnsafePath"
+            ? "文件已移动或删除，无法在目录中定位"
+            : formatErrorCopy(res.error.code);
         dispatch({
           type: "PUSH_TOAST",
           id: "reveal-file-unavailable",
-          message: state.isPreview
-            ? "当前为只读预览模式，未连接本地桌面服务"
-            : "暂时无法定位文件，请复制路径后在文件管理器中打开",
+          message: msg,
           tone: "warning",
         });
       }
@@ -579,9 +727,9 @@ function DesktopApp(): JSX.Element {
   );
 
   const setPortalRunning = useCallback(
-    async (running: boolean): Promise<boolean> => {
+    async (running: boolean, port?: number): Promise<boolean> => {
       try {
-        await sendPortalLifecycleCommand(running);
+        await sendPortalLifecycleCommand(running, port);
         const snap = await getPortalSnapshot();
         dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot: snap });
         dispatch({
@@ -591,15 +739,19 @@ function DesktopApp(): JSX.Element {
           tone: "success",
         });
         return true;
-      } catch {
+      } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : "";
+        const msg = state.isPreview
+          ? "当前为浏览器只读预览，未连接本地服务"
+          : rawMsg.includes("web_portal_disabled_by_env")
+            ? "当前启动环境已禁用手机传文件功能"
+            : running
+              ? "端口被占用或无法监听，请更换端口后重试"
+              : "关闭手机传文件失败，请在桌面端稍后重试";
         dispatch({
           type: "PUSH_TOAST",
           id: "portal-toggle-err",
-          message: state.isPreview
-            ? "当前为浏览器只读预览，未连接本地服务"
-            : running
-              ? "开启手机传文件失败，请在桌面端稍后重试"
-              : "关闭手机传文件失败，请在桌面端稍后重试",
+          message: msg,
           tone: "warning",
         });
         return false;
@@ -622,6 +774,10 @@ function DesktopApp(): JSX.Element {
     sendChatWithOnDemandProbe,
     stageOrSendFilesToPeer,
     rescanPeers,
+    refreshPresence,
+    loadPeerTimeline,
+    loadReceivedFiles,
+    setPreference,
     dispatch,
   };
 
@@ -733,6 +889,15 @@ function DesktopApp(): JSX.Element {
             >
               备份并重建配对记录
             </button>
+          </div>
+        )}
+
+        {state.historyDegradedNotice !== null && state.activeView !== "files" && (
+          <div className="gy-banner gy-banner-warning" role="status">
+            <span className="gy-banner-content">
+              <Icon name="alert" size={16} />
+              <span>{state.historyDegradedNotice.message}</span>
+            </span>
           </div>
         )}
 

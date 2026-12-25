@@ -31,8 +31,8 @@ use gridyard_storage::{
 };
 use serde_json::{Value, json};
 
-/// `03` §3.4 表序的 13 个封闭键名。
-const FROZEN_KEYS: [&str; 13] = [
+/// `03` §3.4 表序的 14 个封闭键名。
+const FROZEN_KEYS: [&str; 14] = [
     "receive_dir",
     "resume_quota_bytes",
     "resume_ttl_hours",
@@ -46,6 +46,7 @@ const FROZEN_KEYS: [&str; 13] = [
     "web_portal_enabled",
     "web_portal_port",
     "listen_port",
+    "presence_auto_refresh",
 ];
 
 /// 其中可导出的 6 个键。
@@ -104,6 +105,7 @@ fn sample(key: PreferenceKey) -> PreferenceValue {
         PreferenceKey::WebPortalEnabled => PreferenceValue::WebPortalEnabled(true),
         PreferenceKey::WebPortalPort => PreferenceValue::WebPortalPort(9443),
         PreferenceKey::ListenPort => PreferenceValue::ListenPort(35200),
+        PreferenceKey::PresenceAutoRefresh => PreferenceValue::PresenceAutoRefresh(true),
     }
 }
 
@@ -148,7 +150,7 @@ fn collect_keys(value: &Value, out: &mut Vec<String>) {
 #[tokio::test]
 async fn twelve_keys_form_a_closed_set_that_round_trips_and_persists() {
     // 键名、顺序与可导出标记逐项等于冻结规格
-    assert_eq!(PreferenceKey::ALL.len(), 13);
+    assert_eq!(PreferenceKey::ALL.len(), 14);
     let names: Vec<&str> = PreferenceKey::ALL.iter().map(|key| key.as_str()).collect();
     assert_eq!(names, FROZEN_KEYS);
     for (index, key) in PreferenceKey::ALL.into_iter().enumerate() {
@@ -249,7 +251,7 @@ async fn twelve_keys_form_a_closed_set_that_round_trips_and_persists() {
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM app_preferences", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(count, 13);
+        assert_eq!(count, 14);
         // 模拟未来版本写入的未知键
         connection
             .execute(
