@@ -1,6 +1,6 @@
 # 多平台切机交接单（2026-12-25）
 
-- **基准主线**：`main`（已合入 `T-016`，`6002382`）
+- **基准主线**：`main`（已合入 `T-022` Wave 2 @ `36d9f70` / `ae387bc`，`T-023` 跨平台硬化与全链路收敛待验收合入）
 - **新 Agent 启动入口**：读完 `AGENTS.md` → `docs/STATUS.md` → 本文件与活跃任务卡 [T-017-cross-platform-bringup-and-ui-polish.md](../tasks/active/T-017-cross-platform-bringup-and-ui-polish.md)，即可按当前所在 OS 直接接手，**无需再复制长提示词**。
 
 ---
@@ -19,11 +19,11 @@
 
 ## 2. 已就绪且通过 Linux 实测的基线（切机无需重做）
 
-- **根核心 7 crate**（`edition 2024`、`rust-version 1.100`，零 GUI / 零 `MPL-2.0`）：`T-015` 实测 `571/571` 去重全过；`T-016` 复核 `fs-atomic` + `net` + `desktop-tauri` 共 35 组 `172/172` 全过、零警告。
-- **共享前端 + 内嵌门户**（`apps/web-ui`）：`typecheck.mjs` + `build.mjs --check-portal` + `node --test` `41/41` 全过；`scripts/render_brand_icons.py --check` 7/7 图标（含 `icon.ico` 6 帧、`icon.icns` 6 chunk）全 `0o644` `Pass`；`scripts/generate_sbom.py --self-test` 6/6 `Pass`（已兼容 `license-checker-rseidelsohn`）。
-- **Linux 试点发行物**：`scripts/package_linux.sh` 零警告产出 `gridyard-desktop_0.1.0_amd64.deb`（`6,977,934 B`，SHA-256 `1236ce5ab41d668a116354e9f820d5077ad37848c664a9355b7b7e9d0fac16f8`，`ldd 127/0`，含 4 图标与 4 合规文档）及统一 `sbom.json`（`d5e65c5ed103baaa2e3e32d22799339509a94e6bbdce4b02380ac3b1d9857191`）。
-- **已提前修复的跨平台隐患（`T-016`）**：`plan.rs` Windows `CON`/symlink 测试拆分、`macos.rs` `BASE-005`（`ENOTSUP`/`EOPNOTSUPP` 回退顺序）、`desktop-tauri/Cargo.toml` 显式 `tokio/io-util`、`typecheck.mjs` 跨平台探测、`generate_sbom.py` 命令名兼容、`package_windows.ps1` `exit 0` 提前中止与 PS 5.1 UTF-8 BOM 问题。
-- **CI / Release 工作流**：`.github/workflows/ci.yml`（`ubuntu-24.04` / `windows-latest` / `macos-latest`）与 `.github/workflows/release.yml`（手动或 `v*` 标签生成 Draft Release）。
+- **根核心 7 crate**（`edition 2024`、`rust-version 1.100`，零 GUI / 零 `MPL-2.0`）：Wave 1 + Wave 2（B1–B18）全绿、`t022_wave2` 与 `t023_full_journey` 全过、零警告、单一 `zbus v5.19.0`；`T-023` 已静态修复 Windows `single_instance.rs` `cancel_tx`、`tray.rs` / `host.rs` `#[cfg]`、`ipc.rs` `\\?\` 路径简化与 `wave2.rs` Windows 路径防逃逸边界。
+- **共享前端 + 内嵌门户**（`apps/web-ui`）：`typecheck.mjs` + `build.mjs --check-portal` + `node --test` `75/75` 全过，全仓 G1–G14 = `0`；5 入口 IA 全部视图 `≤ 600` 行；`scripts/render_brand_icons.py --check` 7/7 图标（含 `icon.ico` 6 帧、`icon.icns` 6 chunk）全 `0o644` `Pass`；`scripts/generate_sbom.py --self-test` 6/6 `Pass`。
+- **Linux 试点发行物**：`T-023` 复打产出 `gridyard-server`（`4,418,392 B`，SHA-256 `1468db2d4e17…`）与 `gridyard-desktop_0.1.0_amd64.deb`（`8,582,140 B`，SHA-256 `0454eb6ee74e…`，`ldd 127/0`，SBOM `65f8a6cd7450…`，冒烟全 `Pass`），详见 [T-023 交接单](T-023-crossplatform-audit-ci-polish-and-docs-handoff.md)。
+- **已提前修复的跨平台隐患（`T-016` + `T-023`）**：`plan.rs` Windows `CON`/symlink 测试拆分、`macos.rs` `BASE-005`（`ENOTSUP`/`EOPNOTSUPP` 回退顺序）、`desktop-tauri/Cargo.toml` 显式 `tokio/io-util`、`typecheck.mjs` 跨平台探测、`generate_sbom.py` 命令名兼容、`package_windows.ps1` `exit 0` / PowerShell 通配符与 `CARGO_NET_OFFLINE=false`、`single_instance.rs` Windows `cancel_tx`、`ipc.rs` `open_receive_dir` `\\?\` 简化、`wave2.rs` Windows 路径校验与 `t022_wave2.rs` `#[cfg(unix)]` 测试门控。
+- **CI / Release 工作流**：`.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 已显式注入 `CARGO_NET_OFFLINE: "false"`、单一 `zbus 5.x` 断言、零 GUI 断言与统一 SBOM 门禁。
 - **`P0-SETUP` 6 份基线 SHA-256**：全部未变（`MISMATCHES={}`）。
 
 ---
@@ -34,6 +34,7 @@
 ```powershell
 git fetch origin
 git checkout platform/windows
+git merge main   # 必须先合并最新 main 以获取 Wave 1+2 与 T-023 跨平台修复
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass; .\scripts\setup_windows.ps1 -InstallTools
 ```
 - 先读根目录 `WINDOWS-START-HERE.md`；跑完检查 `target\dist\windows\windows-verify-report.txt`。
@@ -44,6 +45,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass; .\scripts\setup_wind
 ```bash
 git fetch origin
 git checkout platform/macos
+git merge main   # 必须先合并最新 main 以获取 Wave 1+2 与 T-023 跨平台修复
 bash ./scripts/setup_macos.sh --install-tools
 ```
 - 先读根目录 `MACOS-START-HERE.md`；跑完检查 `target/dist/macos/macos-verify-report.txt`。
@@ -55,14 +57,9 @@ bash ./scripts/setup_macos.sh --install-tools
 
 ---
 
-## 4. UI 深化专项交接（用户明确反馈“当前 UI 还有很大进步空间”）
+## 4. UI 深化专项交接（已完成并合入 `main`）
 
-已基于 `apps/web-ui/desktop/` 实码审阅沉淀可执行清单：[docs/design/04-ui-polish-backlog.md](../design/04-ui-polish-backlog.md)。核心改进方向：
-
-1. **去工程化与渐进式披露**：把 `PeersView` 直露的 `pairing_id`/`ticket_id`/`expires_at_ms`/`mac_hex` 与手动 IP 表单收进折叠高级面板，主屏改为简洁设备磁贴/雷达区；把工程术语改写为自然中文（保留全部安全诚实红线）。
-2. **明确主次焦点与视觉呼吸感**：`TransfersView` 做大拖拽主画布、`PortalView` 做大号 PIN + URL + 离线 SVG 二维码主卡；减少“全宽卡片墙”平铺与多余副标题。
-3. **拆解大文件与细节对齐**：将 `views.tsx`（1,939 行）按 6 视图拆分；移除 `components.tsx:180` 会撑宽等宽单元格的 `" [≠]"` 字符串拼接；结合官方 `gridyard-{dark,light}.svg` 补空状态几何插图；闭环 `T-015` 记录的 HTTP 弹窗 URL `hasHttpsUrlWithPort` 提示。
-4. **三端真实截图评审**：Linux（`solid`）、Windows WebView2（`balanced`）、macOS WKWebView（`glass`）与手机门户 `390×844` 各自在浅/深色下截图并由独立视觉评审代理收敛至 `0 BLOCKING`。
+原 [docs/design/04-ui-polish-backlog.md](../design/04-ui-polish-backlog.md) 规划的体验重塑与门户清零已通过 `T-017`–`T-022`（5 入口 IA、物理 IP 置顶、离线二维码、`G1–G14 = 0`）与 `T-023`（4 项非阻断视觉 MINOR 收口）在 Linux 上完成。切到 Windows（`balanced`）/ macOS（`glass`）实机后，只需按 [DESLOP_REVIEW.md](../design/DESLOP_REVIEW.md) 补充原生 WebView2 / WKWebView 截图目视复核。
 
 ---
 

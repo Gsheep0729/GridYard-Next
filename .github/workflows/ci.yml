@@ -17,6 +17,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
+  CARGO_NET_OFFLINE: "false"
 
 jobs:
   core-and-desktop:
@@ -83,6 +84,11 @@ jobs:
           node scripts/build.mjs --check-portal
           node --test tests/*.test.mjs ../../crates/gridyard-web-portal/tests/panel_fingerprint.test.mjs
 
+      - name: Unified SBOM and license gate
+        shell: bash
+        run: |
+          python3 -I scripts/generate_sbom.py --online --output target/ci-sbom.json --check-licenses
+
       - name: Root core workspace fmt, clippy, test, and license gate
         shell: bash
         run: |
@@ -93,6 +99,7 @@ jobs:
           cargo clippy -p gridyard-web-portal --features test-util --all-targets -- -D warnings
           cargo test --workspace
           cargo deny --locked check licenses
+          ! cargo tree -e normal | grep -Eq '\b(tauri|wry|tao|webkit2gtk)\b'
 
       - name: Desktop Tauri shell fmt, clippy, test, and license gate
         shell: bash
@@ -102,3 +109,15 @@ jobs:
           cargo clippy --all-targets -- -D warnings
           cargo test
           cargo deny --locked check licenses
+
+      - name: Verify single zbus 5.x on Linux desktop shell
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: apps/desktop-tauri/src-tauri
+        run: |
+          ZBUS_TREE="$(cargo tree --locked -i zbus)"
+          echo "${ZBUS_TREE}"
+          ZBUS_VERSIONS="$(printf '%s\n' "${ZBUS_TREE}" | grep -Eo '^zbus v[0-9]+\.[0-9]+\.[0-9]+' | sort -u)"
+          echo "Unique zbus versions: ${ZBUS_VERSIONS}"
+          test "$(printf '%s\n' "${ZBUS_VERSIONS}" | grep -c '^zbus v5\.')" -eq 1
+          ! printf '%s\n' "${ZBUS_VERSIONS}" | grep -Eq '^zbus v([^5]|5[0-9])'

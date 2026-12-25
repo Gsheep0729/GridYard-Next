@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! 系统托盘接线（`StatusNotifierWatcher` / `libappindicator`），无扩展时优雅降级。
 
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 use tauri::{

@@ -263,7 +263,7 @@ export function FilesView({
         <section className="gy-files-panel" aria-label="已保存文件列表">
           <div className="gy-files-filter-zone">
             <div className="gy-files-filter-top">
-              <div className="gy-row gy-input-grow">
+              <div className="gy-files-search-group">
                 <div className="gy-files-search-wrap">
                   <span className="gy-files-search-icon">
                     <Icon name="search" size={15} />
@@ -289,7 +289,7 @@ export function FilesView({
                 </div>
                 <button
                   type="button"
-                  className="gy-btn gy-btn-sm"
+                  className="gy-btn gy-files-search-btn"
                   onClick={() => applyFilter({ query: searchDraft.trim() })}
                 >
                   搜索

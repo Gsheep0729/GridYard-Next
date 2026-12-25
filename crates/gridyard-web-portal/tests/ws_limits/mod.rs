@@ -204,7 +204,7 @@ async fn upload_small(
     content: &[u8],
 ) -> TestResult<HttpReply> {
     let host = address(port);
-    let mut headers = vec![
+    let headers = vec![
         format!("Host: {host}"),
         format!("Origin: https://{host}"),
         "Sec-Fetch-Site: same-origin".to_owned(),
@@ -213,7 +213,6 @@ async fn upload_small(
         "Content-Type: application/octet-stream".to_owned(),
         format!("X-GridYard-File-Name: {file_name}"),
     ];
-    headers.push(format!("Content-Length: {}", content.len()));
     raw_request(
         port,
         Some(cert),
@@ -510,6 +509,17 @@ async fn ws_limits_full_flow_redacts_logs_and_error_responses() -> TestResult {
         let upload_body: Value = serde_json::from_str(&upload.body)?;
         assert_eq!(upload_body["bytes"], content.len().to_string());
         assert_eq!(upload_body["file"], "ws-small.txt");
+
+        // Drain queued upload events deterministically before revoking so the WS task is idle.
+        let mut saw_completed = false;
+        for _ in 0..8 {
+            let ev = next_ws_json(&mut socket).await?;
+            if ev["type"] == "upload_completed" {
+                saw_completed = true;
+                break;
+            }
+        }
+        assert!(saw_completed, "expected upload_completed WS event");
 
         let revoked = handle.revoke_all_sessions().await?;
         assert_eq!(revoked, 2);

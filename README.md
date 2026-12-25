@@ -20,7 +20,7 @@
 
 ---
 
-> **当前状态（2026-12-25）**：Linux 试点版核心与压测已完成，可一键生成 `.deb` 与独立 `gridyard-server`；外部实机与校园实网门禁（`P0-A`、`P0-B1` 余项、`P0-B2` Windows、`P0-B4` iOS Safari）以及 `Phase 2` 特性仍按诚实五态追踪，详见 [docs/STATUS.md](docs/STATUS.md)。
+> **当前状态（2026-12-25）**：Wave 1 + Wave 2（B1–B18、5 入口 IA、门户清零、系统通知与定位目录）及 `T-023` 跨平台可移植性硬化均已合入或收敛中，可一键生成 `.deb`（单一 `zbus v5.19.0`）与独立 `gridyard-server`；外部实机与校园实网门禁（`P0-A`、`P0-B1` 余项、`P0-B2` Windows、`P0-B4` iOS Safari）以及 `Phase 2` 特性仍按诚实五态追踪，详见 [docs/STATUS.md](docs/STATUS.md)。
 
 ## 架构概览
 
@@ -53,6 +53,7 @@
 - **无覆盖原子落盘与可续传流水线**：`1 MiB` 块（`4096` 对齐）、两级 `blake3` 树状哈希、同 `session_id` 高代次断点续传（检测同大小同 `mtime_ns` 篡改即拒）、三端内核原语无覆盖发布（默认 fail-closed，兼容模式需显式开启并记意图日志）。
 - **低内存免安装 Web 门户（`DEC-019`）**：默认本地自签 HTTPS（持久化私钥）+ 分级指纹展示（16+16 hex 已核验 / 未核验诚实标注，同时展示完整 64-hex）+ 一次性 6 位 PIN（错 5 次锁 60 s）+ `256-bit` Token；HTTP 兼容档默认关闭、须红字二次确认且限 10 分钟自动关闭。3 GiB 流式上传实测进程 RSS 增长仅 `+0.80 MiB`。
 - **中继路径聊天约束（`DEC-016`）**：在线聊天仅限直连路径，经中继时由**端点侧**拒绝并提示 `ChatRelayForbidden`（服务端仅见密文不检查帧类型）。
+- **Wave 1 + Wave 2 桌面与门户体验（`DEC-024`–`027`）**：5 入口左侧图标导航轨（`会话 / 群发与队列 / 文件管理 / 手机传文件 / 设置`）；自动发现与重扫（B1）、只输 IP 询问（B2）、常用设备持久化与 `GY1-` 离线连接名片（B3/B5/B10）、稳定监听端口（B13）、在线存在性轻刷新（B14）；历史分页/最近会话/未读水位（B4）、门户按需启停与偏好持久化（B7）、会话级临时中继宿主授权与 `GYR1-` 整串邀请（B9）、14 键封闭偏好（B11）、系统通知隐私脱敏（B15）、只定位不执行的文件管理器打开与接收目录打开（B16）、已收文件多维索引与仅删记录不删硬盘文件（B18）。前端门禁全仓 G1–G14 = `0`，测试 **`75/75`** 通过；Linux 桌面壳单一 `zbus v5.19.0`。
 
 ## 连通层级实现现状矩阵
 
@@ -76,7 +77,7 @@ cargo test --workspace                                   # 根核心 7 crate（�
 ./scripts/package_linux.sh                               # 生成统一 SBOM 与 Linux .deb（需预置 tsc 7.0.2）
 ```
 
-> 说明：`apps/web-ui/package.json` 当前未内置 `typescript`，`scripts/typecheck.mjs` 会依次探测 `TSC_BIN`、预置 `target/phase0/tool-installs/typescript`、`apps/web-ui/node_modules/.bin/tsc` 与 `PATH` 中的 `tsc`；三端打包脚本与 GitHub Actions 矩阵详见 [docs/guides/build-and-packaging.md](docs/guides/build-and-packaging.md)。Windows / macOS 实机切换分支分别为 `platform/windows` 与 `platform/macos`。
+> 说明：`apps/web-ui/package.json` 当前未内置 `typescript`，`scripts/typecheck.mjs` 会依次探测 `TSC_BIN`、预置 `target/phase0/tool-installs/typescript`、`apps/web-ui/node_modules/.bin/tsc` 与 `PATH` 中的 `tsc`；三端打包脚本与 GitHub Actions 矩阵详见 [docs/guides/build-and-packaging.md](docs/guides/build-and-packaging.md)。切换至 `platform/windows` 或 `platform/macos` 后，请先执行 `git merge main` 同步最新 Wave 1+2 与 `T-023` 跨平台修复。
 
 ## 仓库目录结构
 
@@ -110,7 +111,7 @@ GridYard-Next/
 └── docs/
     ├── guides/                      # 开发者上手、构建打包与服务端部署实战指南
     ├── design/                      # 统一视觉 Token、动效规范与官方品牌 SVG
-    ├── specs/                       # 冻结 Batch 2 协议与安全规格（v1.1）
+    ├── specs/                       # 冻结 Batch 2 协议与安全规格（v1.3；02 保持 v1.1）
     ├── adr/                         # 架构总方案 ADR-001
     ├── decisions/                   # 需求基线、技术选型演进与决策登记总表
     ├── phase0/                      # Phase 0 验证清单与现场实机工具包 field-kit
@@ -126,9 +127,9 @@ GridYard-Next/
 | 构建、SBOM 与跨平台打包 | [docs/guides/build-and-packaging.md](docs/guides/build-and-packaging.md) |
 | `gridyard-server` 无头部署 | [docs/guides/server-deployment.md](docs/guides/server-deployment.md) |
 | 仓库实时状态仪表盘 | [docs/STATUS.md](docs/STATUS.md) |
-| 决策登记总表（`DEC-001`–`023`） | [docs/decisions/DECISION-REGISTER.md](docs/decisions/DECISION-REGISTER.md) |
+| 决策登记总表（`DEC-001`–`027`） | [docs/decisions/DECISION-REGISTER.md](docs/decisions/DECISION-REGISTER.md) |
 | 架构总方案（`ADR-001`） | [docs/adr/ADR-001-architecture.md](docs/adr/ADR-001-architecture.md) |
-| 冻结规格索引（`v1.1`） | [docs/specs/README.md](docs/specs/README.md) |
+| 冻结规格索引（`v1.3`，`02` 为 `v1.1`） | [docs/specs/README.md](docs/specs/README.md) |
 | 视觉与动效设计规范 | [docs/design/README.md](docs/design/README.md) |
 | 现场实机验证工具包 | [docs/phase0/field-kit/README.md](docs/phase0/field-kit/README.md) |
 | 独立黑盒验收边界 | [tests/e2e-oracle/README.md](tests/e2e-oracle/README.md) |

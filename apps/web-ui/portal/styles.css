@@ -303,7 +303,7 @@ code {
   border-radius: var(--gy-btn-radius);
   background: var(--gy-bg-elevated);
   color: var(--gy-accent-text);
-  border: 1px solid var(--gy-border-strong);
+  border: 1px solid var(--gy-status-unknown-border);
   font-size: var(--gy-text-sm);
   font-weight: var(--gy-weight-semibold);
   text-decoration: none;
@@ -314,6 +314,7 @@ code {
 
 .gy-link-btn:hover {
   background: var(--gy-surface-muted);
+  border-color: var(--gy-border-strong);
 }
 
 .gy-link-btn:active {
@@ -328,6 +329,11 @@ code {
   background: var(--gy-status-danger-soft);
   color: var(--gy-status-danger-text);
   font-size: var(--gy-text-sm);
+}
+
+.bar button {
+  min-height: var(--gy-touch-min);
+  padding: var(--gy-space-2) var(--gy-space-3);
 }
 
 /* ===== Guide & Notes ===== */
@@ -459,10 +465,14 @@ code {
   font-size: var(--gy-text-md);
   color: var(--gy-input-fg);
   background: var(--gy-input-bg);
-  border: 1px solid var(--gy-input-border);
+  border: 1px solid var(--gy-status-unknown-border);
   border-radius: var(--gy-input-radius);
   transition: background-color var(--gy-dur-fast) var(--gy-ease-standard),
     opacity var(--gy-dur-fast) var(--gy-ease-standard);
+}
+
+.gy-input:hover:not(:disabled) {
+  border-color: var(--gy-border-strong);
 }
 
 .gy-input::placeholder {
@@ -477,6 +487,7 @@ code {
 .gy-input:disabled {
   background: var(--gy-input-disabled-bg);
   color: var(--gy-input-disabled-fg);
+  border-color: var(--gy-border-subtle);
   cursor: not-allowed;
   opacity: 0.72;
 }
@@ -501,10 +512,14 @@ code {
   font-weight: var(--gy-weight-semibold);
   color: var(--gy-input-fg);
   background: var(--gy-pin-cell-bg);
-  border: 1px solid var(--gy-pin-cell-border);
+  border: 1px solid var(--gy-status-unknown-border);
   border-radius: var(--gy-pin-cell-radius);
   transition: background-color var(--gy-dur-fast) var(--gy-ease-standard),
     opacity var(--gy-dur-fast) var(--gy-ease-standard);
+}
+
+.gy-pin-cell:hover:not(:disabled) {
+  border-color: var(--gy-border-strong);
 }
 
 .gy-pin-cell:focus-visible {
@@ -515,6 +530,7 @@ code {
 .gy-pin-cell:disabled {
   background: var(--gy-input-disabled-bg);
   color: var(--gy-input-disabled-fg);
+  border-color: var(--gy-border-subtle);
   cursor: not-allowed;
   opacity: 0.7;
 }
@@ -574,6 +590,7 @@ code {
 }
 
 .gy-btn-compact {
+  min-height: var(--gy-touch-min);
   padding: var(--gy-space-2) var(--gy-space-3);
   font-size: var(--gy-text-sm);
 }
@@ -605,11 +622,12 @@ code {
 .gy-btn-secondary {
   background: var(--gy-btn-secondary-bg);
   color: var(--gy-btn-secondary-fg);
-  border-color: var(--gy-btn-secondary-border);
+  border-color: var(--gy-status-unknown-border);
 }
 
 .gy-btn-secondary:hover:not(:disabled) {
   background: var(--gy-surface-muted);
+  border-color: var(--gy-border-strong);
 }
 
 .gy-btn-secondary:active:not(:disabled) {
@@ -619,11 +637,12 @@ code {
 .gy-btn-ghost {
   background: transparent;
   color: var(--gy-accent-text);
-  border-color: var(--gy-border-subtle);
+  border-color: var(--gy-status-unknown-border);
 }
 
 .gy-btn-ghost:hover:not(:disabled) {
   background: var(--gy-accent-primary-soft);
+  border-color: var(--gy-border-strong);
 }
 
 .gy-btn:focus-visible {
@@ -632,7 +651,10 @@ code {
 }
 
 .gy-btn:disabled {
-  opacity: 0.5;
+  background: var(--gy-surface-muted);
+  color: var(--gy-text-disabled);
+  border-color: var(--gy-border-subtle);
+  opacity: 1;
   cursor: not-allowed;
 }
 
@@ -678,7 +700,7 @@ code {
   min-height: 112px;
   padding: var(--gy-space-5) var(--gy-space-4);
   border-radius: var(--gy-radius-lg);
-  border: 1px dashed var(--gy-border-strong);
+  border: 1px dashed var(--gy-status-unknown-border);
   background: var(--gy-surface-muted);
   color: var(--gy-text-primary);
   text-align: center;
@@ -691,6 +713,7 @@ code {
 .gy-dropzone:hover,
 .gy-dropzone-active {
   background: var(--gy-accent-primary-soft);
+  border-color: var(--gy-border-strong);
 }
 
 .gy-dropzone:focus-within {

@@ -162,7 +162,7 @@ fn socket_path_for_connect(app_data_dir: &Path) -> Option<PathBuf> {
 pub struct ActivateListener {
     #[cfg(unix)]
     path: PathBuf,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     cancel_tx: watch::Sender<bool>,
     #[cfg(any(unix, windows))]
     task: Option<JoinHandle<()>>,
