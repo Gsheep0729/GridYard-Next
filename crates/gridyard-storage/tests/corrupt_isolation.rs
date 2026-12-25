@@ -18,7 +18,9 @@ use std::fs;
 use std::path::Path;
 
 use common::*;
-use gridyard_storage::{CorruptReason, HistoryStatus, StorageError, TrustState, TrustStatus};
+#[cfg(unix)]
+use gridyard_storage::StorageError;
+use gridyard_storage::{CorruptReason, HistoryStatus, TrustState, TrustStatus};
 
 const DB: &str = "gridyard.db";
 const WAL: &str = "gridyard.db-wal";

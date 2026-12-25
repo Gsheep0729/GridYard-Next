@@ -90,7 +90,19 @@ def resolve_license_checker(repo: Path, explicit: Path | None) -> Path:
         if not resolved.is_file():
             raise FileNotFoundError(f"license-checker not found at {resolved}")
         return resolved
-    for bin_name in ("license-checker", "license-checker-rseidelsohn"):
+    candidates = (
+        (
+            "license-checker.cmd",
+            "license-checker-rseidelsohn.cmd",
+            "license-checker.exe",
+            "license-checker-rseidelsohn.exe",
+            "license-checker",
+            "license-checker-rseidelsohn",
+        )
+        if os.name == "nt"
+        else ("license-checker", "license-checker-rseidelsohn")
+    )
+    for bin_name in candidates:
         on_path = shutil.which(bin_name)
         if on_path:
             return Path(on_path).resolve()
@@ -103,6 +115,16 @@ def resolve_license_checker(repo: Path, explicit: Path | None) -> Path:
     )
 
 
+def build_license_checker_cmd(
+    checker: Path, web_ui: Path, *, is_windows: bool | None = None
+) -> list[str]:
+    win = (os.name == "nt") if is_windows is None else is_windows
+    base = [str(checker), "--json", "--start", str(web_ui)]
+    if win and checker.suffix.lower() in (".cmd", ".bat"):
+        return ["cmd.exe", "/c", *base]
+    return base
+
+
 def run_cargo_metadata(manifest: Path, cargo_home: Path | None, offline: bool) -> dict[str, Any]:
     env = os.environ.copy()
     if cargo_home is not None:
@@ -110,7 +132,9 @@ def run_cargo_metadata(manifest: Path, cargo_home: Path | None, offline: bool) -
     cmd = ["cargo", "metadata", "--locked", "--format-version", "1", "--manifest-path", str(manifest)]
     if offline:
         cmd.insert(2, "--offline")
-    proc = subprocess.run(cmd, check=True, text=True, capture_output=True, env=env)
+    proc = subprocess.run(
+        cmd, check=True, text=True, encoding="utf-8", capture_output=True, env=env
+    )
     data = json.loads(proc.stdout)
     if not isinstance(data, dict) or not isinstance(data.get("packages"), list):
         raise ValueError(f"unexpected cargo metadata output for {manifest}")
@@ -327,9 +351,10 @@ def run_npm_licenses(
         env["npm_config_cache"] = tmp_cache
         env["npm_config_update_notifier"] = "false"
         proc = subprocess.run(
-            [str(checker), "--json", "--start", str(web_ui)],
+            build_license_checker_cmd(checker, web_ui),
             check=True,
             text=True,
+            encoding="utf-8",
             capture_output=True,
             env=env,
         )
@@ -476,6 +501,27 @@ class _SelfTest(unittest.TestCase):
             )
             self.assertEqual(doc["schemaVersion"], 1)
             self.assertEqual(len(doc["sources"]["coreLockSha256"]), 64)
+
+    def test_build_license_checker_cmd_windows_and_posix(self) -> None:
+        web_ui = Path("apps/web-ui")
+        cmd_win = build_license_checker_cmd(
+            Path("C:/tools/license-checker.cmd"), web_ui, is_windows=True
+        )
+        self.assertEqual(cmd_win[:2], ["cmd.exe", "/c"])
+        cmd_bat = build_license_checker_cmd(
+            Path("C:/tools/license-checker.BAT"), web_ui, is_windows=True
+        )
+        self.assertEqual(cmd_bat[:2], ["cmd.exe", "/c"])
+        cmd_exe = build_license_checker_cmd(
+            Path("C:/tools/license-checker.exe"), web_ui, is_windows=True
+        )
+        self.assertNotEqual(cmd_exe[0], "cmd.exe")
+        cmd_posix = build_license_checker_cmd(
+            Path("/usr/bin/license-checker"), web_ui, is_windows=False
+        )
+        self.assertEqual(
+            cmd_posix, ["/usr/bin/license-checker", "--json", "--start", str(web_ui)]
+        )
 
 
 def run_self_test() -> int:

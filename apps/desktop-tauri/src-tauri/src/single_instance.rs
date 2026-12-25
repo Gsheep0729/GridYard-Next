@@ -2,7 +2,9 @@
 //! 第二实例本地唤起通道（`0o700` 专属子目录 `ipc/activate.sock` + `0o600` socket，
 //! 配合 `CoreRuntime` 的 OS 单实例锁，并接入取消信号有界退出）。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(windows))]
+use std::path::PathBuf;
 #[cfg(any(unix, windows))]
 use std::time::Duration;
 

@@ -13,17 +13,22 @@
     reason = "集成测试代码"
 )]
 
+#[cfg(target_os = "linux")]
 mod common;
 
+#[cfg(target_os = "linux")]
 use std::sync::Arc;
 
+#[cfg(target_os = "linux")]
 use common::*;
+#[cfg(target_os = "linux")]
 use gridyard_storage::{
     HistoryStatus, STORAGE_QUEUE_CAPACITY, StorageError, TRUST_QUEUE_CAPACITY, TrustError,
     TrustState, TrustStatus, TrustVisualState,
 };
 
 /// 把 `index` 编成合法的 64 位小写 hex 对端标识。
+#[cfg(target_os = "linux")]
 fn peer_id(index: u32) -> String {
     format!("{index:064x}")
 }

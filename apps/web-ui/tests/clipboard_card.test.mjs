@@ -61,7 +61,18 @@ describe("clipboard GY1- connect card detection", () => {
     assert.equal(candidate.decoded.device_name, "室友笔记本");
     assert.equal(candidate.decoded.tcp_port, 49201);
     assert.deepEqual(candidate.decoded.addresses, ["192.168.10.25"]);
-    assert.equal(candidate.rawText, validOtherCard);
+    assert.equal("rawText" in candidate, false);
+  });
+
+  it("rejects oversized clipboard strings before trimming or decoding", () => {
+    const opts = { selfPeerId: SELF_PEER_ID, dismissedKeys: new Set() };
+    const padded = `${" ".repeat(clip.MAX_CLIPBOARD_CARD_CHARS + 1)}${validOtherCard}`;
+    assert.equal(padded.length > clip.MAX_CLIPBOARD_CARD_CHARS, true);
+    assert.equal(clip.detectClipboardConnectCard(padded, opts), null);
+    assert.equal(
+      clip.detectClipboardConnectCard("G".repeat(clip.MAX_CLIPBOARD_CARD_CHARS + 1), opts),
+      null,
+    );
   });
 
   it("skips self-peer connect card (including case-insensitive comparison)", () => {
@@ -121,5 +132,27 @@ describe("clipboard GY1- connect card detection", () => {
     const ok = await clip.readClipboardConnectCard(async () => validOtherCard, opts);
     assert.ok(ok !== null);
     assert.equal(ok.decoded.peer_id, OTHER_PEER_ID);
+
+    assert.deepEqual(await clip.probeClipboardConnectCard(undefined, opts), {
+      status: "unavailable",
+    });
+    assert.deepEqual(
+      await clip.probeClipboardConnectCard(async () => {
+        throw new Error("NotAllowedError");
+      }, opts),
+      { status: "unavailable" },
+    );
+    assert.deepEqual(await clip.probeClipboardConnectCard(async () => "", opts), {
+      status: "empty_or_other",
+    });
+    assert.deepEqual(await clip.probeClipboardConnectCard(async () => "plain text", opts), {
+      status: "empty_or_other",
+    });
+    const matched = await clip.probeClipboardConnectCard(async () => validOtherCard, opts);
+    assert.equal(matched.status, "match");
+    if (matched.status === "match") {
+      assert.equal(matched.candidate.decoded.peer_id, OTHER_PEER_ID);
+      assert.equal("rawText" in matched.candidate, false);
+    }
   });
 });

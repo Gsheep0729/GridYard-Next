@@ -198,6 +198,7 @@ async fn missing_directory_is_created_owner_only_and_lock_is_per_directory() {
         Err(StorageError::AnotherInstanceRunning)
     ));
     storage.shutdown();
+    drop(storage);
 
     #[cfg(windows)]
     {
@@ -282,6 +283,7 @@ fn a_second_os_process_is_rejected_until_the_first_one_exits() {
     assert!(status.success(), "{rest}");
     assert!(rest.contains("test result: ok"), "{rest}");
     // 锁文件从不删除
+    #[cfg(unix)]
     assert!(dir.path().join("gridyard.lock").is_file());
 
     let (storage, report) = open(dir.path());

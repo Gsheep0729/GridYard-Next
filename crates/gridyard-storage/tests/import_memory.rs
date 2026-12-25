@@ -12,11 +12,15 @@
     reason = "集成测试代码"
 )]
 
+#[cfg(target_os = "linux")]
 mod common;
 
+#[cfg(target_os = "linux")]
 use std::fs;
 
+#[cfg(target_os = "linux")]
 use common::TempDir;
+#[cfg(target_os = "linux")]
 use gridyard_storage::{BackupDocument, MAX_BACKUP_IMPORT_BYTES, StorageError, read_backup_file};
 
 /// Linux 进程 RSS 高水位（KiB）。

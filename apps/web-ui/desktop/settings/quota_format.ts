@@ -9,6 +9,7 @@ export const MIB_BYTES = 1_048_576n;
 export const GIB_BYTES = 1_073_741_824n;
 export const MAX_QUOTA_GIB = 1_048_576n; // 1 PiB cap
 export const MAX_QUOTA_MIB = MAX_QUOTA_GIB * 1024n;
+export const QUOTA_UNALIGNED_HINT = "原值非整倍数，保存后将按当前单位取整";
 const MAX_U64 = 18446744073709551615n;
 
 export interface QuotaInputValue {
@@ -38,6 +39,10 @@ export function bytesToQuotaInput(bytesStr: string): QuotaInputValue {
   const rounded = (n + MIB_BYTES / 2n) / MIB_BYTES;
   const clamped = rounded < 1n ? 1n : rounded;
   return { amount: clamped.toString(), unit: "MiB", exact: false };
+}
+
+export function isQuotaInputUnaligned(bytesStr: string): boolean {
+  return !bytesToQuotaInput(bytesStr).exact;
 }
 
 export function quotaInputToBytes(amountStr: string, unit: QuotaUnit): QuotaConvertResult {

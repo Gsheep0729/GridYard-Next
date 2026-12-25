@@ -26,7 +26,7 @@ import {
   subscribeEvents,
   subscribeNativeFileDrop,
 } from "./bridge.js";
-import { readClipboardConnectCard } from "./clipboard_card.js";
+import { probeClipboardConnectCard } from "./clipboard_card.js";
 import type { ClipboardCardCandidate } from "./clipboard_card.js";
 import {
   HttpCompatAlertDialog,
@@ -394,12 +394,17 @@ function DesktopApp(): JSX.Element {
         typeof navigator !== "undefined" && typeof navigator.clipboard?.readText === "function"
           ? () => navigator.clipboard.readText()
           : undefined;
-      void readClipboardConnectCard(readText, {
+      void probeClipboardConnectCard(readText, {
         selfPeerId: stateRef.current.deviceId,
         dismissedKeys: dismissedClipboardCardsRef.current,
-      }).then((candidate) => {
-        if (seq === clipboardSeqRef.current && candidate !== null) {
-          setClipboardCard(candidate);
+      }).then((result) => {
+        if (seq !== clipboardSeqRef.current) {
+          return;
+        }
+        if (result.status === "match") {
+          setClipboardCard(result.candidate);
+        } else if (result.status === "empty_or_other") {
+          setClipboardCard(null);
         }
       });
     };

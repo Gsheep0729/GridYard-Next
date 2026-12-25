@@ -38,6 +38,12 @@ describe("resume_quota_bytes MiB/GiB conversion", () => {
   it("rounds unaligned byte values to nearest MiB (minimum 1 for positive values)", () => {
     assert.deepEqual(q.bytesToQuotaInput("1024"), { amount: "1", unit: "MiB", exact: false });
     assert.deepEqual(q.bytesToQuotaInput("1600000"), { amount: "2", unit: "MiB", exact: false });
+    assert.equal(q.isQuotaInputUnaligned("10737418240"), false);
+    assert.equal(q.isQuotaInputUnaligned("536870912"), false);
+    assert.equal(q.isQuotaInputUnaligned("0"), false);
+    assert.equal(q.isQuotaInputUnaligned("1600000"), true);
+    assert.equal(q.isQuotaInputUnaligned("1024"), true);
+    assert.equal(q.QUOTA_UNALIGNED_HINT, "原值非整倍数，保存后将按当前单位取整");
   });
 
   it("converts valid integer inputs back to exact decimal byte strings", () => {
