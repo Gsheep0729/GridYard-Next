@@ -53,6 +53,18 @@ export const ICON_NAMES = [
   "server",
   "database",
   "key",
+  "file-doc",
+  "file-image",
+  "file-media",
+  "file-archive",
+  "search",
+  "qrcode",
+  "arrow-left",
+  "paperclip",
+  "sidebar-right",
+  "edit",
+  "trash",
+  "forward",
 ] as const;
 
 export type IconName = (typeof ICON_NAMES)[number];
@@ -343,5 +355,74 @@ export const ICONS_DATA: Readonly<Record<IconName, IconDef>> = {
   key: {
     circles: [{ cx: "8.5", cy: "14.5", r: "4" }],
     paths: [{ d: "M11.6 11.4L19.5 3.5M16.5 6.5l3 3M14.2 8.8l2 2" }],
+  },
+  "file-doc": {
+    paths: [
+      { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z" },
+      { d: "M14 3v5h5" },
+      { d: "M9 13h6M9 17h4" },
+    ],
+  },
+  "file-image": {
+    rects: [{ x: "3", y: "4", width: "18", height: "16", rx: "2" }],
+    circles: [{ cx: "8.5", cy: "9.5", r: "1.5" }],
+    paths: [{ d: "M21 15l-5-5-8 8" }],
+  },
+  "file-media": {
+    rects: [{ x: "3", y: "5", width: "18", height: "14", rx: "2" }],
+    paths: [{ d: "M10 9.5l5 2.5-5 2.5v-5z" }],
+  },
+  "file-archive": {
+    rects: [{ x: "4", y: "4", width: "16", height: "16", rx: "2" }],
+    paths: [
+      { d: "M10 4v2M10 8v2M10 12v2" },
+      { d: "M10 14h4v3h-4z" },
+    ],
+  },
+  search: {
+    circles: [{ cx: "11", cy: "11", r: "7" }],
+    paths: [{ d: "M20 20l-4.2-4.2" }],
+  },
+  qrcode: {
+    rects: [
+      { x: "4", y: "4", width: "6", height: "6", rx: "1" },
+      { x: "14", y: "4", width: "6", height: "6", rx: "1" },
+      { x: "4", y: "14", width: "6", height: "6", rx: "1" },
+    ],
+    paths: [
+      { d: "M14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z" },
+    ],
+  },
+  "arrow-left": {
+    paths: [{ d: "M19 12H5M11 6l-6 6 6 6" }],
+  },
+  paperclip: {
+    paths: [
+      { d: "M20 11.5l-8.5 8.5a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-2.8-2.8L15 6.8" },
+    ],
+  },
+  "sidebar-right": {
+    rects: [{ x: "3", y: "4", width: "18", height: "16", rx: "2" }],
+    paths: [{ d: "M15 4v16" }],
+  },
+  edit: {
+    paths: [
+      { d: "M12 20h9" },
+      { d: "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" },
+    ],
+  },
+  trash: {
+    paths: [
+      { d: "M4 7h16" },
+      { d: "M9 7V4h6v3" },
+      { d: "M6 7l1 13h10l1-13" },
+      { d: "M10 11v6M14 11v6" },
+    ],
+  },
+  forward: {
+    paths: [
+      { d: "M15 5l6 6-6 6" },
+      { d: "M3 19v-3a5 5 0 0 1 5-5h13" },
+    ],
   },
 };

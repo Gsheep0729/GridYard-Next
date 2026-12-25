@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// View 1: Conversations (default landing screen) — 3-pane responsive shell with
+// Scheme B dual sub-tabs (常用 / 附近), My Device trigger, bidirectional empty onboarding,
+// and delegates timeline rendering to ConversationTimelinePane & inspector to DeviceInspector.
+
+import { useState } from "react";
+import type { JSX, KeyboardEvent } from "react";
+
+import { decodeCard } from "../../shared/connect_card.js";
+import { lanOrLoopbackIpSchema } from "../../shared/schemas.js";
+import { QrCodeSvg } from "../components.js";
+import { Icon } from "../icons.js";
+import { getPeerDisplayLabel, peerToDtoTarget } from "../state.js";
+import type { DesktopState, PeerEntry } from "../state.js";
+import { ConversationTimelinePane } from "../timeline/ConversationTimelinePane.js";
+import { DeviceInspector } from "../timeline/DeviceInspector.js";
+import { InquiryPreviewCard } from "../timeline/InquiryPreviewCard.js";
+import { buildLocalConnectCard, partitionLanCandidates } from "../timeline/timeline_model.js";
+import type { ViewActions } from "./types.js";
+
+const RESCAN_COOLDOWN_MS = 10_000;
+
+function presenceDotClass(peer: PeerEntry): string {
+  if (peer.trustState === "MismatchLocked") return "gy-peer-dot gy-peer-dot-locked";
+  if (peer.trustState === "Untrusted" || peer.trustState === "Pending") return "gy-peer-dot gy-peer-dot-unpaired";
+  if (peer.tier === 2 || peer.tier === 3) return "gy-peer-dot gy-peer-dot-relay";
+  if (peer.tier === 0 || peer.tier === 1 || peer.presence === "online") return "gy-peer-dot gy-peer-dot-online";
+  return "gy-peer-dot";
+}
+
+function peerSubLine(peer: PeerEntry): string {
+  if (peer.trustState === "MismatchLocked") return "身份不一致，已暂停";
+  if (peer.trustState === "Pending") return "配对中";
+  if (peer.trustState === "Revoked") return "已解除配对";
+  if (peer.tier === 2 || peer.tier === 3) return "经中继";
+  if (peer.tier === 0 || peer.tier === 1 || peer.presence === "online") return "在线";
+  if (peer.presence === "recently_seen") return "最近可见";
+  return peer.addresses[0] ?? "状态未知";
+}
+
+export function ConversationsView({
+  state,
+  actions,
+}: {
+  readonly state: DesktopState;
+  readonly actions: ViewActions;
+}): JSX.Element {
+  const [searchText, setSearchText] = useState("");
+  const [addrInput, setAddrInput] = useState("");
+  const [addrError, setAddrError] = useState<string | null>(null);
+  const [showEmptyQr, setShowEmptyQr] = useState(false);
+
+  const query = searchText.trim().toLowerCase();
+  const offeringPeerIds = new Set<string>();
+  for (const sid of state.transferOrder) {
+    const rec = state.transfers[sid];
+    if (rec !== undefined && rec.phase === "Offering" && rec.peerId !== null) {
+      offeringPeerIds.add(rec.peerId);
+    }
+  }
+
+  // Scheme B strict deduplication: each peerId belongs to exactly one bucket.
+  const actionPeers: PeerEntry[] = [];
+  const regularPeers: PeerEntry[] = [];
+  const nearbyPeers: PeerEntry[] = [];
+  for (const id of state.peerOrder) {
+    const peer = state.peers[id];
+    if (peer === undefined) continue;
+    const label = getPeerDisplayLabel(peer, state.peers).toLowerCase();
+    const addrMatch = peer.addresses.some((a) => a.toLowerCase().includes(query));
+    if (query.length > 0 && !label.includes(query) && !addrMatch) continue;
+    const needsAction =
+      peer.trustState === "MismatchLocked" ||
+      peer.trustState === "Pending" ||
+      offeringPeerIds.has(peer.peerId);
+    if (needsAction) {
+      actionPeers.push(peer);
+    } else if (peer.trustState === "Trusted" || peer.trustState === "Revoked") {
+      regularPeers.push(peer);
+    } else {
+      nearbyPeers.push(peer);
+    }
+  }
+  regularPeers.sort((a, b) => b.lastSeenMs - a.lastSeenMs);
+
+  const selectedPeer =
+    state.selectedPeerForChat !== null ? state.peers[state.selectedPeerForChat] ?? null : null;
+  const parts = partitionLanCandidates(state.hostEnv.lan_candidates);
+  const localCard = buildLocalConnectCard(state);
+  const rescanCooldownSec =
+    state.lastRescanAtMs !== null
+      ? Math.max(0, Math.ceil((RESCAN_COOLDOWN_MS - (state.nowMs - state.lastRescanAtMs)) / 1000))
+      : 0;
+
+  const handleLookupInput = (): void => {
+    const trimmed = addrInput.trim();
+    if (trimmed.length === 0) {
+      setAddrError("请输入对方 IP 地址或粘贴连接名片");
+      return;
+    }
+    if (trimmed.toUpperCase().startsWith("GY1-")) {
+      try {
+        const decoded = decodeCard(trimmed);
+        setAddrError(null);
+        actions.dispatch({
+          type: "SET_INQUIRY_PREVIEW",
+          preview: {
+            peerId: decoded.peer_id,
+            deviceName: decoded.device_name || "未命名设备",
+            addresses: decoded.addresses,
+            tcpPort: decoded.tcp_port,
+            source: "card",
+          },
+        });
+        setAddrInput("");
+      } catch {
+        setAddrError("连接名片格式不正确或校验未通过，请重新复制");
+      }
+      return;
+    }
+    const parsedIp = lanOrLoopbackIpSchema.safeParse(trimmed);
+    if (!parsedIp.success) {
+      setAddrError("仅支持输入局域网 IP 地址或以 GY1- 开头的连接名片");
+      return;
+    }
+    setAddrError(null);
+    void actions.runCommand({ type: "inquire_peer", address: parsedIp.data }, "正在询问该地址");
+  };
+
+  const renderFallbackInput = (inputId: string): JSX.Element => (
+    <div className="gy-stack-sm">
+      <div className="gy-row">
+        <input
+          id={inputId}
+          className="gy-input gy-input-grow"
+          placeholder="输入对方 IP 或粘贴 GY1- 名片"
+          value={addrInput}
+          onChange={(ev) => setAddrInput(ev.target.value)}
+          onKeyDown={(ev: KeyboardEvent<HTMLInputElement>) => {
+            if (ev.key === "Enter" && !ev.nativeEvent.isComposing && ev.keyCode !== 229) {
+              ev.preventDefault();
+              handleLookupInput();
+            }
+          }}
+        />
+        <button type="button" className="gy-btn gy-btn-sm" onClick={handleLookupInput}>
+          询问
+        </button>
+      </div>
+      {addrError !== null && <span className="gy-error-text">{addrError}</span>}
+      {state.lastInquiryFailure !== null && (
+        <span className="gy-muted-text">
+          上次询问 <span className="gy-mono">{state.lastInquiryFailure.address}</span> 未收到应答
+        </span>
+      )}
+    </div>
+  );
+
+  const renderEmptyOnboarding = (): JSX.Element => (
+    <div className="gy-empty-onboard-wrap">
+      <div className="gy-empty-onboard-card">
+        <div className="gy-empty-onboard-head">
+          <h1 className="gy-view-title">开始传文件</h1>
+          <p className="gy-view-subtitle">选择任意一种方式建立第一次连接，无需记住长编号。</p>
+        </div>
+        <div className="gy-empty-onboard-grid">
+          <section className="gy-onboard-col" aria-label="让对方找到我">
+            <h2 className="gy-section-title">让对方找到我</h2>
+            <p className="gy-muted-text">把本机局域网地址或连接名片发给对方。</p>
+            {parts.recommended !== null ? (
+              <div className="gy-addr-row">
+                <span className="gy-mono gy-tabular">{parts.recommended.address}</span>
+                <button
+                  type="button"
+                  className="gy-btn gy-btn-ghost gy-btn-sm"
+                  onClick={() => void actions.copyText(parts.recommended?.address ?? "", "已复制推荐地址")}
+                >
+                  复制
+                </button>
+              </div>
+            ) : (
+              <span className="gy-muted-text">暂未识别到推荐物理网卡 IP</span>
+            )}
+            <div className="gy-row">
+              <button
+                type="button"
+                className="gy-btn gy-btn-sm"
+                disabled={localCard === null}
+                onClick={() => {
+                  if (localCard !== null) {
+                    void actions.copyText(localCard, "已复制连接名片");
+                  }
+                }}
+              >
+                <Icon name="copy" size={14} />
+                <span>复制我的名片</span>
+              </button>
+              <button
+                type="button"
+                className="gy-btn gy-btn-ghost gy-btn-sm"
+                disabled={localCard === null}
+                onClick={() => setShowEmptyQr((prev) => !prev)}
+              >
+                <Icon name="qrcode" size={14} />
+                <span>{showEmptyQr ? "收起二维码" : "查看二维码"}</span>
+              </button>
+            </div>
+            {showEmptyQr && localCard !== null && (
+              <div className="gy-qr-center">
+                <QrCodeSvg text={localCard} alt="我的连接名片离线二维码" />
+              </div>
+            )}
+          </section>
+
+          <section className="gy-onboard-col" aria-label="主动添加对方">
+            <h2 className="gy-section-title">主动添加对方</h2>
+            <p className="gy-muted-text">输入对方屏幕上的 IP，或直接粘贴 GY1- 连接名片。</p>
+            {renderFallbackInput("gy-onboard-addr")}
+            <InquiryPreviewCard state={state} actions={actions} />
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className={`gy-conversations-view ${selectedPeer !== null ? "gy-show-timeline" : ""}`}>
+      <aside className="gy-peer-list-pane" aria-label="设备通讯录">
+        <button
+          type="button"
+          className="gy-me-row"
+          onClick={() => actions.dispatch({ type: "SET_MY_DEVICE_SHEET", open: true })}
+        >
+          <div className="gy-me-row-info">
+            <div className="gy-me-row-name">{state.hostEnv.device_name}</div>
+            <div className="gy-me-row-ip gy-mono gy-tabular">
+              {parts.recommended?.address ?? "我的设备与名片"}
+            </div>
+          </div>
+          <Icon name="chevron-right" size={15} />
+        </button>
+
+        <div className="gy-list-toolbar">
+          <input
+            className="gy-input gy-input-grow"
+            aria-label="搜索设备"
+            placeholder="搜索设备名或 IP"
+            value={searchText}
+            onChange={(ev) => setSearchText(ev.target.value)}
+          />
+        </div>
+
+        <div className="gy-left-tab-bar" role="tablist" aria-label="设备分组">
+          <div className="gy-left-segmented">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={state.conversationsTab === "known"}
+              className={`gy-left-segmented-btn ${state.conversationsTab === "known" ? "active" : ""}`}
+              onClick={() => actions.dispatch({ type: "SET_CONVERSATIONS_TAB", tab: "known" })}
+            >
+              <span>常用</span>
+              {actionPeers.length > 0 && (
+                <span className="gy-tab-count gy-tabular">{actionPeers.length}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={state.conversationsTab === "nearby"}
+              className={`gy-left-segmented-btn ${state.conversationsTab === "nearby" ? "active" : ""}`}
+              onClick={() => actions.dispatch({ type: "SET_CONVERSATIONS_TAB", tab: "nearby" })}
+            >
+              <span>附近</span>
+              {nearbyPeers.length > 0 && (
+                <span className="gy-tab-count gy-tabular">{nearbyPeers.length}</span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="gy-peer-list-scroll">
+          {state.conversationsTab === "known" ? (
+            <>
+              {actionPeers.length > 0 && (
+                <section className="gy-peer-section" aria-label="需要处理">
+                  <div className="gy-peer-section-head">需要处理</div>
+                  {actionPeers.map((peer) => (
+                    <button
+                      type="button"
+                      key={peer.peerId}
+                      className={`gy-peer-item ${state.selectedPeerForChat === peer.peerId ? "selected" : ""}`}
+                      onClick={() => actions.dispatch({ type: "SELECT_CHAT_PEER", peerId: peer.peerId })}
+                    >
+                      <span className={presenceDotClass(peer)} />
+                      <span className="gy-peer-item-main">
+                        <span className="gy-peer-item-top">
+                          <span className="gy-peer-item-name">{getPeerDisplayLabel(peer, state.peers)}</span>
+                          <span className="gy-badge gy-badge-danger">
+                            {peer.trustState === "MismatchLocked"
+                              ? "已暂停"
+                              : offeringPeerIds.has(peer.peerId)
+                                ? "待接收"
+                                : "配对中"}
+                          </span>
+                        </span>
+                        <span className="gy-peer-item-sub">{peerSubLine(peer)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </section>
+              )}
+
+              <section className="gy-peer-section" aria-label="常用设备">
+                <div className="gy-peer-section-head">常用设备</div>
+                {regularPeers.length === 0 && actionPeers.length === 0 ? (
+                  <div className="gy-empty-list-state">
+                    <span>还没有已配对设备，可在「附近」查找或使用右侧引导添加。</span>
+                  </div>
+                ) : (
+                  regularPeers.map((peer) => (
+                    <button
+                      type="button"
+                      key={peer.peerId}
+                      className={`gy-peer-item ${state.selectedPeerForChat === peer.peerId ? "selected" : ""}`}
+                      onClick={() => actions.dispatch({ type: "SELECT_CHAT_PEER", peerId: peer.peerId })}
+                    >
+                      <span className={presenceDotClass(peer)} />
+                      <span className="gy-peer-item-main">
+                        <span className="gy-peer-item-top">
+                          <span className="gy-peer-item-name">{getPeerDisplayLabel(peer, state.peers)}</span>
+                          {(peer.tier === 2 || peer.tier === 3) && (
+                            <span className="gy-badge gy-badge-relay">经中继</span>
+                          )}
+                        </span>
+                        <span className="gy-peer-item-sub">{peerSubLine(peer)}</span>
+                      </span>
+                    </button>
+                  ))
+                )}
+              </section>
+            </>
+          ) : (
+            <div className="gy-nearby-tab-wrap">
+              <div className="gy-nearby-status-bar">
+                <span>{state.discoveryListening === false ? "发现未开启" : "局域网候选"}</span>
+                <button
+                  type="button"
+                  className="gy-btn gy-btn-ghost gy-btn-sm"
+                  disabled={state.isPreview || rescanCooldownSec > 0}
+                  onClick={() => void actions.rescanPeers()}
+                >
+                  {rescanCooldownSec > 0 ? `重扫（${rescanCooldownSec}s）` : "重新扫描"}
+                </button>
+              </div>
+              <div className="gy-nearby-list-items">
+                {nearbyPeers.length === 0 ? (
+                  <div className="gy-empty-list-state">
+                    <span>暂未发现未配对设备，可能是对方未打开或网络禁止互见。</span>
+                  </div>
+                ) : (
+                  nearbyPeers.map((peer) => (
+                    <div
+                      key={peer.peerId}
+                      className={`gy-peer-item ${state.selectedPeerForChat === peer.peerId ? "selected" : ""}`}
+                    >
+                      <span className={presenceDotClass(peer)} />
+                      <button
+                        type="button"
+                        className="gy-peer-item-main gy-peer-item-btn"
+                        onClick={() => actions.dispatch({ type: "SELECT_CHAT_PEER", peerId: peer.peerId })}
+                      >
+                        <span className="gy-peer-item-name">{getPeerDisplayLabel(peer, state.peers)}</span>
+                        <span className="gy-peer-item-sub gy-mono gy-tabular">
+                          {peer.addresses[0] ?? "未知地址"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="gy-btn gy-btn-sm"
+                        disabled={state.trustStoreState === "corrupt_or_unreadable" || peer.addresses.length === 0 || peer.tcpPort <= 0}
+                        onClick={() => void actions.runCommand({ type: "start_pairing", target: peerToDtoTarget(peer) }, "已发起配对请求")}
+                      >
+                        配对
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+              {selectedPeer !== null && state.inquiryPreview !== null && (
+                <InquiryPreviewCard state={state} actions={actions} />
+              )}
+              <div className="gy-nearby-fallback">
+                <div className="gy-nearby-fallback-title">跨网段或没找到对方？</div>
+                {renderFallbackInput("gy-nearby-addr")}
+              </div>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {selectedPeer !== null ? (
+        <ConversationTimelinePane state={state} peer={selectedPeer} actions={actions} />
+      ) : (
+        renderEmptyOnboarding()
+      )}
+
+      {selectedPeer !== null && state.inspectorOpen && (
+        <DeviceInspector
+          state={state}
+          peer={selectedPeer}
+          actions={actions}
+          onClose={() => actions.dispatch({ type: "SET_INSPECTOR_OPEN", open: false })}
+        />
+      )}
+    </div>
+  );
+}

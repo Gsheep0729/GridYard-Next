@@ -16,6 +16,7 @@ import { formatFingerprintMatrix } from "../shared/format.js";
 import { HTTP_COMPAT_CONFIRM_PHRASE } from "../shared/schemas.js";
 import type { ToastItem } from "../shared/toast_queue.js";
 import { quantizeProgress } from "../shared/transfer_reducer.js";
+import { encodePortalQrSvg, encodeQrSvg } from "../shared/qr.js";
 import { getTrustStatePresentation } from "../shared/trust_state_view.js";
 import type { TrustBackendState } from "../shared/trust_state_view.js";
 
@@ -37,10 +38,10 @@ function tierIconName(tier: ConnTier): DesktopIconName {
   }
 }
 
-function tierBadgeClass(tier: ConnTier): string {
+function tierBadgeClass(tier: ConnTier): string | null {
   switch (tier) {
     case 0:
-      return "gy-badge gy-badge-direct";
+      return null;
     case 1:
       return "gy-badge gy-badge-holepunch";
     case 2:
@@ -52,14 +53,19 @@ function tierBadgeClass(tier: ConnTier): string {
   }
 }
 
-export function TierBadge({ tier }: { readonly tier: ConnTier | null }): JSX.Element {
+export function TierBadge({ tier }: { readonly tier: ConnTier | null }): JSX.Element | null {
+  if (tier === null || tier === 0) {
+    return null;
+  }
+  const cls = tierBadgeClass(tier);
+  if (cls === null) {
+    return null;
+  }
   const meta = getConnTierMeta(tier);
   return (
-    <span className={tier === null ? "gy-badge gy-badge-neutral" : tierBadgeClass(tier)}>
-      {tier !== null && <Icon name={tierIconName(tier)} size={13} />}
-      <span>
-        {meta.shortCode} {meta.label}
-      </span>
+    <span className={cls}>
+      <Icon name={tierIconName(tier)} size={13} />
+      <span>{meta.label}</span>
     </span>
   );
 }
@@ -80,8 +86,20 @@ function trustIconName(state: TrustBackendState): DesktopIconName {
   }
 }
 
-export function TrustBadge({ state }: { readonly state: TrustBackendState }): JSX.Element {
+export function TrustBadge({
+  state,
+  showDefault = false,
+}: {
+  readonly state: TrustBackendState;
+  readonly showDefault?: boolean;
+}): JSX.Element | null {
   const info = getTrustStatePresentation(state);
+  if (state === "Trusted" && !showDefault) {
+    return null;
+  }
+  if (state === "Trusted") {
+    return <span className="gy-muted-text">{info.badgeLabel}</span>;
+  }
   return (
     <span className={`gy-badge gy-badge-${info.tone}`}>
       <Icon name={trustIconName(state)} size={13} />
@@ -102,8 +120,8 @@ export function ProgressBar({
   label,
 }: ProgressBarProps): JSX.Element {
   const q = quantizeProgress(ratio);
-  const style: CSSProperties & Record<"--progress", string> = {
-    "--progress": q.scaleX.toFixed(4),
+  const style: CSSProperties & Record<"--gy-progress", string> = {
+    "--gy-progress": q.scaleX.toFixed(4),
   };
   const variantClass =
     variant === "default" ? "" : ` gy-progress-fill-${variant}`;
@@ -189,6 +207,71 @@ export function FingerprintGrid({
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+interface FingerprintDisclosureProps {
+  readonly hex: string;
+  readonly title?: string;
+  readonly defaultExpanded?: boolean;
+  readonly onCopy?: (value: string) => void;
+}
+
+export const FINGERPRINT_DISCLOSURE_LABEL = "展开核对完整设备指纹（64 位）";
+
+export function FingerprintDisclosure({
+  hex,
+  title = "完整 64 位设备指纹",
+  defaultExpanded = false,
+  onCopy,
+}: FingerprintDisclosureProps): JSX.Element {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  return (
+    <div className="gy-fp-disclosure">
+      <button
+        type="button"
+        className="gy-btn gy-btn-ghost gy-btn-sm gy-fp-disclosure-trigger"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+      >
+        <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} />
+        <span>
+          {expanded ? "收起完整设备指纹（64 位）" : FINGERPRINT_DISCLOSURE_LABEL}
+        </span>
+      </button>
+      {expanded && (
+        <FingerprintGrid hex={hex} title={title} onCopy={onCopy} />
+      )}
+    </div>
+  );
+}
+
+interface QrCodeSvgProps {
+  readonly text: string;
+  readonly alt: string;
+  readonly portalOnly?: boolean;
+}
+
+export function QrCodeSvg({
+  text,
+  alt,
+  portalOnly = false,
+}: QrCodeSvgProps): JSX.Element | null {
+  if (text.trim().length === 0) {
+    return null;
+  }
+  let svgText: string;
+  try {
+    const res = portalOnly ? encodePortalQrSvg(text, { ecc: "M" }) : encodeQrSvg(text, { ecc: "M" });
+    svgText = res.svg;
+  } catch {
+    return null;
+  }
+  const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
+  return (
+    <div className="gy-qr-frame">
+      <img className="gy-qr-img" src={src} alt={alt} />
     </div>
   );
 }
@@ -428,6 +511,8 @@ interface SasPairingDialogProps {
   readonly peerId: string;
   readonly deviceName: string;
   readonly code: string;
+  readonly pendingFilesCount?: number;
+  readonly onCopyFingerprint?: (hex: string) => void;
   readonly onConfirm: (peerId: string) => void;
   readonly onMismatch: (peerId: string) => void;
   readonly onCancel: (peerId: string) => void;
@@ -511,6 +596,8 @@ export function SasPairingDialog({
   peerId,
   deviceName,
   code,
+  pendingFilesCount = 0,
+  onCopyFingerprint,
   onConfirm,
   onMismatch,
   onCancel,
@@ -542,15 +629,28 @@ export function SasPairingDialog({
       >
         <h2 id="gy-sas-title" className="gy-modal-title">
           <Icon name="shield-clock" size={20} />
-          <span>核对配对校验码 · {deviceName}</span>
+          <span>核对配对码（{deviceName}）</span>
         </h2>
         <p className="gy-card-desc">
-          请在对方设备屏幕核对下方 6 位 SAS 校验码完全一致后再确认信任。若任何一位不符，请点击“报告不匹配”以锁定。
+          请在对方设备屏幕核对下方 6 位配对码完全一致后再确认。若任何一位不符，请点“报告不一致”。
         </p>
+        {pendingFilesCount > 0 && (
+          <div className="gy-banner gy-banner-info" role="status">
+            <span className="gy-banner-content">
+              <Icon name="paperclip" size={15} />
+              <span>完成配对后将立即发送这 {pendingFilesCount} 个文件</span>
+            </span>
+          </div>
+        )}
         <div className="gy-row">
           <span className="gy-pin-display">{code}</span>
         </div>
-        <FingerprintGrid hex={peerId} title="对端身份指纹（64 位小写 hex）" />
+        <FingerprintDisclosure
+          hex={peerId}
+          title="对方完整设备指纹（64 位）"
+          defaultExpanded={false}
+          onCopy={onCopyFingerprint}
+        />
         <label className="gy-checkbox-row">
           <input
             ref={checkRef}
@@ -558,7 +658,7 @@ export function SasPairingDialog({
             checked={checked}
             onChange={(ev) => setChecked(ev.target.checked)}
           />
-          <span>我已在对方设备上逐位核对校验码与指纹完全一致</span>
+          <span>我已在对方设备上核对配对码一致</span>
         </label>
         <div className="gy-row-between">
           <div className="gy-row">
@@ -578,7 +678,7 @@ export function SasPairingDialog({
               onClick={() => onMismatch(peerId)}
             >
               <Icon name="shield-alert" size={14} />
-              <span>报告不匹配</span>
+              <span>报告不一致</span>
             </button>
           </div>
           <button
@@ -594,7 +694,7 @@ export function SasPairingDialog({
             }}
           >
             <Icon name="shield-check" size={14} />
-            <span>确认信任</span>
+            <span>确认配对</span>
           </button>
         </div>
       </div>
@@ -659,17 +759,17 @@ export function MismatchRevokeDialog({
       >
         <h2 id="gy-mismatch-revoke-title" className="gy-modal-title">
           <Icon name="shield-alert" size={20} />
-          <span>解除锁定并吊销 · {deviceName}</span>
+          <span>身份不一致，已暂停（{deviceName}）</span>
         </h2>
         <p className="gy-card-desc">
-          约束：<strong>严禁从 MismatchLocked 直通 Trusted</strong>。确认后将先吊销该设备（转为 <code>Revoked</code>），如需继续互传，须在带外核实对方身份后重新发起配对并核对 64 位完整指纹。
+          对方身份与上次配对记录不一致，已断开并暂停互传。请勿直接恢复信任；核实情况后可先解除锁定并清除旧配对记录，再重新配对。
         </p>
         {persistFailed && (
           <div className="gy-banner gy-banner-danger" role="alert">
             <span className="gy-banner-content">
               <Icon name="alert" size={16} />
               <span>
-                锁定记录持久化失败（TrustMismatchPersistFailed）：本地信任库写入异常，请勿继续与该设备互传并优先检查存储状态。
+                暂停状态未能保存到本地，请勿继续与该设备互传并先检查本地存储状态。
               </span>
             </span>
           </div>
@@ -684,21 +784,20 @@ export function MismatchRevokeDialog({
             </div>
             <FingerprintGrid
               hex={normalizedPinned}
-              title="已钉扎公钥指纹（64 位小写 hex）"
+              title="上次配对记录的设备指纹（64 位）"
             />
             <FingerprintGrid
               hex={normalizedReceived}
               compareHex={normalizedPinned}
-              title="本次收到公钥指纹（与已钉扎对比，不一致组已高亮标注）"
+              title="本次收到的设备指纹（不一致组已高亮标注）"
             />
-            <span className="gy-muted-text gy-mono">设备 ID：{peerId}</span>
           </div>
         ) : (
           <div className="gy-stack">
             <span className="gy-muted-text">
-              后端尚未上报成对的已钉扎 / 本次收到公钥指纹，暂无法展示差异对比矩阵。
+              暂未收到成对的设备指纹，无法展示差异对比。
             </span>
-            <div className="gy-phrase-box">设备 ID：{peerId}</div>
+            <div className="gy-phrase-box">{peerId}</div>
           </div>
         )}
         <label className="gy-checkbox-row">
@@ -708,7 +807,7 @@ export function MismatchRevokeDialog({
             checked={checked}
             onChange={(ev) => setChecked(ev.target.checked)}
           />
-          <span>我已通过可信带外方式核实情况，确认吊销旧记录（不直接信任）</span>
+          <span>我已向对方当面或电话核实情况，确认解除锁定并重新配对</span>
         </label>
         <div className="gy-row-between">
           <button
@@ -717,7 +816,7 @@ export function MismatchRevokeDialog({
             className="gy-btn gy-btn-primary"
             onClick={onCancel}
           >
-            保持锁定
+            保持暂停
           </button>
           <button
             ref={revokeRef}
@@ -732,7 +831,7 @@ export function MismatchRevokeDialog({
               }
             }}
           >
-            确认吊销（转为 Revoked）
+            解除锁定并重新配对
           </button>
         </div>
       </div>

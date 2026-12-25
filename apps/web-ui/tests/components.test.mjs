@@ -63,7 +63,11 @@ async function loadComponentsSsr() {
       contents: [
         'export { createElement } from "react";',
         'export { renderToStaticMarkup } from "react-dom/server";',
-        'export { FingerprintGrid, HttpCompatAlertDialog, MismatchRevokeDialog, ToastStack } from "./desktop/components.tsx";',
+        'export { FingerprintDisclosure, FingerprintGrid, HttpCompatAlertDialog, MismatchRevokeDialog, SasPairingDialog, ToastStack } from "./desktop/components.tsx";',
+        'export { ConversationsView } from "./desktop/views/ConversationsView.tsx";',
+        'export { FilesView } from "./desktop/views/FilesView.tsx";',
+        'export { PhonePortalView } from "./desktop/views/PhonePortalView.tsx";',
+        'export { buildPeerTimeline, classifyFileCategory, partitionLanCandidates } from "./desktop/timeline/timeline_model.ts";',
       ].join("\n"),
       resolveDir: webUiRoot,
       loader: "ts",
@@ -761,9 +765,9 @@ describe("migrated pure UI-lab components", () => {
     assert.equal(trust.getFanoutBlockReason("StoreCorruptOrUnreadable", true), "配对记录不可读");
     assert.equal(trust.getFanoutBlockReason("Trusted", false), "配对记录不可读");
 
-    const viewsSrc = readFileSync(resolve(webUiRoot, "desktop/views.tsx"), "utf8");
-    assert.match(viewsSrc, /canSelectFanoutPeer\(/);
-    assert.match(viewsSrc, /getFanoutBlockReason\(/);
+    const fanoutSrc = readFileSync(resolve(webUiRoot, "desktop/views/FanoutQueueView.tsx"), "utf8");
+    assert.match(fanoutSrc, /canSelectFanoutPeer\(/);
+    assert.match(fanoutSrc, /getFanoutBlockReason\(/);
   });
 
   it("G12: renders port-qualified HTTPS fallback URLs in HttpCompatAlertDialog without QR code or 安全 copy", () => {
@@ -791,5 +795,207 @@ describe("migrated pure UI-lab components", () => {
 
     const mainSrc = readFileSync(resolve(webUiRoot, "desktop/main.tsx"), "utf8");
     assert.match(mainSrc, /<HttpCompatAlertDialog[\s\S]*httpsUrls=\{state\.portal\.urls\}/);
+  });
+
+  it("covers T-020 main path and 5 high-risk anomaly flows", () => {
+    const noopActions = {
+      runCommand: async () => true,
+      pickFilesAndQueue: async () => {},
+      pickFilesForPeer: async () => {},
+      pickReceiveDir: async () => {},
+      toggleCompatPublishMode: async () => {},
+      runExportBackup: async () => {},
+      copyText: async () => {},
+      sendChatWithOnDemandProbe: async () => {},
+      stageOrSendFilesToPeer: async () => {},
+      rescanPeers: async () => {},
+      dispatch: () => {},
+    };
+    const peerA = "a".repeat(64);
+    const peerB = "b".repeat(64);
+    const peerC = "c".repeat(64);
+
+    // 1. Default-collapsed fingerprint disclosure in SasPairingDialog vs default-expanded in MismatchRevokeDialog.
+    const sasHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.SasPairingDialog, {
+        peerId: peerA,
+        deviceName: "隔壁电脑",
+        code: "123456",
+        pendingFilesCount: 2,
+        onConfirm: () => {},
+        onMismatch: () => {},
+        onCancel: () => {},
+      }),
+    );
+    assert.ok(sasHtml.includes("展开核对完整设备指纹（64 位）"));
+    assert.equal(sasHtml.includes("gy-fp-grid"), false);
+    assert.ok(sasHtml.includes("完成配对后将立即发送这 2 个文件"));
+
+    // 2. Offline on-demand send: button stays enabled for offline Trusted peer, failure keeps draft.
+    let offlineState = desktopState.createInitialDesktopState(false);
+    offlineState = desktopState.reduceDesktopState(offlineState, {
+      type: "CORE_EVENT",
+      event: { type: "peer_discovered", peer_id: peerA, device_name: "离线电脑", tcp_port: 35200, address: "192.168.1.5" },
+    });
+    offlineState = desktopState.reduceDesktopState(offlineState, {
+      type: "CORE_EVENT",
+      event: { type: "pairing_completed", peer_id: peerA },
+    });
+    offlineState = desktopState.reduceDesktopState(offlineState, { type: "SELECT_CHAT_PEER", peerId: peerA });
+    const offlineHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.ConversationsView, { state: offlineState, actions: noopActions }),
+    );
+    assert.match(offlineHtml, /<button[^>]*class="gy-btn gy-btn-primary"[^>]*>[\s\S]*?发送/);
+    assert.equal(/<button[^>]*class="gy-btn gy-btn-primary"[^>]*disabled/.test(offlineHtml), false);
+
+    offlineState = desktopState.reduceDesktopState(offlineState, {
+      type: "ADD_LOCAL_CHAT_SENDING",
+      peerId: peerA,
+      body: "你好",
+      tier: null,
+    });
+    offlineState = desktopState.reduceDesktopState(offlineState, {
+      type: "START_OFFLINE_SEND_PROBE",
+      peerId: peerA,
+      kind: "chat",
+      body: "你好",
+    });
+    offlineState = desktopState.reduceDesktopState(offlineState, {
+      type: "MARK_OFFLINE_SEND_FAILED",
+      peerId: peerA,
+      statusNote: "未发送（对方不在线）",
+    });
+    assert.equal(offlineState.chatDraftsByPeer[peerA], "你好");
+    assert.equal(offlineState.chatMessagesByPeer[peerA][0].status, "failed");
+    assert.equal(offlineState.chatMessagesByPeer[peerA][0].statusNote, "未发送（对方不在线）");
+
+    // 3. DiskPublishUnsupportedFs shows only folder-change recovery and no force-overwrite wording.
+    const unsupState = desktopState.reduceDesktopState(offlineState, {
+      type: "CORE_EVENT",
+      event: { type: "error", code: "DiskPublishUnsupportedFs", detail: "fs unsupported", session_id: null },
+    });
+    const unsupHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.ConversationsView, { state: unsupState, actions: noopActions }),
+    );
+    assert.ok(unsupHtml.includes("换一个接收文件夹"));
+    assert.equal(unsupHtml.includes("强行覆盖"), false);
+
+    // 4. Relay chat block keeps draft and shows file-send recovery.
+    let relayState = desktopState.reduceDesktopState(offlineState, {
+      type: "CORE_EVENT",
+      event: { type: "peer_connection_changed", peer_id: peerA, path_tier: "Tier2PeerRelay", connected: true },
+    });
+    relayState = desktopState.reduceDesktopState(relayState, {
+      type: "SET_CHAT_DRAFT",
+      peerId: peerA,
+      draft: "中继保留草稿",
+    });
+    const relayHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.ConversationsView, { state: relayState, actions: noopActions }),
+    );
+    assert.ok(relayHtml.includes("经中继连接仅支持传文件，草稿已保留"));
+    assert.ok(relayHtml.includes("中继保留草稿"));
+    assert.ok(relayHtml.includes("发送文件"));
+
+    // 5. PhonePortalView: HTTPS renders QR + default-expanded fingerprint + 60s lock; compat HTTP forbids QR.
+    const portalHttpsState = {
+      ...desktopState.createInitialDesktopState(false),
+      nowMs: 1_000,
+      portal: {
+        running: true,
+        urls: ["https://192.168.1.20:38443"],
+        fingerprint_hex: "f".repeat(64),
+        port: 38443,
+        display_host: "192.168.1.20",
+        current_pin: "654321",
+        compat_enabled: false,
+        compat_port: null,
+        compat_pin: null,
+        compat_expires_at_ms: null,
+        locked_until_ms: "61000",
+      },
+    };
+    const portalHttpsHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.PhonePortalView, { state: portalHttpsState, actions: noopActions }),
+    );
+    assert.ok(portalHttpsHtml.includes("data:image/svg+xml;charset=utf-8,"));
+    assert.ok(portalHttpsHtml.includes("gy-fp-grid"));
+    assert.ok(portalHttpsHtml.includes("已锁定 60 秒"));
+
+    const portalCompatHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.PhonePortalView, {
+        state: {
+          ...portalHttpsState,
+          portal: { ...portalHttpsState.portal, compat_enabled: true, compat_port: 38080, compat_pin: "111222" },
+        },
+        actions: noopActions,
+      }),
+    );
+    assert.equal(portalCompatHtml.includes("data:image/svg+xml;charset=utf-8,"), false);
+    assert.ok(portalCompatHtml.includes("明文 HTTP 兼容模式禁止生成二维码"));
+
+    // 6. FilesView honest Wave 1 skeleton: zero primary filled buttons & session-saved items only.
+    let filesState = desktopState.createInitialDesktopState(false);
+    filesState = desktopState.reduceDesktopState(filesState, {
+      type: "CORE_EVENT",
+      event: {
+        type: "web_portal_upload_completed",
+        file_name: "notes.pdf",
+        bytes: "2048",
+        sha256_hex: "d".repeat(64),
+      },
+    });
+    const filesHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.FilesView, { state: filesState, actions: noopActions }),
+    );
+    assert.equal(filesHtml.includes("gy-btn-primary"), false);
+    assert.ok(filesHtml.includes("notes.pdf"));
+    assert.ok(filesHtml.includes("仅展示本次运行中已完整保存的文件"));
+
+    // 7. Strict bucket dedup & timeline merge & IP priority sorting.
+    const dedupState = desktopState.reduceDesktopState(
+      desktopState.reduceDesktopState(offlineState, {
+        type: "CORE_EVENT",
+        event: { type: "peer_discovered", peer_id: peerB, device_name: "待配对", tcp_port: 35200, address: "192.168.1.9" },
+      }),
+      {
+        type: "CORE_EVENT",
+        event: { type: "peer_discovered", peer_id: peerC, device_name: "待处理", tcp_port: 35200, address: "192.168.1.8" },
+      },
+    );
+    const knownHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.ConversationsView, { state: { ...dedupState, conversationsTab: "known" }, actions: noopActions }),
+    );
+    const knownRail = knownHtml.match(/<aside class="gy-peer-list-pane"[\s\S]*?<\/aside>/)?.[0] ?? "";
+    assert.ok(knownRail.includes("离线电脑"));
+    assert.equal(knownRail.includes("待配对"), false);
+
+    const nearbyHtml = ssr.renderToStaticMarkup(
+      ssr.createElement(ssr.ConversationsView, { state: { ...dedupState, conversationsTab: "nearby" }, actions: noopActions }),
+    );
+    const nearbyRail = nearbyHtml.match(/<aside class="gy-peer-list-pane"[\s\S]*?<\/aside>/)?.[0] ?? "";
+    assert.ok(nearbyRail.includes("待配对"));
+    assert.equal(nearbyRail.includes("离线电脑"), false);
+
+    const merged = ssr.buildPeerTimeline(
+      peerA,
+      [
+        { msgId: "m1", peerId: peerA, direction: "out", body: "hi", utcMs: "200", tier: 0, status: "sent", errorCode: null },
+        { msgId: "m1", peerId: peerA, direction: "out", body: "hi", utcMs: "200", tier: 0, status: "sent", errorCode: null },
+      ],
+      {},
+      [],
+      [{ id: "s1", peerId: peerA, timestampMs: 100, text: "已配对", tone: "neutral" }],
+    );
+    assert.equal(merged.length, 2);
+    assert.equal(merged[0].kind, "system");
+    assert.equal(merged[1].kind, "chat");
+
+    const partitioned = ssr.partitionLanCandidates([
+      { address: "172.17.0.1", interface_name: "docker0", kind: "virtual" },
+      { address: "192.168.1.10", interface_name: "wlp2s0", kind: "recommended" },
+    ]);
+    assert.equal(partitioned.recommended.address, "192.168.1.10");
+    assert.equal(partitioned.folded.length, 1);
   });
 });

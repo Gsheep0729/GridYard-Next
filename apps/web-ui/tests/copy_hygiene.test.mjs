@@ -27,13 +27,13 @@ function walk(dir, filter) {
   return out;
 }
 
-const UI_FILES = [
+const DESKTOP_AND_SHARED_UI_FILES = [
   ...walk(resolve(webUiRoot, "desktop"), (p) => /\.(tsx|html)$/.test(p)),
-  ...walk(resolve(webUiRoot, "portal"), (p) => /\.(ts|html)$/.test(p)),
   resolve(webUiRoot, "shared/error_catalog.ts"),
   resolve(webUiRoot, "shared/trust_state_view.ts"),
   resolve(webUiRoot, "shared/conn_tier_badge.ts"),
 ];
+const PORTAL_LEGACY_UI_FILES = walk(resolve(webUiRoot, "portal"), (p) => /\.(ts|html)$/.test(p));
 
 const G1_LEAK_RE =
   /\bDEC-\d+\b|::|\bfail-closed\b|\bu64\b|\bR3\b|\bobservedFacts\b|\bclaimedRootCause\b|\bpairing_id\b|\bticket_id\b|\bmac_hex\b|\bexpires_at_ms\b|\bMismatchLocked\b|\bStoreCorruptOrUnreadable\b|\bgridyard-[a-z-]+\b|\bTier\d\b/g;
@@ -45,14 +45,24 @@ const G3_EMOJI_RE = /\p{Extended_Pictographic}/gu;
 const G5_CORE_PROP_RE =
   /^(?:color|background(?:-color)?|border(?:-(?:top|right|bottom|left))?(?:-color)?|outline-color|fill|stroke|border(?:-(?:top|bottom)-(?:left|right))?-radius|font-size|padding(?:-(?:top|right|bottom|left))?|margin(?:-(?:top|right|bottom|left))?|(?:row-|column-)?gap)$/;
 
-const RATCHET_BASELINES = {
-  G1: 39,
-  G2: 28,
+// Desktop + shared are fully hard-gated at 0.
+const DESKTOP_BASELINES = {
+  G1: 0,
+  G2: 0,
   G3: 0,
-  G4: 9,
-  G5: 4,
-  G10: 1,
-  G13: 2,
+  G4: 0,
+  G5: 0,
+  G10: 0,
+  G13: 0,
+};
+
+// Portal legacy files are intentionally untouched pending pages.rs cleanup (user ruling in T-020).
+const PORTAL_LEGACY_BASELINES = {
+  G1: 0,
+  G2: 15,
+  G3: 0,
+  G5: 2,
+  G10: 0,
 };
 
 function extractVisibleText(file, content) {
@@ -114,59 +124,101 @@ function scanCoreCssViolations(cssText) {
   return hits;
 }
 
-describe("G1-G5, G10, G13 copy & style ratchet gates (DESIGN.md §5)", () => {
-  it("G1: internal/source-term leaks stay at or below baseline", () => {
-    const hits = [];
-    for (const file of UI_FILES) {
+describe("G1-G5, G10, G13 copy & style gates (desktop+shared=0 hard gate; portal legacy locked)", () => {
+  it("G1: internal/source-term leaks are 0 across desktop, shared, and portal", () => {
+    const deskHits = [];
+    for (const file of DESKTOP_AND_SHARED_UI_FILES) {
       const rel = relative(webUiRoot, file);
       for (const seg of extractVisibleText(file, readFileSync(file, "utf8"))) {
         for (const m of seg.matchAll(G1_LEAK_RE)) {
-          hits.push(`${rel}: ${m[0]}`);
+          deskHits.push(`${rel}: ${m[0]}`);
         }
       }
     }
     assert.ok(
-      hits.length <= RATCHET_BASELINES.G1,
-      `G1 regression: ${hits.length} > baseline ${RATCHET_BASELINES.G1}\n${hits.join("\n")}`,
+      deskHits.length <= DESKTOP_BASELINES.G1,
+      `G1 desktop/shared regression: ${deskHits.length} > ${DESKTOP_BASELINES.G1}\n${deskHits.join("\n")}`,
+    );
+
+    const portalHits = [];
+    for (const file of PORTAL_LEGACY_UI_FILES) {
+      const rel = relative(webUiRoot, file);
+      for (const seg of extractVisibleText(file, readFileSync(file, "utf8"))) {
+        for (const m of seg.matchAll(G1_LEAK_RE)) {
+          portalHits.push(`${rel}: ${m[0]}`);
+        }
+      }
+    }
+    assert.ok(
+      portalHits.length <= PORTAL_LEGACY_BASELINES.G1,
+      `G1 portal regression: ${portalHits.length} > ${PORTAL_LEGACY_BASELINES.G1}\n${portalHits.join("\n")}`,
     );
   });
 
-  it("G2: decorative ' · ' / ' | ' separators stay at or below baseline while '/' is allowed", () => {
+  it("G2: decorative ' · ' / ' | ' separators are 0 on desktop/shared and locked on portal legacy", () => {
     for (const ok of ["3 / 10", "12.4 MB/s", "Wi-Fi/网线"]) {
       assert.deepEqual(ok.match(G2_SEP_RE) ?? [], [], `G2 must allow '/': ${ok}`);
     }
-    const hits = [];
-    for (const file of UI_FILES) {
+    const deskHits = [];
+    for (const file of DESKTOP_AND_SHARED_UI_FILES) {
       const rel = relative(webUiRoot, file);
       for (const seg of extractVisibleText(file, readFileSync(file, "utf8"))) {
         for (const m of seg.matchAll(G2_SEP_RE)) {
-          hits.push(`${rel}: ${JSON.stringify(m[0])} in ${seg.trim().slice(0, 50)}`);
+          deskHits.push(`${rel}: ${JSON.stringify(m[0])} in ${seg.trim().slice(0, 50)}`);
         }
       }
     }
     assert.ok(
-      hits.length <= RATCHET_BASELINES.G2,
-      `G2 regression: ${hits.length} > baseline ${RATCHET_BASELINES.G2}\n${hits.join("\n")}`,
+      deskHits.length <= DESKTOP_BASELINES.G2,
+      `G2 desktop/shared regression: ${deskHits.length} > ${DESKTOP_BASELINES.G2}\n${deskHits.join("\n")}`,
+    );
+
+    const portalHits = [];
+    for (const file of PORTAL_LEGACY_UI_FILES) {
+      const rel = relative(webUiRoot, file);
+      for (const seg of extractVisibleText(file, readFileSync(file, "utf8"))) {
+        for (const m of seg.matchAll(G2_SEP_RE)) {
+          portalHits.push(`${rel}: ${JSON.stringify(m[0])} in ${seg.trim().slice(0, 50)}`);
+        }
+      }
+    }
+    assert.ok(
+      portalHits.length <= PORTAL_LEGACY_BASELINES.G2,
+      `G2 portal legacy regression: ${portalHits.length} > ${PORTAL_LEGACY_BASELINES.G2}\n${portalHits.join("\n")}`,
     );
   });
 
-  it("G3: user-visible Emoji functional icons stay at or below baseline (0)", () => {
-    const hits = [];
-    for (const file of UI_FILES) {
+  it("G3: user-visible Emoji functional icons are 0 across desktop, shared, and portal", () => {
+    const deskHits = [];
+    for (const file of DESKTOP_AND_SHARED_UI_FILES) {
       const rel = relative(webUiRoot, file);
       for (const seg of extractVisibleText(file, readFileSync(file, "utf8"))) {
         for (const m of seg.matchAll(G3_EMOJI_RE)) {
-          hits.push(`${rel}: ${m[0]}`);
+          deskHits.push(`${rel}: ${m[0]}`);
         }
       }
     }
     assert.ok(
-      hits.length <= RATCHET_BASELINES.G3,
-      `G3 regression: ${hits.length} > baseline ${RATCHET_BASELINES.G3}\n${hits.join("\n")}`,
+      deskHits.length <= DESKTOP_BASELINES.G3,
+      `G3 desktop/shared regression: ${deskHits.length} > ${DESKTOP_BASELINES.G3}\n${deskHits.join("\n")}`,
+    );
+
+    const portalHits = [];
+    for (const file of PORTAL_LEGACY_UI_FILES) {
+      const rel = relative(webUiRoot, file);
+      for (const seg of extractVisibleText(file, readFileSync(file, "utf8"))) {
+        for (const m of seg.matchAll(G3_EMOJI_RE)) {
+          portalHits.push(`${rel}: ${m[0]}`);
+        }
+      }
+    }
+    assert.ok(
+      portalHits.length <= PORTAL_LEGACY_BASELINES.G3,
+      `G3 portal regression: ${portalHits.length} > ${PORTAL_LEGACY_BASELINES.G3}\n${portalHits.join("\n")}`,
     );
   });
 
-  it("G4: non-token inline style={{ ... }} usages stay at or below baseline", () => {
+  it("G4: non-token inline style={{ ... }} usages are 0 across desktop TSX", () => {
     const hits = [];
     for (const file of walk(resolve(webUiRoot, "desktop"), (p) => p.endsWith(".tsx"))) {
       const rel = relative(webUiRoot, file);
@@ -182,50 +234,64 @@ describe("G1-G5, G10, G13 copy & style ratchet gates (DESIGN.md §5)", () => {
       }
     }
     assert.ok(
-      hits.length <= RATCHET_BASELINES.G4,
-      `G4 regression: ${hits.length} > baseline ${RATCHET_BASELINES.G4}\n${hits.join("\n")}`,
+      hits.length <= DESKTOP_BASELINES.G4,
+      `G4 regression: ${hits.length} > ${DESKTOP_BASELINES.G4}\n${hits.join("\n")}`,
     );
   });
 
-  it("G5: core CSS properties stay tokenized at or below baseline while layout widths/breakpoints allow px", () => {
+  it("G5: core CSS properties are 0-violation on desktop and locked on portal legacy", () => {
     const allowedSample = `
       .panel { width: 280px; min-width: 56px; max-width: 320px; border: 1px solid var(--gy-border-subtle); padding: 0; }
       @media (max-width: 760px) { .panel { outline-width: 2px; } }
     `;
     assert.deepEqual(scanCoreCssViolations(allowedSample), []);
 
-    const hits = [];
-    for (const rel of ["desktop/styles.css", "portal/styles.css"]) {
-      const css = readFileSync(resolve(webUiRoot, rel), "utf8");
-      for (const hit of scanCoreCssViolations(css)) {
-        hits.push(`${rel}: ${hit}`);
-      }
-    }
+    const deskHits = scanCoreCssViolations(
+      readFileSync(resolve(webUiRoot, "desktop/styles.css"), "utf8"),
+    ).map((hit) => `desktop/styles.css: ${hit}`);
     assert.ok(
-      hits.length <= RATCHET_BASELINES.G5,
-      `G5 regression: ${hits.length} > baseline ${RATCHET_BASELINES.G5}\n${hits.join("\n")}`,
+      deskHits.length <= DESKTOP_BASELINES.G5,
+      `G5 desktop regression: ${deskHits.length} > ${DESKTOP_BASELINES.G5}\n${deskHits.join("\n")}`,
+    );
+
+    const portalHits = scanCoreCssViolations(
+      readFileSync(resolve(webUiRoot, "portal/styles.css"), "utf8"),
+    ).map((hit) => `portal/styles.css: ${hit}`);
+    assert.ok(
+      portalHits.length <= PORTAL_LEGACY_BASELINES.G5,
+      `G5 portal legacy regression: ${portalHits.length} > ${PORTAL_LEGACY_BASELINES.G5}\n${portalHits.join("\n")}`,
     );
   });
 
-  it("G10: shortPeerId calls in rendering paths stay at or below baseline", () => {
-    const hits = [];
-    for (const file of [
-      ...walk(resolve(webUiRoot, "desktop"), (p) => p.endsWith(".tsx")),
-      ...walk(resolve(webUiRoot, "portal"), (p) => p.endsWith(".ts")),
-    ]) {
+  it("G10: shortPeerId calls in rendering paths are 0 across desktop and portal", () => {
+    const deskHits = [];
+    for (const file of walk(resolve(webUiRoot, "desktop"), (p) => p.endsWith(".tsx"))) {
       const rel = relative(webUiRoot, file);
       const src = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
       for (const m of src.matchAll(/\bshortPeerId\s*\(/g)) {
-        hits.push(`${rel}: ${m[0]}`);
+        deskHits.push(`${rel}: ${m[0]}`);
       }
     }
     assert.ok(
-      hits.length <= RATCHET_BASELINES.G10,
-      `G10 regression: ${hits.length} > baseline ${RATCHET_BASELINES.G10}\n${hits.join("\n")}`,
+      deskHits.length <= DESKTOP_BASELINES.G10,
+      `G10 desktop regression: ${deskHits.length} > ${DESKTOP_BASELINES.G10}\n${deskHits.join("\n")}`,
+    );
+
+    const portalHits = [];
+    for (const file of walk(resolve(webUiRoot, "portal"), (p) => p.endsWith(".ts"))) {
+      const rel = relative(webUiRoot, file);
+      const src = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+      for (const m of src.matchAll(/\bshortPeerId\s*\(/g)) {
+        portalHits.push(`${rel}: ${m[0]}`);
+      }
+    }
+    assert.ok(
+      portalHits.length <= PORTAL_LEGACY_BASELINES.G10,
+      `G10 portal regression: ${portalHits.length} > ${PORTAL_LEGACY_BASELINES.G10}\n${portalHits.join("\n")}`,
     );
   });
 
-  it("G13: default-state colored badges (Trusted / Tier0) stay at or below baseline", () => {
+  it("G13: default-state colored badges (Trusted / Tier0) are strictly 0", () => {
     const hits = [];
     const trustSrc = readFileSync(resolve(webUiRoot, "shared/trust_state_view.ts"), "utf8");
     if (/Trusted:\s*\{[\s\S]*?tone:\s*"success"/.test(trustSrc)) {
@@ -236,8 +302,8 @@ describe("G1-G5, G10, G13 copy & style ratchet gates (DESIGN.md §5)", () => {
       hits.push("desktop/components.tsx: Tier0 -> gy-badge-direct");
     }
     assert.ok(
-      hits.length <= RATCHET_BASELINES.G13,
-      `G13 regression: ${hits.length} > baseline ${RATCHET_BASELINES.G13}\n${hits.join("\n")}`,
+      hits.length <= DESKTOP_BASELINES.G13,
+      `G13 regression: ${hits.length} > ${DESKTOP_BASELINES.G13}\n${hits.join("\n")}`,
     );
   });
 });
