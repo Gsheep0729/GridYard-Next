@@ -8,7 +8,7 @@ import type { JSX, KeyboardEvent } from "react";
 
 import { decodeCard } from "../../shared/connect_card.js";
 import { lanOrLoopbackIpSchema } from "../../shared/schemas.js";
-import { QrCodeSvg } from "../components.js";
+import { EmptyGeoMark, QrCodeSvg } from "../components.js";
 import { Icon } from "../icons.js";
 import { getPeerDisplayLabel, peerToDtoTarget } from "../state.js";
 import type { DesktopState, PeerEntry } from "../state.js";
@@ -182,9 +182,12 @@ export function ConversationsView({
   const renderEmptyOnboarding = (): JSX.Element => (
     <div className="gy-empty-onboard-wrap">
       <div className="gy-empty-onboard-card">
-        <div className="gy-empty-onboard-head">
-          <h1 className="gy-view-title">开始传文件</h1>
-          <p className="gy-view-subtitle">选择任意一种方式建立第一次连接，无需记住长编号。</p>
+        <div className="gy-empty-onboard-brand-row">
+          <EmptyGeoMark variant="conversations" />
+          <div className="gy-empty-onboard-head">
+            <h1 className="gy-view-title">开始传文件</h1>
+            <p className="gy-view-subtitle">选择任意一种方式建立第一次连接，无需记住长编号。</p>
+          </div>
         </div>
         <div className="gy-empty-onboard-grid">
           <section className="gy-onboard-col" aria-label="让对方找到我">
@@ -433,9 +436,6 @@ export function ConversationsView({
                   ))
                 )}
               </div>
-              {selectedPeer !== null && state.inquiryPreview !== null && (
-                <InquiryPreviewCard state={state} actions={actions} />
-              )}
               <div className="gy-nearby-fallback">
                 <div className="gy-nearby-fallback-title">跨网段或没找到对方？</div>
                 {renderFallbackInput("gy-nearby-addr")}
@@ -446,7 +446,14 @@ export function ConversationsView({
       </aside>
 
       {selectedPeer !== null ? (
-        <ConversationTimelinePane state={state} peer={selectedPeer} actions={actions} />
+        <div className="gy-timeline-slot">
+          {state.inquiryPreview !== null && (
+            <div className="gy-inquiry-dock">
+              <InquiryPreviewCard state={state} actions={actions} />
+            </div>
+          )}
+          <ConversationTimelinePane state={state} peer={selectedPeer} actions={actions} />
+        </div>
       ) : (
         renderEmptyOnboarding()
       )}

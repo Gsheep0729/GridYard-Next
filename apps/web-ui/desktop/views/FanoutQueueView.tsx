@@ -6,7 +6,7 @@ import type { JSX } from "react";
 
 import { formatBytes } from "../../shared/format.js";
 import { canSelectFanoutPeer, getFanoutBlockReason } from "../../shared/trust_state_view.js";
-import { ProgressBar } from "../components.js";
+import { EmptyGeoMark, ProgressBar } from "../components.js";
 import { Icon } from "../icons.js";
 import { computeTransferRate } from "../timeline/timeline_model.js";
 import {
@@ -217,7 +217,10 @@ export function FanoutQueueView({
             </div>
           </div>
           {sourceCount === 0 ? (
-            <div className="gy-empty-inline">暂未选择文件，可点击「添加文件」或直接拖入窗口。</div>
+            <div className="gy-empty-inline gy-empty-inline-geo">
+              <EmptyGeoMark variant="fanout" compact />
+              <span>暂未选择文件，可点击「添加文件」或直接拖入窗口。</span>
+            </div>
           ) : (
             <div className="gy-flat-list">
               {state.pendingSources.map((src) => (
@@ -262,8 +265,9 @@ export function FanoutQueueView({
             </div>
           </div>
           {peers.length === 0 ? (
-            <div className="gy-empty-inline">
-              暂无设备，请先前往「会话」查找并配对。
+            <div className="gy-empty-inline gy-empty-inline-geo">
+              <EmptyGeoMark variant="fanout" compact />
+              <span>暂无设备，请先前往「会话」查找并配对。</span>
             </div>
           ) : (
             <div className="gy-flat-list">

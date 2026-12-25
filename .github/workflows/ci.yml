@@ -99,7 +99,7 @@ jobs:
           cargo clippy -p gridyard-web-portal --features test-util --all-targets -- -D warnings
           cargo test --workspace
           cargo deny --locked check licenses
-          ! cargo tree -e normal | grep -Eq '\b(tauri|wry|tao|webkit2gtk)\b'
+          ! cargo tree --locked -e normal | grep -Eq '\b(tauri|wry|tao|webkit2gtk)\b'
 
       - name: Desktop Tauri shell fmt, clippy, test, and license gate
         shell: bash

@@ -26,6 +26,8 @@ import {
   subscribeEvents,
   subscribeNativeFileDrop,
 } from "./bridge.js";
+import { readClipboardConnectCard } from "./clipboard_card.js";
+import type { ClipboardCardCandidate } from "./clipboard_card.js";
 import {
   HttpCompatAlertDialog,
   MismatchRevokeDialog,
@@ -77,7 +79,10 @@ function DesktopApp(): JSX.Element {
     createInitialDesktopState,
   );
   const [dragging, setDragging] = useState(false);
+  const [clipboardCard, setClipboardCard] = useState<ClipboardCardCandidate | null>(null);
   const dragDepthRef = useRef(0);
+  const dismissedClipboardCardsRef = useRef<Set<string>>(new Set());
+  const clipboardSeqRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
   const probeTimersRef = useRef(new Map<string, number>());
@@ -376,6 +381,42 @@ function DesktopApp(): JSX.Element {
       document.removeEventListener("visibilitychange", onFocusOrVis);
     };
   }, [state.isPreview, state.preferences.presence_auto_refresh]);
+
+  // Passive GY1- connect card clipboard perception on focus/visible (never logs, auto-connects, or prompts permissions).
+  useEffect(() => {
+    const checkClipboard = (): void => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      clipboardSeqRef.current += 1;
+      const seq = clipboardSeqRef.current;
+      const readText =
+        typeof navigator !== "undefined" && typeof navigator.clipboard?.readText === "function"
+          ? () => navigator.clipboard.readText()
+          : undefined;
+      void readClipboardConnectCard(readText, {
+        selfPeerId: stateRef.current.deviceId,
+        dismissedKeys: dismissedClipboardCardsRef.current,
+      }).then((candidate) => {
+        if (seq === clipboardSeqRef.current && candidate !== null) {
+          setClipboardCard(candidate);
+        }
+      });
+    };
+    const onFocus = (): void => checkClipboard();
+    const onVisibility = (): void => {
+      if (document.visibilityState === "visible") {
+        checkClipboard();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clipboardSeqRef.current += 1;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   // Prevent WebKitGTK default navigation when dragging files onto the window.
   useEffect(() => {
@@ -990,7 +1031,51 @@ function DesktopApp(): JSX.Element {
         </nav>
 
         <main id="gy-main" className="gy-view-root" tabIndex={-1}>
+          {clipboardCard !== null && (
+            <div className="gy-clipboard-card-bar" role="status" aria-label="检测到连接名片">
+              <span className="gy-banner-content">
+                <Icon name="qrcode" size={16} />
+                <span>检测到连接名片：{clipboardCard.decoded.device_name || "未命名设备"}</span>
+              </span>
+              <div className="gy-row">
+                <button
+                  type="button"
+                  className="gy-btn gy-btn-sm"
+                  onClick={() => {
+                    dismissedClipboardCardsRef.current.add(clipboardCard.normalizedKey);
+                    const decoded = clipboardCard.decoded;
+                    setClipboardCard(null);
+                    dispatch({
+                      type: "SET_INQUIRY_PREVIEW",
+                      preview: {
+                        peerId: decoded.peer_id,
+                        deviceName: decoded.device_name || "未命名设备",
+                        addresses: decoded.addresses,
+                        tcpPort: decoded.tcp_port,
+                        source: "card",
+                      },
+                    });
+                    dispatch({ type: "SET_VIEW", view: "conversations" });
+                    dispatch({ type: "SET_CONVERSATIONS_TAB", tab: "nearby" });
+                  }}
+                >
+                  查看并连接
+                </button>
+                <button
+                  type="button"
+                  className="gy-btn gy-btn-ghost gy-btn-sm"
+                  onClick={() => {
+                    dismissedClipboardCardsRef.current.add(clipboardCard.normalizedKey);
+                    setClipboardCard(null);
+                  }}
+                >
+                  忽略
+                </button>
+              </div>
+            </div>
+          )}
           <div
+            key={state.activeView}
             id={`gy-panel-${state.activeView}`}
             className="gy-view-panel"
             role="tabpanel"

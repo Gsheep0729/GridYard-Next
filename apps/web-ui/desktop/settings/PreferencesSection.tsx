@@ -5,11 +5,13 @@ import { useEffect, useState } from "react";
 import type { JSX } from "react";
 
 import { formatBytes } from "../../shared/format.js";
-import { isDecimalU64, safeAbsolutePathSchema } from "../../shared/schemas.js";
+import { safeAbsolutePathSchema } from "../../shared/schemas.js";
 import type { PreferenceKey } from "../../shared/schemas.js";
 import type { DesktopState } from "../state.js";
 import { partitionLanCandidates, sanitizeHostDisplayName } from "../timeline/timeline_model.js";
 import type { ViewActions } from "../views/types.js";
+import { bytesToQuotaInput, quotaInputToBytes } from "./quota_format.js";
+import type { QuotaUnit } from "./quota_format.js";
 
 export function PreferencesSection({
   state,
@@ -29,7 +31,9 @@ export function PreferencesSection({
   const [listenPortInput, setListenPortInput] = useState(
     prefs.listen_port !== null ? String(prefs.listen_port) : "",
   );
-  const [quotaInput, setQuotaInput] = useState(prefs.resume_quota_bytes);
+  const initialQuota = bytesToQuotaInput(prefs.resume_quota_bytes);
+  const [quotaAmount, setQuotaAmount] = useState(initialQuota.amount);
+  const [quotaUnit, setQuotaUnit] = useState<QuotaUnit>(initialQuota.unit);
   const [ttlInput, setTtlInput] = useState(String(prefs.resume_ttl_hours));
   const [fieldError, setFieldError] = useState<string | null>(null);
 
@@ -46,7 +50,9 @@ export function PreferencesSection({
   }, [prefs.listen_port]);
 
   useEffect(() => {
-    setQuotaInput(prefs.resume_quota_bytes);
+    const nextQuota = bytesToQuotaInput(prefs.resume_quota_bytes);
+    setQuotaAmount(nextQuota.amount);
+    setQuotaUnit(nextQuota.unit);
   }, [prefs.resume_quota_bytes]);
 
   useEffect(() => {
@@ -101,10 +107,10 @@ export function PreferencesSection({
   };
 
   const handleSaveResumePolicy = (): void => {
-    const q = quotaInput.trim();
+    const converted = quotaInputToBytes(quotaAmount, quotaUnit);
     const ttlNum = Number(ttlInput.trim());
-    if (!isDecimalU64(q)) {
-      setFieldError("续传配额须为非负十进制整数（字节）");
+    if (!converted.ok) {
+      setFieldError(converted.error);
       return;
     }
     if (!Number.isInteger(ttlNum) || ttlNum < 1 || ttlNum > 8760) {
@@ -112,7 +118,7 @@ export function PreferencesSection({
       return;
     }
     void (async () => {
-      const okQuota = await actions.setPreference("resume_quota_bytes", q);
+      const okQuota = await actions.setPreference("resume_quota_bytes", converted.bytes);
       const okTtl = await actions.setPreference("resume_ttl_hours", ttlNum, "已保存续传策略");
       if (!okQuota || !okTtl) {
         setFieldError("部分续传设置未能保存，请稍后重试");
@@ -220,13 +226,26 @@ export function PreferencesSection({
 
         <div className="gy-grid-2">
           <div className="gy-field">
-            <label className="gy-label" htmlFor="gy-pref-quota">续传配额（字节，当前 {formatBytes(prefs.resume_quota_bytes)}）</label>
-            <input
-              id="gy-pref-quota"
-              className="gy-input gy-mono"
-              value={quotaInput}
-              onChange={(ev) => setQuotaInput(ev.target.value)}
-            />
+            <label className="gy-label" htmlFor="gy-pref-quota">续传配额（当前 {formatBytes(prefs.resume_quota_bytes)}）</label>
+            <div className="gy-quota-input-group">
+              <input
+                id="gy-pref-quota"
+                className="gy-input gy-mono gy-input-grow"
+                inputMode="numeric"
+                value={quotaAmount}
+                onChange={(ev) => setQuotaAmount(ev.target.value)}
+              />
+              <select
+                id="gy-pref-quota-unit"
+                className="gy-files-select gy-quota-unit-select"
+                aria-label="续传配额单位"
+                value={quotaUnit}
+                onChange={(ev) => setQuotaUnit(ev.target.value === "MiB" ? "MiB" : "GiB")}
+              >
+                <option value="GiB">GiB</option>
+                <option value="MiB">MiB</option>
+              </select>
+            </div>
           </div>
           <div className="gy-field">
             <label className="gy-label" htmlFor="gy-pref-ttl">续传保留小时（1–8760）</label>

@@ -12,6 +12,7 @@ import type {
   ReceivedFileCategory,
   ReceivedFileSort,
 } from "../../shared/schemas.js";
+import { EmptyGeoMark } from "../components.js";
 import { Icon } from "../icons.js";
 import type { DesktopIconName } from "../icons.js";
 import { getPeerDisplayName, parseMsString } from "../state.js";
@@ -227,6 +228,11 @@ export function FilesView({
               <span className="gy-files-dir-path gy-mono gy-tabular">
                 {receiveDir ?? "尚未设置接收目录"}
               </span>
+              {state.portal.running && (
+                <span className="gy-muted-text gy-files-dir-hint">
+                  手机传文件运行中，请先停止后再更改接收目录。
+                </span>
+              )}
             </div>
           </div>
           <div className="gy-files-dir-actions gy-wrap">
@@ -356,7 +362,7 @@ export function FilesView({
             </div>
           ) : state.receivedFiles.length === 0 ? (
             <div className="gy-files-empty">
-              <Icon name="folder" size={24} />
+              <EmptyGeoMark variant="files" />
               <span>
                 {filter.query.length > 0 || filter.category !== "all" || filter.source !== "all"
                   ? "没有符合当前筛选条件的文件"

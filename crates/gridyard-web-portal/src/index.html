@@ -1646,7 +1646,7 @@ code {
 <body>
   <div class="gy-endpoint-strip" role="note">
     <span class="gy-icon-slot" data-icon="monitor" data-icon-size="15" aria-hidden="true"></span>
-    <span>本地桌面端即本次 Web 互传终点（一期不支持浏览器断点续传）</span>
+    <span>本地桌面端即本次 Web 互传终点（当前版本不支持浏览器断点续传）</span>
   </div>
 
   <main class="gy-shell">
@@ -1715,7 +1715,7 @@ code {
       <p class="gy-banner-meta gy-tabular">
         <strong id="lock-countdown">剩余 60 秒</strong>后可重试（约 <span id="lock-until">--:--:--</span> 解锁）
       </p>
-      <p class="gy-banner-text">当前会话令牌已作废轮换。等待倒计时结束后，在本地桌面端查看新生成的 6 位 PIN。</p>
+      <p class="gy-banner-text">此前登录已自动退出，倒计时结束后请在本地桌面端查看新生成的 6 位 PIN 重新输入。</p>
     </aside>
 
     <aside id="transient-banner" class="gy-banner gy-banner-warning" role="status" aria-live="polite" hidden>
@@ -1723,7 +1723,7 @@ code {
         <span class="gy-icon-slot" data-icon="refresh" data-icon-size="18" aria-hidden="true"></span>
         <strong id="transient-title">暂时无法连接到桌面端</strong>
       </div>
-      <p id="transient-text" class="gy-banner-text">已保留本页会话令牌，请稍后重试连接。</p>
+      <p id="transient-text" class="gy-banner-text">已保留当前登录状态，请稍后重试连接。</p>
       <button id="retry-restore-btn" class="gy-btn gy-btn-secondary" type="button">重试连接</button>
     </aside>
 
@@ -1809,7 +1809,7 @@ code {
         <span id="ws-status" class="gy-meta-chip">实时通道连接中</span>
       </div>
 
-      <p class="gy-card-desc">文件直接流式发送到本地桌面端，不经任何中转。一期不支持浏览器断点续传，单文件上限 4 GB。</p>
+      <p class="gy-card-desc">文件直接流式发送到本地桌面端，不经任何中转。当前版本不支持浏览器断点续传，单文件上限 4 GB。</p>
 
       <label id="dropzone" class="gy-dropzone" for="file">
         <span class="gy-dropzone-icon" data-icon="upload" data-icon-size="24" aria-hidden="true"></span>
@@ -1838,7 +1838,7 @@ code {
           <span class="gy-icon-slot" data-icon="alert" data-icon-size="18" aria-hidden="true"></span>
           <strong id="upload-error-title">上传中断，结果待确认</strong>
         </div>
-        <p id="upload-error-text" class="gy-banner-text">未能完成文件保存，浏览器未收到服务端终态回执，请在桌面端核查正式文件与 .part 临时文件（一期不支持浏览器断点续传，请重新发送）。</p>
+        <p id="upload-error-text" class="gy-banner-text">未能完成文件保存，浏览器未收到服务端终态回执，请在桌面端核查正式文件与 .part 临时文件（当前版本不支持浏览器断点续传，请重新发送）。</p>
       </aside>
 
       <aside id="upload-receipt" class="gy-receipt" role="status" aria-live="polite" hidden>

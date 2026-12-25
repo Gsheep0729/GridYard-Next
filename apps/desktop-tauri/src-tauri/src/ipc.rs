@@ -466,7 +466,23 @@ fn simplify_windows_verbatim_path(path: &str) -> String {
         return path.to_owned();
     }
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
-        if !rest.split(['\\', '/']).any(|seg| seg == "..") {
+        let mut parts = rest.split('\\');
+        let valid_unc = matches!(
+            (parts.next(), parts.next()),
+            (Some(server), Some(share))
+                if !server.is_empty()
+                    && !share.is_empty()
+                    && server != "."
+                    && server != ".."
+                    && share != "."
+                    && share != ".."
+                    && !server.contains('/')
+                    && !share.contains('/')
+        );
+        if valid_unc
+            && 2usize.saturating_add(rest.len()) <= 248
+            && !rest.split(['\\', '/']).any(|seg| seg == "..")
+        {
             return format!(r"\\{rest}");
         }
         return path.to_owned();
@@ -629,5 +645,28 @@ mod tests {
             simplify_windows_verbatim_path(r"\\?\C:\Users\..\secret"),
             r"\\?\C:\Users\..\secret"
         );
+        // UNC boundary guards: require non-empty server\share, reject .. and \0, enforce <= 248.
+        for bad_unc in [
+            r"\\?\UNC\server",
+            r"\\?\UNC\server\",
+            r"\\?\UNC\\share",
+            r"\\?\UNC\.\share\file",
+            r"\\?\UNC\server\..\file",
+            r"\\?\UNC\server\share\..\secret",
+            "\\\\?\\UNC\\server\\share\\bad\0name",
+        ] {
+            assert_eq!(
+                simplify_windows_verbatim_path(bad_unc),
+                bad_unc,
+                "bad UNC should stay verbatim: {bad_unc}"
+            );
+        }
+        // Simplified UNC length = 2 ("\\") + len("s\\h\\") + len(tail) = 6 + tail.
+        let unc_248 = format!(r"\\?\UNC\s\h\{}", "a".repeat(242));
+        let expected_248 = format!(r"\\s\h\{}", "a".repeat(242));
+        assert_eq!(expected_248.len(), 248);
+        assert_eq!(simplify_windows_verbatim_path(&unc_248), expected_248);
+        let unc_249 = format!(r"\\?\UNC\s\h\{}", "a".repeat(243));
+        assert_eq!(simplify_windows_verbatim_path(&unc_249), unc_249);
     }
 }
