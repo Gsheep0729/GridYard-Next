@@ -504,23 +504,19 @@ class _SelfTest(unittest.TestCase):
 
     def test_build_license_checker_cmd_windows_and_posix(self) -> None:
         web_ui = Path("apps/web-ui")
-        cmd_win = build_license_checker_cmd(
-            Path("C:/tools/license-checker.cmd"), web_ui, is_windows=True
-        )
-        self.assertEqual(cmd_win[:2], ["cmd.exe", "/c"])
-        cmd_bat = build_license_checker_cmd(
-            Path("C:/tools/license-checker.BAT"), web_ui, is_windows=True
-        )
-        self.assertEqual(cmd_bat[:2], ["cmd.exe", "/c"])
-        cmd_exe = build_license_checker_cmd(
-            Path("C:/tools/license-checker.exe"), web_ui, is_windows=True
-        )
-        self.assertNotEqual(cmd_exe[0], "cmd.exe")
-        cmd_posix = build_license_checker_cmd(
-            Path("/usr/bin/license-checker"), web_ui, is_windows=False
-        )
+        win_cmd = Path("C:/tools/license-checker.cmd")
+        cmd_win = build_license_checker_cmd(win_cmd, web_ui, is_windows=True)
+        self.assertEqual(cmd_win, ["cmd.exe", "/c", str(win_cmd), "--json", "--start", str(web_ui)])
+        win_bat = Path("C:/tools/license-checker.BAT")
+        cmd_bat = build_license_checker_cmd(win_bat, web_ui, is_windows=True)
+        self.assertEqual(cmd_bat, ["cmd.exe", "/c", str(win_bat), "--json", "--start", str(web_ui)])
+        win_exe = Path("C:/tools/license-checker.exe")
+        cmd_exe = build_license_checker_cmd(win_exe, web_ui, is_windows=True)
+        self.assertEqual(cmd_exe, [str(win_exe), "--json", "--start", str(web_ui)])
+        posix_checker = Path("/usr/bin/license-checker")
+        cmd_posix = build_license_checker_cmd(posix_checker, web_ui, is_windows=False)
         self.assertEqual(
-            cmd_posix, ["/usr/bin/license-checker", "--json", "--start", str(web_ui)]
+            cmd_posix, [str(posix_checker), "--json", "--start", str(web_ui)]
         )
 
 

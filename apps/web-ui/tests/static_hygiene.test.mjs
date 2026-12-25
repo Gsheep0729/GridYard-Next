@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webUiRoot = resolve(here, "..");
@@ -74,7 +74,7 @@ describe("apps/web-ui static hygiene & design red lines", () => {
         const stripped = file.endsWith(".ts") || file.endsWith(".tsx")
           ? text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")
           : text;
-        const isBundledJs = file.includes("/dist/") && file.endsWith(".js");
+        const isBundledJs = file.replaceAll("\\", "/").includes("/dist/") && file.endsWith(".js");
         const bad = findExternalUrls(stripped, isBundledJs);
         assert.deepEqual(bad, [], `external URL(s) found in ${file}: ${bad.join(", ")}`);
       }
@@ -243,8 +243,8 @@ describe("apps/web-ui static hygiene & design red lines", () => {
         outfile: deskOut,
         logLevel: "silent",
       });
-      const dataMod = await import(dataOut);
-      const deskMod = await import(deskOut);
+      const dataMod = await import(pathToFileURL(dataOut).href);
+      const deskMod = await import(pathToFileURL(deskOut).href);
       assert.deepEqual([...deskMod.DESKTOP_ICON_NAMES], [...dataMod.ICON_NAMES]);
       assert.equal(dataMod.DEFAULT_ICON_VIEWBOX, "0 0 24 24");
       assert.equal(dataMod.BRAND_ICON_VIEWBOX, "0 0 256 256");

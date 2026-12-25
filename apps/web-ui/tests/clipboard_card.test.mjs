@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webUiRoot = resolve(here, "..");
@@ -27,7 +27,7 @@ async function loadMod(relPath, outName) {
     outfile,
     logLevel: "silent",
   });
-  return import(outfile);
+  return import(pathToFileURL(outfile).href);
 }
 
 const card = await loadMod("shared/connect_card.ts", "connect_card");

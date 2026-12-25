@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webUiRoot = resolve(here, "..");
@@ -26,7 +26,7 @@ await build({
   outfile,
   logLevel: "silent",
 });
-const q = await import(outfile);
+const q = await import(pathToFileURL(outfile).href);
 
 describe("resume_quota_bytes MiB/GiB conversion", () => {
   it("formats exact GiB, MiB, and 0 values losslessly", () => {

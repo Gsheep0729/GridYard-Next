@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webUiRoot = resolve(here, "..");
@@ -34,7 +34,7 @@ async function loadTsModule(relPath, outName) {
     outfile,
     logLevel: "silent",
   });
-  return import(outfile);
+  return import(pathToFileURL(outfile).href);
 }
 
 const schemas = await loadTsModule("shared/schemas.ts", "schemas");

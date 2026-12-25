@@ -116,3 +116,11 @@
 - **红线核验**：分支 `feat/t025-ci-3os-green-and-crossplatform-sweep`，`HEAD=cd1c1cd`（未执行 `commit`/`push`/`merge`/`rebase`）；`git diff --name-only` 仅含 24 个白名单代码/测试/脚本文件 + 本文 + `docs/STATUS.md`（仅顶部与 §1.3）；`crates/gridyard-core/tests/core_e2e.rs` 仅 `L491` 单行 `Box::pin` → `std::pin::pin!`。
 - **需总控拍板的唯一异常**：`docs/specs/03-storage-sqlite-and-backup.md` §8 锁定 Windows 单实例互斥量为全局固定名 `Local\GridYard-Next.SingleInstance`，在 `windows-latest` CI 跑 `cargo test --workspace` 时会导致同进程多节点 `CoreRuntime` 集成测试（`t014`/`t015`/`t019`/`t023`）与并发 `Storage::open` 测试互抢报 `AnotherInstanceRunning`（详见 Stage A3 方案 A/B）。
 - **建议总控验收提交说明**：`fix(ci): T-025 cross-platform 3-OS CI fixes, Rust 1.101 box_pin/cfg sweep, and T-024 minor follow-ups`
+
+## 4. Run `#16`（`a39ea29`）实测复盘与二次修绿
+- **Run `#16`（ID `51800329804`，`main @ a39ea29`）**：**Linux 已全绿（`success`，9m 34s）**；Run `#15` 全部 3 个阻断错误已根除。
+- **新暴露的 2 个故障 + 1 组提前拦截的 Windows 必挂点**：
+  1. **Windows `scripts/generate_sbom.py:522`**：`test_build_license_checker_cmd_windows_and_posix` 在 Windows 上 `Path("/usr/bin/license-checker")` 渲染为反斜杠 `\\usr\\bin\\license-checker` 导致字面量断言失败 → 改为与 `str(posix_checker)` / `str(win_*)` 对比（本地已通过 POSIX 自测与 `PureWindowsPath` 模拟校验）。
+  2. **macOS `crates/gridyard-core/tests/core_e2e.rs:{817,1768,1775,1782}`**：`oracle_1_to_5_real_components` 超时等待 `TransferReq`、`oracle_6_to_10_core_trust_r3_relay_web_and_shutdown` 报 `r3.connection_established == false`，根因是 macOS `lo0` 默认仅配置 `127.0.0.1` 而测试使用了 `127.0.0.2..11`（`NetNode` 本身已绑通配地址，各端点端口互异）→ 全部改为 `Ipv4Addr::LOCALHOST`（本地 `cargo fmt`、`clippy -D warnings`、`core_e2e` **4/4 pass in 3.11s**）。
+  3. **提前拦截 Windows 前端测试必挂点（8 文件）**：`apps/web-ui/tests/{clipboard_card,components,connect_card,contract_parity,qr,quota_format,relay_invite,static_hygiene}.test.mjs` 的 10 处动态 `import(<绝对路径>)` 统一包裹 `pathToFileURL(...).href`（防 Node.js Windows `ERR_UNSUPPORTED_ESM_URL_SCHEME`）；`static_hygiene.test.mjs:77` `file.includes("/dist/")` 改 `file.replaceAll("\\", "/").includes("/dist/")`（防 Windows 反斜杠漏判 bundled JS）。
+- **仍需观察**：Windows Run `#17` 通过前端与 SBOM 后若进入 `cargo test --workspace`，仍可能触发 `docs/specs/03-storage-sqlite-and-backup.md` §8 锁定的全局固定互斥量 `Local\GridYard-Next.SingleInstance` 冲突（待用户拍板方案 A/B）。

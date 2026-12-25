@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -27,7 +27,7 @@ async function loadTs(relPath, outName) {
     outfile,
     logLevel: "silent",
   });
-  return import(outfile);
+  return import(pathToFileURL(outfile).href);
 }
 
 const relay = await loadTs("shared/relay_invite.ts", "relay_invite");
