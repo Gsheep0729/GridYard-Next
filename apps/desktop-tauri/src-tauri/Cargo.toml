@@ -24,6 +24,7 @@ gridyard-web-portal = { path = "../../../crates/gridyard-web-portal" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "macros", "signal", "io-util"] }
 dirs = "7"
 tracing = { version = "0.1", default-features = false, features = ["std"] }

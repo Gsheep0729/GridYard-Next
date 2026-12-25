@@ -1,7 +1,7 @@
 # 03 — SQLite 存储、信任库隔离、业务备份与跨平台原子发布（Storage, Trust Pins & fs-atomic）
 
-- **文档状态**：**`FROZEN (v1.1, 2026-12-20)`** —— `gridyard-storage` 与 `gridyard-fs-atomic`（`T-010`）的唯一实现依据，亦是 `gridyard-core` / `gridyard-web-portal`（`T-011`）调用二者时的契约（v1.1 合入 `DEC-022` 与 Wave 4 安全加固勘误）。
-- **依据来源**：`AGENTS.md` §2.2、§2.3、§2.5；`docs/decisions/DECISION-REGISTER.md` v2.1（`DEC-007`/`008`/`009`/`017`/`018`/`020`/`022`）；`docs/adr/ADR-001-architecture.md` v1.4（§1.2、§4 模块 4–5）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D16`–`D19`）；`docs/design/03-screens-and-security-ux-spec.md` §7.1；升格对象 `docs/handoffs/spec-drafts/03-storage-sqlite-and-backup.draft.md`；`P0-M2`/`M6` 实测收据与 `T-010` Wave 1/4 实测。
+- **文档状态**：**`FROZEN (v1.2, 2026-12-25)`** —— `gridyard-storage` 与 `gridyard-fs-atomic`（`T-010`）的唯一实现依据，亦是 `gridyard-core` / `gridyard-web-portal`（`T-011`）调用二者时的契约（v1.2 合入 `DEC-024` B13 `listen_port` 与 `DEC-025` Wave 1 `peers_cache v2` 及 `BackupDocument.peer_aliases`）。
+- **依据来源**：`AGENTS.md` §2.2、§2.3、§2.5；`docs/decisions/DECISION-REGISTER.md` v2.3（`DEC-007`/`008`/`009`/`017`/`018`/`020`/`022`/`024`/`025`）；`docs/adr/ADR-001-architecture.md` v1.4（§1.2、§4 模块 4–5）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D16`–`D19`）；`docs/design/03-screens-and-security-ux-spec.md` §7.1；升格对象 `docs/handoffs/spec-drafts/03-storage-sqlite-and-backup.draft.md`；`P0-M2`/`M6` 实测收据与 `T-010` Wave 1/4 实测。
 - **变更控制**：表结构、迁移策略、PRAGMA、隔离命名、信任库格式与 `fs-atomic` API 签名的变更，必须先在 `DECISION-REGISTER.md` 登记并取得用户确认。
 - **关联规格**：错误码见 `02`；`.part` 生命周期与续传语义见 `01` §11。
 
@@ -111,12 +111,23 @@ CREATE INDEX idx_sessions_peer_time ON transfer_sessions(peer_id, created_at_ms)
 ```
 
 - `UNIQUE(session_id, file_index)` 的自动索引已覆盖 `(session_id, file_index)` 查询，不再重复建索引。`transfer_sessions` 仅在硬终态或成功节点落库（`DEC-008`；可续传在途态 `Interrupted` 不归档为 `terminal_state`，见 `01` §11 / `DEC-022`）。
+- **DDL 增量（迁移 `v2`，`DEC-025` Wave 1 / `B3` `peers_cache v1 → v2`）**：保留既有 `v1` 四列（`peer_id`、`display_name`、`last_seen_ms`、`last_tier`），无损新增以下三列：
+
+```sql
+ALTER TABLE peers_cache ADD COLUMN alias TEXT CHECK (alias IS NULL OR length(CAST(alias AS BLOB)) <= 64);
+ALTER TABLE peers_cache ADD COLUMN last_addrs_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE peers_cache ADD COLUMN last_tcp_port INTEGER CHECK (last_tcp_port IS NULL OR (last_tcp_port BETWEEN 1 AND 65535));
+```
+
+  - `alias` 校验：`trim()` 后 UTF-8 `≤ 64 B`（`MAX_PEER_ALIAS_BYTES = 64`）、禁控制字符与 `\0`；传 `None` 或裁剪后空串存 `NULL`；
+  - `last_addrs_json` 最多保存 `4` 个私网/链路本地/ULA IP 字面量（按 `01` 附录 A.4 优先级与近期成功连接维护）；
+  - **写入门禁**：仅在 `PairingCompleted`、`TrustChanged`、`PeerConnectionChanged` 及已配对设备的 `PeerDiscovered` 时 `upsert`，**严禁写入未认证发现候选**。
 
 ### 3.3 迁移策略
 
-- 迁移为常量表 `MIGRATIONS: &[(version: u32, sql: &str)]`，`PRAGMA user_version` 必须等于 `schema_migrations` 的最大 `version`。
-- 启动：`user_version == 0` 且库为空 → 单事务内应用全部迁移；`user_version < 最新` → 严格前向、逐版本一事务；`user_version > 最新` → 降级只读打开（不迁移、不写），传输与信任不受影响。
-- **迁移前快照**：执行更高版本迁移前先 `VACUUM INTO` 生成 `gridyard.db.migrate-snapshot.v<from>.<ts_ms>`；快照失败或任一迁移失败 → 中止并 fail-closed（`HistoryStoreCorrupt`），绝不静默丢表。
+- 迁移为常量表 `MIGRATIONS: &[(version: u32, sql: &str)]`（Wave 1 升为 `&[(1, V1_DDL), (2, V2_DDL)]`，`LATEST_SCHEMA_VERSION = 2`），`PRAGMA user_version` 必须等于 `MAX(schema_migrations.version)`。
+- 启动：`user_version == 0` 且库为空 → 单事务内应用全部迁移；`user_version < 最新` → 严格前向、逐版本一事务（`v1 → v2` 执行前先校验并完成双校验 `PRAGMA user_version == MAX(schema_migrations.version) == 2`）；`user_version > 最新` → 降级只读打开（不迁移、不写），传输与信任不受影响。
+- **迁移前快照**：执行更高版本迁移前先 `VACUUM INTO` 生成 `gridyard.db.migrate-snapshot.v<from>.<ts_ms>`（如 `v1 → v2` 生成 `gridyard.db.migrate-snapshot.v1.<ts_ms>`）；快照失败或任一迁移失败 → 中止并 fail-closed（`HistoryStoreCorrupt`），绝不静默丢表。
 
 ### 3.4 `app_preferences` 封闭键集（`B2-D18`）
 
@@ -134,6 +145,7 @@ CREATE INDEX idx_sessions_peer_time ON transfer_sessions(peer_id, created_at_ms)
 | `device_name` | string（≤ 64 B） | 主机名 | 否 |
 | `web_portal_enabled` | boolean | `false` | 否 |
 | `web_portal_port` | 整数（`1024..=65535`） | `8443` | 否 |
+| `listen_port` | 整数（`1024..=65535`，`MIN_LISTEN_PORT = 1024`） | 无（首启 OS 分配后落库；冲突沿 `LISTEN_FALLBACK_PORTS = 8` 回退并写回；`GY_LISTEN_PORT` 仅作开发调试覆盖） | 否 |
 
 - 写入仅接受上表键与类型（严格 serde 模型）；**未知键保留不删、不导出**。HTTP 兼容档开启状态不落库（`04` §1.5）。
 
@@ -165,12 +177,12 @@ CREATE INDEX idx_sessions_peer_time ON transfer_sessions(peer_id, created_at_ms)
 
 | 分类 | 内容 |
 | :--- | :--- |
-| **导出白名单** | `transfer_sessions`、`transfer_items`、`chat_messages`、`app_preferences` 导出白名单键（§3.4）、`schema_version` |
-| **强制黑名单（严禁导出）** | Ed25519 私钥、身份密钥、`trust_pins.json`、Web PIN/Token（`secrets.json`）、门户 TLS 私钥、`.part`/`.part.meta`、临时文件、`peers_cache`（仅本机展示缓存） |
+| **导出白名单** | `transfer_sessions`、`transfer_items`、`chat_messages`、`app_preferences` 导出白名单键（§3.4）、`peer_aliases`（可选映射 `BTreeMap<PeerIdHex64, String>`，`DEC-025` Wave 1 同步启用，`#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]`，仅导出非空备注）、`schema_version` |
+| **强制黑名单（严禁导出）** | Ed25519 私钥、身份密钥、`trust_pins.json`、Web PIN/Token（`secrets.json`）、门户 TLS 私钥、`.part`/`.part.meta`、临时文件、`peers_cache` 瞬时展示列（`display_name`/`last_seen_ms`/`last_tier`/`last_addrs_json`/`last_tcp_port`） |
 
-- 导出文件 `gridyard-backup-<utc_ms>.json`：`{ "schema_version": 1, "exported_at_ms": "<u64s>", "transfer_sessions": [...], "transfer_items": [...], "chat_messages": [...], "app_preferences": { ... } }`；由 Storage Actor 在一致性快照上生成。
-- UI 必须以红/琥珀警示框明示：“业务备份导出仅包含历史记录与偏好设置，**不包含**本机私钥、身份密钥与信任库（`trust_pins.json`）。在新设备导入后，所有设备需重新核验完整 64 位指纹并配对。”
-- **导入防御**：文件上限 `MAX_BACKUP_IMPORT_BYTES = 67,108,864`（64 MiB）；`schema_version == 1`；全量经严格模型解析（未知字段拒收）；`session_id`/`peer_id`/`blake3_root` 必须是合法小写 hex；`rel_path`/`final_name` 仅作历史展示，**绝不**据此写磁盘；出现敏感键名（`pin`、`token`、`secret`、`private_key`、`spki`、`pins`）即整体拒收；导入在单事务内按主键追加，冲突跳过。
+- 导出文件 `gridyard-backup-<utc_ms>.json`：`{ "schema_version": 1, "exported_at_ms": "<u64s>", "transfer_sessions": [...], "transfer_items": [...], "chat_messages": [...], "app_preferences": { ... }, "peer_aliases": { ... } }`（`peer_aliases` 为空时省略）；由 Storage Actor 在一致性快照上生成。
+- UI 必须以红/琥珀警示框明示：“业务备份导出仅包含历史记录、备注与偏好设置，**不包含**本机私钥、身份密钥与信任库（`trust_pins.json`）。在新设备导入后，所有设备需重新核验完整 64 位指纹并配对。”
+- **导入防御**：文件上限 `MAX_BACKUP_IMPORT_BYTES = 67,108,864`（64 MiB）；`schema_version == 1`；全量经严格模型解析（未知字段拒收）；`session_id`/`peer_id`/`blake3_root` 必须是合法小写 hex；`peer_aliases` 逐项校验键为合法 64 位小写 hex、值为 `trim()` 后 UTF-8 `≤ 64 B` 且不含控制字符与 `\0`（绝不触碰 `trust_pins.json`）；`rel_path`/`final_name` 仅作历史展示，**绝不**据此写磁盘；出现敏感键名（`pin`、`token`、`secret`、`private_key`、`spki`、`pins`）即整体拒收；导入在单事务内按主键追加，冲突跳过。
 
 ## 7. `gridyard-fs-atomic` 契约（`DEC-007` / `DEC-020`）
 

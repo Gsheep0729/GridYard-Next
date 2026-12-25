@@ -42,7 +42,7 @@ BASELINES = {
     "docs/phase0/phase0-verification-and-survey.md": "46815bc150cdc133aa2678fdfd63df241b1ebee58df5d3031edb17deb6e01cdf",
     "docs/reviews/B1-B6-closure-matrix.md": "218e638aad5b33cd716684cf79d582856ad57100c7c18b54a4460bd8694a0996",
     "tests/e2e-oracle/README.md": "2a858df2f4656c23f05a1325a794fa24d28b95b0e750970b2359c8bfae01df33",
-    "THIRD_PARTY_NOTICES.md": "3c82960b20cbed4da98fed9ca18f1dceb076a86ef3669273fb5dd8bcabb1b249",
+    "THIRD_PARTY_NOTICES.md": "2f0d3d8c42fe09a6d0634cd0b7491f4b3a5c83ab42c39d60ba1f80c91ccab42b",
 }
 # 仅对此次实际读过的候选源码允许有界负向测试；变更后必须再次独立复核。
 TESTABLE_SOURCE_SHA256 = {
