@@ -124,3 +124,9 @@
   2. **macOS `crates/gridyard-core/tests/core_e2e.rs:{817,1768,1775,1782}`**：`oracle_1_to_5_real_components` 超时等待 `TransferReq`、`oracle_6_to_10_core_trust_r3_relay_web_and_shutdown` 报 `r3.connection_established == false`，根因是 macOS `lo0` 默认仅配置 `127.0.0.1` 而测试使用了 `127.0.0.2..11`（`NetNode` 本身已绑通配地址，各端点端口互异）→ 全部改为 `Ipv4Addr::LOCALHOST`（本地 `cargo fmt`、`clippy -D warnings`、`core_e2e` **4/4 pass in 3.11s**）。
   3. **提前拦截 Windows 前端测试必挂点（8 文件）**：`apps/web-ui/tests/{clipboard_card,components,connect_card,contract_parity,qr,quota_format,relay_invite,static_hygiene}.test.mjs` 的 10 处动态 `import(<绝对路径>)` 统一包裹 `pathToFileURL(...).href`（防 Node.js Windows `ERR_UNSUPPORTED_ESM_URL_SCHEME`）；`static_hygiene.test.mjs:77` `file.includes("/dist/")` 改 `file.replaceAll("\\", "/").includes("/dist/")`（防 Windows 反斜杠漏判 bundled JS）。
 - **仍需观察**：Windows Run `#17` 通过前端与 SBOM 后若进入 `cargo test --workspace`，仍可能触发 `docs/specs/03-storage-sqlite-and-backup.md` §8 锁定的全局固定互斥量 `Local\GridYard-Next.SingleInstance` 冲突（待用户拍板方案 A/B）。
+
+## 5. Run `#17`（`e42a6c7`）实测复盘与三次修绿
+- **Run `#17`（ID `51802197265`，`main @ e42a6c7`）**：**Linux 连续全绿（`success`，8m 51s）**；Windows 已通过图标、SBOM 自测、`npm ci` 与 `typecheck`；macOS 已通过全部 `core_e2e`（4/4）与 `t019_wave1` 3/4。
+- **新暴露的 2 个精确根因与修复**：
+  1. **Windows `apps/web-ui/scripts/build.mjs --check-portal` CRLF 漂移**：`index.html`（`70405 vs 70409 B`，差 4 LF）与 `panel.js`（`117712 vs 117713 B`，差 1 LF），精确对应 Windows `core.autocrlf=true` 把 LF 转成 CRLF（仓内 `index.html` 为 `68532 B / 1877 LF`、`panel.js` 为 `117712 B / 1 LF`）→ 新增 `.gitattributes`（`* text=auto eol=lf`；`*.ps1`/`*.bat`/`*.cmd` 保留 `crlf`；图片/归档标记 `binary`）。
+  2. **macOS `crates/gridyard-core/tests/t019_wave1.rs:455` 端口回退未触发**：测试占用 `0.0.0.0:first_port`，而 `crates/gridyard-net/src/node.rs::bind_listener` 直接绑定 `[::]:port`（`IPV6_V6ONLY = false`）；macOS/BSD 与 Windows 双栈下两者可同时绑定成功，导致未回退到 `port + 1`（同隐患亦影响 `relay_tickets.rs:157` 与真实跨平台运行）→ 在 `bind_listener` 对非零端口先探测 `0.0.0.0:port` 与 `127.0.0.1:port`（仅遇 `AddrInUse` 跳过）。

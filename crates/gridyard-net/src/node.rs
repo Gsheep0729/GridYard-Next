@@ -492,6 +492,21 @@ impl NetNode {
 
 pub(crate) fn bind_listener(config: &NetConfig) -> Result<TcpListener, NetError> {
     for port in config.listen.candidate_ports() {
+        // On macOS/Windows, binding `[::]:port` with `IPV6_V6ONLY = false` can succeed even when
+        // `0.0.0.0:port` or `127.0.0.1:port` is already occupied, leaving IPv4 traffic routed to
+        // the other socket instead of falling back to the next port.
+        if port != 0 {
+            if let Err(err) = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
+                && err.kind() == std::io::ErrorKind::AddrInUse
+            {
+                continue;
+            }
+            if let Err(err) = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+                && err.kind() == std::io::ErrorKind::AddrInUse
+            {
+                continue;
+            }
+        }
         // 无 IPv6 的宿主才使用 IPv4；两个 socket 均为 safe socket2 API。
         for ipv6 in [true, false] {
             let attempt = (|| -> std::io::Result<TcpListener> {
