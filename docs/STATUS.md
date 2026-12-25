@@ -3,7 +3,7 @@
 - **最后更新**：2026-12-26
 - **当前阶段**：`执行单 #11（T-026 全仓业务与体验深审优化）已验收合入 main（2234952）并归档任务卡：30 组修复全量落地、根仓 606/606、桌面壳 20/20 单一 zbus v5.19.0、前端 130/130（G1–G14=0）、59 图双轨终审 0B/0M、.deb 8.60 MB（SHA c7af3b419a9e）隔离冒烟 Pass；Linux 端软件研发已高度收敛，待拍板遗留 DEC 项并推进跨平台实机/校园实网验收（P0-B2/M2/A）`
 - **活跃单写入者**：空闲（`main` 已收敛；另待产品负责人裁决 4 组开放项，跨平台切机详见 [多平台切机交接单](handoffs/2026-12-25-cross-platform-switch-handoff.md)）
-- **当前活跃任务卡**：[T-017-cross-platform-bringup-and-ui-polish.md](tasks/active/T-017-cross-platform-bringup-and-ui-polish.md)（轨道 A：Win/macOS 实机与 CI 收口；`T-026` 已验收归档至 `tasks/archive/`）
+- **当前活跃任务卡**：[T-027-dec028-dec016-and-win-mac-overhaul.md](tasks/active/T-027-dec028-dec016-and-win-mac-overhaul.md)（已签发：`DEC-028` / `DEC-016` 方案 A / `DEC-020` 互斥量哈希隔离 / Win+macOS 全栈整备） · [T-017 跨平台实机跟进](tasks/active/T-017-cross-platform-bringup-and-ui-polish.md)（另线）
 - **桌面宿主选择**：`Tauri 2`（`OPEN-02` 量化 Pivot 阈值已锁定；Linux 默认 `WEBKIT_DISABLE_DMABUF_RENDERER=1` + `solid` 材质；Linux+Win 先 GA，macOS 1.x 跟进）
 - **Web 门户决策**：`DEC-019`（默认 HTTPS + 持久化私钥 + 分级指纹 `16+16`/未核验诚实标注 + `256-bit` Token + `15m`/`12h` 上限；HTTP 兼容档限 `10 min` 禁沿用 PIN；iOS 优先引导未核验 HTTPS）
 
