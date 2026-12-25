@@ -8,6 +8,7 @@ import { formatBytes } from "../../shared/format.js";
 import { canSelectFanoutPeer, getFanoutBlockReason } from "../../shared/trust_state_view.js";
 import { ProgressBar } from "../components.js";
 import { Icon } from "../icons.js";
+import { computeTransferRate } from "../timeline/timeline_model.js";
 import {
   formatErrorCopy,
   getPeerDisplayLabel,
@@ -97,7 +98,12 @@ export function FanoutQueueView({
     }
   };
 
-  const renderQueueRow = (rec: TransferRecord): JSX.Element => (
+  const renderQueueRow = (rec: TransferRecord): JSX.Element => {
+    const rate =
+      rec.phase === "Transferring" || rec.phase === "Verifying"
+        ? computeTransferRate(rec, state.nowMs)
+        : null;
+    return (
     <div className="gy-flat-row" key={rec.sessionId}>
       <div className="gy-flat-row-main">
         <div className="gy-row-between">
@@ -109,9 +115,18 @@ export function FanoutQueueView({
         <div className="gy-row-meta">
           <span>{rec.direction === "send" ? "发送给" : "来自"} {rec.deviceName}</span>
           <span>{phaseText(rec.phase)}</span>
+          {rate !== null && (
+            <strong className="gy-mono gy-tabular gy-rate-percent">{rate.percentText}</strong>
+          )}
         </div>
-        {(rec.phase === "Transferring" || rec.phase === "Verifying") && (
-          <ProgressBar ratio={rec.progressRatio} label={`${rec.rootName} 传输进度`} />
+        {rate !== null && (
+          <div className="gy-stack-sm">
+            <ProgressBar ratio={rec.progressRatio} label={`${rec.rootName} 传输进度`} />
+            <div className="gy-muted-text gy-mono gy-tabular gy-rate-meta">
+              <span>{rate.speedText ?? "正在测速"}</span>
+              <span>{rate.etaText ?? "剩余时间估算中"}</span>
+            </div>
+          </div>
         )}
         {rec.errorCode !== null && rec.phase === "Failed" && (
           <span className="gy-error-text">{formatErrorCopy(rec.errorCode)}</span>
@@ -148,7 +163,7 @@ export function FanoutQueueView({
         {(rec.phase === "Transferring" || rec.phase === "Verifying") && (
           <button
             type="button"
-            className="gy-btn gy-btn-ghost gy-btn-sm"
+            className="gy-btn gy-btn-sm"
             onClick={() => void actions.runCommand({ type: "cancel_transfer", session_id: rec.sessionId, reason: null }, "已取消传输")}
           >
             取消
@@ -156,12 +171,13 @@ export function FanoutQueueView({
         )}
       </div>
     </div>
-  );
+    );
+  };
 
   return (
     <div className="gy-page-scroll">
       <div className="gy-page-inner">
-        <header className="gy-view-header">
+        <header className="gy-view-header gy-sticky-header">
           <div>
             <h1 className="gy-view-title">群发与队列</h1>
             <p className="gy-view-subtitle">最多同时选择 {MAX_FANOUT_RECIPIENTS} 台已配对设备批量发送。</p>
@@ -257,7 +273,7 @@ export function FanoutQueueView({
                 const checked = state.fanoutSelectedPeerIds.includes(peer.peerId);
                 return (
                   <div
-                    className={`gy-flat-row ${selectable ? "" : "gy-flat-row-disabled"}`}
+                    className={`gy-flat-row${selectable ? "" : " gy-flat-row-disabled"}`}
                     key={peer.peerId}
                   >
                     <label className="gy-checkbox-row gy-checkbox-grow">
@@ -269,7 +285,11 @@ export function FanoutQueueView({
                           actions.dispatch({ type: "TOGGLE_FANOUT_PEER", peerId: peer.peerId })
                         }
                       />
-                      <span className="gy-row-title">{getPeerDisplayLabel(peer, state.peers)}</span>
+                      <span
+                        className={`gy-row-title${selectable ? "" : " gy-flat-row-disabled-title"}`}
+                      >
+                        {getPeerDisplayLabel(peer, state.peers)}
+                      </span>
                       {blockReason !== null && (
                         <span className="gy-muted-text">{blockReason}</span>
                       )}
@@ -277,7 +297,7 @@ export function FanoutQueueView({
                     {!selectable && (
                       <button
                         type="button"
-                        className="gy-btn gy-btn-ghost gy-btn-sm"
+                        className="gy-btn gy-btn-sm gy-btn-link"
                         onClick={() => {
                           actions.dispatch({ type: "SELECT_CHAT_PEER", peerId: peer.peerId });
                           actions.dispatch({ type: "SET_VIEW", view: "conversations" });

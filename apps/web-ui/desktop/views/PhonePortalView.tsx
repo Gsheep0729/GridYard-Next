@@ -93,27 +93,49 @@ export function PhonePortalView({
   return (
     <div className="gy-page-scroll">
       <div className="gy-page-inner">
-        <header className="gy-view-header">
+        <header className="gy-view-header gy-sticky-header">
           <div>
             <h1 className="gy-view-title">手机传文件</h1>
             <p className="gy-view-subtitle">
-              手机扫码即可传文件到这台电脑，本地桌面端即本次互传终点。
+              手机扫码即可把文件传到这台电脑，所有文件都由这台电脑接收保存。
             </p>
           </div>
-          <button
-            type="button"
-            className="gy-btn gy-btn-primary"
-            disabled={!portal.running || isLocked}
-            onClick={() =>
-              void actions.runCommand(
-                { type: "web_portal", action: "rotate_pin" },
-                "已更换 6 位 PIN",
-              )
-            }
-          >
-            <Icon name="refresh" size={14} />
-            <span>更换 6 位 PIN</span>
-          </button>
+          <div className="gy-portal-header-actions">
+            {portal.running ? (
+              <button
+                type="button"
+                className="gy-btn gy-btn-primary"
+                onClick={() => void actions.setPortalRunning(false)}
+              >
+                <Icon name="x" size={14} />
+                <span>关闭手机传文件</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="gy-btn gy-btn-primary"
+                disabled={isLocked}
+                onClick={() => void actions.setPortalRunning(true)}
+              >
+                <Icon name="phone" size={14} />
+                <span>开启手机传文件</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="gy-btn gy-btn-sm"
+              disabled={!portal.running || isLocked}
+              onClick={() =>
+                void actions.runCommand(
+                  { type: "web_portal", action: "rotate_pin" },
+                  "已更换 6 位 PIN",
+                )
+              }
+            >
+              <Icon name="refresh" size={14} />
+              <span>更换 6 位 PIN</span>
+            </button>
+          </div>
         </header>
 
         {isLocked && (
@@ -172,20 +194,23 @@ export function PhonePortalView({
                   <span className="gy-muted-text">{state.portalLastUploadNotice}</span>
                 )}
               </div>
-              <div className="gy-row">
-                <button
-                  type="button"
-                  className="gy-btn gy-btn-danger gy-btn-sm"
-                  disabled={!portal.running}
-                  onClick={() =>
-                    void actions.runCommand(
-                      { type: "web_portal", action: "revoke_sessions" },
-                      "已断开全部手机会话",
-                    )
-                  }
-                >
-                  断开全部会话
-                </button>
+              <div className="gy-row-between gy-wrap">
+                <div className="gy-stack-sm">
+                  <span className="gy-muted-text">断开全部会话：让已连上的手机退出，之后仍可重新扫码；关闭手机传文件：彻底关掉手机传文件功能。</span>
+                  <button
+                    type="button"
+                    className="gy-btn gy-btn-danger-outline gy-btn-sm gy-self-start"
+                    disabled={!portal.running}
+                    onClick={() =>
+                      void actions.runCommand(
+                        { type: "web_portal", action: "revoke_sessions" },
+                        "已断开全部手机会话",
+                      )
+                    }
+                  >
+                    断开全部会话
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -215,11 +240,13 @@ export function PhonePortalView({
         </section>
 
         <section className="gy-flat-panel" aria-label="证书指纹核对">
-          <FingerprintGrid
-            hex={portal.fingerprint_hex ?? ""}
-            title="HTTPS 证书完整 64 位指纹（默认展开核对）"
-            onCopy={(val) => void actions.copyText(val, "已复制 64 位完整证书指纹")}
-          />
+          <div className="gy-fp-compact">
+            <FingerprintGrid
+              hex={portal.fingerprint_hex ?? ""}
+              title="手机连接证书指纹（64 位）"
+              onCopy={(val) => void actions.copyText(val, "已复制 64 位完整证书指纹")}
+            />
+          </div>
         </section>
 
         <section className="gy-flat-panel" aria-label="明文 HTTP 兼容模式">
@@ -227,7 +254,7 @@ export function PhonePortalView({
             <div className="gy-stack-sm">
               <h2 className="gy-section-title">明文 HTTP 兼容模式（默认关闭）</h2>
               <span className="gy-muted-text">
-                内容无加密，最长 10 分钟自动关闭且禁用原 PIN；不提供二维码。
+                内容不加密；本次开启期间不使用原 PIN，10 分钟自动关闭后恢复，且不提供二维码。
               </span>
             </div>
             {portal.compat_enabled ? (

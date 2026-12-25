@@ -3,19 +3,19 @@
 ## 1. 提案元信息
 
 - **编号**：`DEC-024`（批次 A：发现与找人）
-- **状态**：`Wave 1 已批准（2026-12-25）/ Wave 2 待核实`
+- **状态**：`Wave 1 已批准（2026-12-25）/ Wave 2 契约已核实落定（待批准登记）`
 - **所属波次**：**分波次实施**（对齐 `附录 C.1` / `C.2 #2`）
   - **Wave 1**：`B1`（启用发现与重扫）、`B2`（只输 IP 询问）、`物理网卡 IP 优先级排序`、`B5`（连接名片）、`B13`（稳定监听端口）
   - **Wave 2**：`B14`（已配对设备存在性询问：每台仅最近成功 1 个 IP，近 30 天活跃前 20 台）
 - **覆盖范围**：`B1`、`B2`、`物理网卡 IP 排序`、`B5`、`B13`、`B14`
 - **影响范围**：`apps/desktop-tauri/src-tauri/src/{main.rs,host.rs}`、`crates/gridyard-net`（`node.rs` / `disco.rs` / `api.rs`）、`crates/gridyard-core`（`dto.rs` / `runtime.rs`）、`crates/gridyard-storage/src/prefs.rs`、`apps/web-ui/shared/`（`schemas.ts` / `connect_card.ts` / `error_catalog.ts`）及 `docs/specs/`
-- **依据文档**：[GRIDYARD_NEXT_REFORM_DECISION.md](../GRIDYARD_NEXT_REFORM_DECISION.md) 模块 2 §2.7–2.8、模块 3（`B1`/`B2`/`B5`/`B13`/`B14`）及 **附录 C（`C.1`/`C.2`/`C.4`）**；Wave 1（`B1`/`B2`/IP 排序/`B5`/`B13`）细则已定点查码与查 `docs/specs/` 核实落定，Wave 2（`B14`）保留显式 `Wave 2 核实项`。
+- **依据文档**：[GRIDYARD_NEXT_REFORM_DECISION.md](../GRIDYARD_NEXT_REFORM_DECISION.md) 模块 2 §2.7–2.8、模块 3（`B1`/`B2`/`B5`/`B13`/`B14`）及 **附录 C（`C.1`/`C.2`/`C.4`）**；Wave 1（`B1`/`B2`/IP 排序/`B5`/`B13`）与 Wave 2（`B14`）细则均已定点查码与查 `docs/specs/` v1.2 核实落定（其中 `B14` 须随本决策批准同步将 `docs/specs/` 升至 v1.3 并先登记 `DECISION-REGISTER.md`）。
 
 > **拟登记至 `DECISION-REGISTER.md` 摘要行（供批准后复制；复制到 `docs/decisions/DECISION-REGISTER.md` 时将权威细则文档路径补为 `../design/dec-drafts/DEC-024-discovery-and-inquiry.md`）**
 >
 > | 编号 | 决策主题 | 锁定结论 | 核心依据 / 生效范围 | 权威细则文档 |
 > | :--- | :--- | :--- | :--- | :--- |
-> | **DEC-024** | **发现启用、单播询问、物理网卡 IP 排序、连接名片与稳定端口（批次 A）** | **Wave 1**：① **B1**：桌面端启用 `disco_bind = 0.0.0.0:35100`（`DEFAULT_DISCO_PORT = 35100`，`OPEN-03` 初值）并增 `rescan_peers` / `discovery_state_changed`；② **B2**：增 `inquire_peer { address }` 单播 `Hello`（仅私网/回环 IP 字面量，禁 DNS，3 s 超时）与 `inquiry_failed`；③ **IP 排序**：`host.rs` 按默认路由物理网卡 RFC1918/ULA 置顶、虚拟/链路本地降权折叠、排除公网/`100.64.0.0/10`/`198.18.0.0/15`；④ **B5**：确立 `GY1-` + Crockford Base32 连接名片二进制格式（`46..=141 B`，默认折叠 64 位指纹、点击展开 4×4 零截断）；⑤ **B13**：`app_preferences` 第 13 键 `listen_port`（`1024..=65535`，默认 `None`，不导出）。**Wave 2**：⑥ **B14**：`refresh_presence`（仅已配对设备，每台仅探 1 个最近成功 IP，近 30 天活跃前 20 台，≤32 pkt/s）。严格增量兼容、零新错误码（Wave 1），不放松 fail-closed | 打通 L1–L4 找人漏斗（无账号、不手输 64-hex），复用既有 `Hello` 与目标白名单 | [DEC-024-discovery-and-inquiry.md](DEC-024-discovery-and-inquiry.md) |
+> | **DEC-024** | **发现启用、单播询问、物理网卡 IP 排序、连接名片与稳定端口（批次 A）** | **Wave 1**：① **B1**：桌面端启用 `disco_bind = 0.0.0.0:35100`（`DEFAULT_DISCO_PORT = 35100`，`OPEN-03` 初值）并增 `rescan_peers` / `discovery_state_changed`；② **B2**：增 `inquire_peer { address }` 单播 `Hello`（仅私网/回环 IP 字面量，禁 DNS，3 s 超时）与 `inquiry_failed`；③ **IP 排序**：`host.rs` 按默认路由物理网卡 RFC1918/ULA 置顶、虚拟/链路本地降权折叠、排除公网/`100.64.0.0/10`/`198.18.0.0/15`；④ **B5**：确立 `GY1-` + Crockford Base32 连接名片二进制格式（`46..=141 B`，默认折叠 64 位指纹、点击展开 4×4 零截断）；⑤ **B13**：`app_preferences` 第 13 键 `listen_port`（`1024..=65535`，默认 `None`，不导出）。**Wave 2**：⑥ **B14**：`refresh_presence`（`{"type":"refresh_presence"}`，仅 `Trusted` 且未锁设备，每台仅探 1 个最近成功 IP 的发现 UDP 端口、单脉冲共 ≤20 包/轮，近 30 天活跃前 20 台按 `last_seen_ms DESC, peer_id ASC` 排序，≤32 pkt/s）+ `app_preferences` 第 14 键 `presence_auto_refresh`（boolean，默认 `true`，不导出）。严格增量兼容、全波次零新错误码，不放松 fail-closed | 打通 L1–L4 找人漏斗（无账号、不手输 64-hex），复用既有 `Hello` 与目标白名单 | [DEC-024-discovery-and-inquiry.md](DEC-024-discovery-and-inquiry.md) |
 
 ---
 
@@ -80,26 +80,27 @@
 
 ### ⑥ B14（Wave 2）：已配对设备存在性询问（严格收紧封顶）
 
-- **增量命令**：新增 `CoreCommand::refresh_presence`（精确序列化载荷 `[Wave 2 核实项：待实现前核实 docs/specs/]`）。
-- **严格探测边界（对齐 `附录 C.2 #2`）**：
-  - 仅面向**已配对设备**发起单播 `Hello`（绝不探测未配对候选）；
-  - **每台设备仅探测 1 个最近成功通信 IP**（不对其余历史地址扇出发包）；
-  - **仅自动轮询最近 30 天内活跃的前 20 台设备**（其余在点开会话时按需探测；超过 20 台时的并列排序口径与轮询策略 `[Wave 2 核实项：待实现前核实 docs/specs/]`）；
-  - 触发节奏：启动 `1` 次 + 窗口前台每 `60 s` `1` 次 + 用户手动刷新；单轮 `≤ 20` 包、超时 `≤ 3 s`；全局复用 `≤ 32 pkt/s` 预算；
-  - 可在设置中关闭（是否为此新增独立偏好键及键名 `[Wave 2 核实项：待实现前核实 docs/specs/]`）。
-- **语义边界**：应答须通过 `peer_id == peer_id_from_pubkey(pubkey)` 且匹配已钉扎设备才点亮“在线”提示；该应答本身未认证，仅作为展示信号，实际建链仍必须通过 TLS 1.3 RFC 7250 RPK 校验。
+- **增量命令与精确序列化载荷（已核实 `crates/gridyard-core/src/dto.rs:121-123, 248-266, 309-371, 864-871` 与 `docs/specs/04` §2）**：新增单元变体 `CoreCommand::RefreshPresence`（无字段），序列化精确为 **`{"type":"refresh_presence"}`**（`#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]` 拒收任何多余字段；登记入 `CoreCommand::TAGS` 与 `tag()`，并加入 `dto.rs:1144-1151` 的 `V1_2_INCREMENTAL` 增量夹具豁免白名单（单看 B14 命令标签 +1；四份 Wave 2 草案合批后最终 `CoreCommand::TAGS=36`、`CoreEvent::TAGS=44` 与 `dto.rs:1184-1185` 断言同步以审批包 §3.1 为准）；`CoreCommand::validate()` 与 `RescanPeers` 同分支直接返回 `Ok(())`）。响应不新增专用完成事件：单轮结束后核心复用既有 `CoreCommand::ListKnownPeers` 路径重发 `CoreEvent::KnownPeersSnapshot`（`dto.rs:256, 714-719`），在线线索经既有 `CoreEvent::PeerDiscovered`（`source = Some("presence")`）上报；`core_dtos.v1.json` 零修改，增量 JSON 样例 `{"type":"refresh_presence"}` 写入独立增量夹具/单测。
+- **严格探测边界与单脉冲算术（对齐 `附录 C.2 #2`，已核实 `crates/gridyard-net/src/disco.rs:26-31, 35-44, 58-63, 149-183, 366-527` 与 `node.rs:1528-1572`）**：
+  - 仅面向 **`trust_pins.json` 中 `state == Trusted` 且 `mismatch_locked == false` 的设备**发起单播 `Hello`（比 `list_known_peers` 快照口径更严：`dispatch.rs:1061-1068` 快照会列出 `Revoked`/`MismatchLocked`，而 `refresh_presence` 一律排除二者与一切未配对候选；钉扎检查复用 `sync_paired_peer_cache` 的 `TrustState::Trusted && !mismatch_locked` 过滤，见 `dispatch.rs:1009-1014`）；
+  - **每台设备仅探测 1 个最近成功通信 IP**：取 `peers_cache.last_addrs` 首元素（`history.rs:89-90`；写入顺序保持候选优先级，见 `dispatch.rs:932-939, 1248-1263`），须再经 `is_lan_or_loopback`（`dto.rs:1069-1082`）与 `is_allowed_disco_target`（`disco.rs:66-70`）双重过滤；**目的端口用 UDP 发现端口 `self.disco_inquiry_port`（默认 `DEFAULT_DISCO_PORT = 35100`，见 `runtime.rs:268-272`、`dispatch.rs:461`），严禁误用 TCP 监听端口 `last_tcp_port`**（`Hello` 内的 `tcp_port` 是建链端口，`disco.rs:104`，UDP 发现报文必须发往对端发现 socket 端口）；
+  - **近 30 天活跃窗口与前 20 台排序/并列口径**：仅纳入 `last_seen_ms` 满足 `> 0` 且 `now_ms.saturating_sub(last_seen_ms) <= 2_592_000_000`（30 天 = `30 × 24 × 3600 × 1000 ms`）的设备；严格按 **`last_seen_ms DESC, peer_id ASC`**（毫秒值大者在前；**并列时按 64-hex `peer_id` 字典序升序**破并列，与 `history.rs:1091, 1169` 的 `ORDER BY last_seen_ms DESC, peer_id ASC` 及 `dispatch.rs:1108-1113` 完全一致）取前 `MAX_PRESENCE_TARGETS = 20` 台；已存在活跃认证连接的 `peer_id`（`self.pairing.connection(&peer_id).is_some()`，`dispatch.rs:1071-1072`）直接跳过 UDP 探测（其 `presence` 已是 `"online"`）。`last_seen_ms` 缺失或为 0、超过 30 天窗口、以及前 20 名之外的设备均**不进入自动轮询**；点开会话时的按需探测**复用既有 `inquire_peer { address }`**（`dto.rs:251-254`，沿用 `5 s` UI 冷却与 `inquiry_failed` 既有语义）或 `附录 C.2 #2` ① 点击发送时的即时直连，**不为按需探测新增第二条命令**；
+  - **包数与既有 `InquirePeer` 机制的差异（关键查码结论）**：现有 `NetCommand::InquirePeer`（`api.rs:439-446`）每次固定最多 2 脉冲（`disco.rs:480-485` 于 `+200 ms` 补发第 2 包），且共享 `MAX_PENDING_INQUIRIES = 16`（`disco.rs:31, 451-457`）并发上限——若直接并发复用 20 个 `InquirePeer` 会产生最多 `40` 个包且第 17–20 台必返回 `rate_limited`，违背 `附录 C.2 #2`“单轮 ≤20 包”。因此 B14 在 `gridyard-net` 新增**批量单脉冲轮次接口** `NetCommand::ProbePresence { targets: Vec<SocketAddr>, reply: oneshot::Sender<()> }`（内部经 `DiscoCommand::PresenceRound` 投递到唯一 `run_discovery` 循环，`disco.rs:35-44, 366`）：**每台目标仅发 `1` 个 `Hello`（`is_reply = false`），不排 `200 ms` 第二脉冲**，单轮严格 `≤ 20` 个 UDP 包、汇总应答窗口 `DISCOVERY_RECV_TIMEOUT = 3 s`（`disco.rs:27`）；在 `run_discovery` 内以有界 `BTreeMap<SocketAddr, Hex64>`（上限 20）跟踪本轮目标来源，命中 `source` 且经 `parse_hello_candidate` 校验 `peer_id == peer_id_from_pubkey(pubkey)`（`disco.rs:155-162`）的 `Hello` 以 `DiscoverySource::Presence`（枚举已存在，`api.rs:118-133`）产出 `NetEvent::PeerDiscovered`，其余未命中广播逻辑照旧（`disco.rs:571-608`）；轮次到期或目标收齐即清理状态并 `reply.send(())`，**单轮在途期间到达的重复轮次触发直接合并忽略（single-flight）**；
+  - **触发节奏与全局预算**：启动完成 `1` 次 + 窗口前台每 `60 s` `1` 次（窗口失焦暂停前台定时器，恢复前台时若距上次 ≥ `60 s` 补 `1` 次）+ 用户手动刷新（UI 冷却 `5 s`）；发送前逐包检查 `outbound_times` 共享滑动窗口（`has_rate_budget` / `prune_rate_window`，`disco.rs:135-147`），与 `B1` 重扫、`B2` 询问、`DiscoPong` 应答共同受 `MAX_DISCOVERY_RESPONSES_PER_SECOND = 32 pkt/s` 约束，预算不足的目标本轮跳过不补发；
+  - **设置开关偏好键决策（已核实 `crates/gridyard-storage/src/prefs.rs:91-207, 123-181` 与 `docs/specs/03` §3.4）**：**新增第 14 个封闭键 `presence_auto_refresh`**（不新增键则跨重启记忆失效，且无法纳入 `DEC-025` Wave 2 `B11` `set_preference` 封闭键集）。精确契约：Rust 变体 `PreferenceKey::PresenceAutoRefresh` / `PreferenceValue::PresenceAutoRefresh(bool)`；键名 **`"presence_auto_refresh"`**；JSON 类型 **`boolean`**（严格 `bool::deserialize`，字符串/数字拒收并复用既有 `StorageError` 校验错误，对齐 `prefs.rs:313-315`）；默认值 **`true`**（对齐 `附录 C.1 #5`“批准（默认开启）”，`default_value()` 返回 `Some(PreferenceValue::PresenceAutoRefresh(true))`）；`is_exported() == false`（**不导出**，导出白名单仍保持 `6` 键不变，`prefs.rs:171-181, 426`）；`app_preferences` 表 DDL 为 `key TEXT PRIMARY KEY, value_json TEXT NOT NULL`（`schema.rs:115-118`），**无需新增 SQLite 迁移，`LATEST_SCHEMA_VERSION` 保持 `2`**。修改点：`prefs.rs:4` 文档注释、`KEY_NAMES`（`prefs.rs:123-137`）与 `PreferenceKey::ALL`（`prefs.rs:141-155`）扩为 `14`、`default_value()`/`to_json()`/`parse()`/`validate()`/`key()` 分支及测试 `closed_set_has_13_keys_with_exact_names`（改名并断言 `14`，`prefs.rs:395`）同步更新。开关关闭时仅停止“启动自动 1 次 + 前台每 60 s 自动轮询”（启动首轮也在关闭时不发），**用户手动触发 `refresh_presence` 与点开会话按需探测仍可用**；设置读写经 `HistoryHandle::{get_preference,set_preference}`（`history.rs:486-500`）持久化，并与 `DEC-025` Wave 2 `B11` 的 `set_preference { key: "presence_auto_refresh", value: bool }` 封闭键表对齐（`B11` 键集上限同步由 13 调整为 14）。
+- **语义边界**：应答须通过 `peer_id == peer_id_from_pubkey(pubkey)`（`disco.rs:159-160`）且匹配 `trust_pins.json` 中 `Trusted && !mismatch_locked` 的已钉扎设备才更新展示提示；命中后经既有 `handle_discovered_peer`（`dispatch.rs:923-958`，其中 `sync_paired_peer_cache` 已传 `require_trusted_only = true`）刷新 `peers_cache.last_seen_ms`，从而令既有 `known_peers_snapshot.presence` 计算（`dispatch.rs:1077-1083`：有认证连接为 `"online"`，`last_seen_ms` 距今 `≤ 120_000 ms` 为 `"recently_seen"`，否则为 `"unknown"`）转入 `"recently_seen"`，**不将未认证 UDP 应答冒充 `"online"`**（`"online"` 仅保留给 TLS 1.3 RFC 7250 RPK 认证的活动连接，`dispatch.rs:1071-1078`）；超时未应答不报错、不改 `trust_pins.json`，仅随 `last_seen_ms` 老化自然回到 `"unknown"`。该应答本身未认证，仅作为展示信号，实际建链仍必须通过 TLS 1.3 RFC 7250 RPK 校验；缓存显示离线时发送入口绝不置灰锁死（对齐 `附录 C.2 #2` ①）。
 
 ---
 
 ## 4. 安全底线与向后兼容承诺
 
 1. **既有 DTO 夹具零修改**：沿用 `DEC-023` 先例，`core_dtos.v1.json` 既有字段、语义与测试保持原样；本提案全部命令/事件均为增量新增（`peer_discovered.source` 为可选缺省字段），配增量夹具与 Zod schema 校验。
-2. **既有 53 个错误码零删改**：不删除、不重命名、不改变既有 53 个错误码语义；**Wave 1（`B1`/`B2`/IP 排序/`B5`/`B13`）零新增错误码**（同步入参拒绝复用 `ProtocolViolation`，运行时询问失败走 `inquiry_failed` 事件）；Wave 2（`B14`）是否需新增错误码留作 `[Wave 2 核实项：待实现前核实 docs/specs/]`。
+2. **既有 53 个错误码零删改**：不删除、不重命名、不改变既有 53 个错误码语义；**Wave 1（`B1`/`B2`/IP 排序/`B5`/`B13`）零新增错误码**（同步入参拒绝复用 `ProtocolViolation`，运行时询问失败走 `inquiry_failed` 事件）；**Wave 2（`B14`）同样零新增错误码**（`docs/specs/02` §2.2 保持 53 个规范码原样，`error_codes.v1.json` 与 `error_catalog.ts` 零改动；已核实 `docs/specs/02-error-codes-and-trust-states.md:25, 220`）。具体错误与异常映射口径：① `refresh_presence` 为无字段单元命令，`validate()` 恒 `Ok(())`，畸形信封/多余字段由 serde `deny_unknown_fields`（`dto.rs:122`）在反序列化阶段直接拒绝，不产生任何 wire 错误码；② 发现未启用（`self.disco.is_none()`，`node.rs:1537`）、到达 `32 pkt/s` 速率预算或单轮内某目标 3 s 未应答，均**静默跳过/等待自然老化，不发 `CoreEvent::Error`、不发 `inquiry_failed`**（`InquiryFailed` 封闭 4 值 `reason` 仅保留给用户显式发起的 `inquire_peer`，见 `dispatch.rs:472-483`），避免每 60 s 自动轮询刷错误弹窗；③ 信任库读取失败/损坏或 `MismatchLocked` 时 fail-closed 直接放弃本轮发包（`TrustPinsCorrupted` / `TrustMismatch` 等仅沿用既有信任库报告路径，绝不因探测失败派生新码），存储历史库只读或不可用时仍可探测但跳过缓存写回（沿用 `dispatch.rs:999-1001` 静默返回策略）。
 3. **不放松任何 fail-closed**：
    - `is_allowed_disco_target` 与 `is_lan_or_loopback` 严控私网/链路本地/ULA/回环/受限广播，零公网、零 DNS、零遥测、零 UPnP；
    - `PeerDiscovered`（含 `inquiry`）、`GY1-` 名片、`refresh_presence` 应答一律为未认证候选或展示提示，**信任裁决唯一真理源仍为 `trust_pins.json`**，配对必须走 6 位 SAS + 指纹核对，`MismatchLocked` 严禁直通 `Trusted`；
    - 名片预览与任何界面不得出现“安全”“已验证/保护”等暗示名片可验证身份的措辞。
-4. **工程不变量不变**：全部业务 crate 保持 `#![forbid(unsafe_code)]`，生产代码禁用 `unwrap`/`expect`/`panic`，维持 Tokio Actor + 有界 `mpsc` 通道、`TaskTracker` 显式汇合、`gridyard-fs-atomic` 隔离与核壳彻底解耦；`tests/e2e-oracle/` 保持只读禁改。
+4. **工程不变量不变**：除既有唯一受审 FFI crate `gridyard-fs-atomic`（维持 `#![deny(unsafe_op_in_unsafe_fn)]` 且 OS FFI 仅限其内）外，其余业务 crate 保持 `#![forbid(unsafe_code)]`，生产代码禁用 `unwrap`/`expect`/`panic`，维持 Tokio Actor + 有界 `mpsc` 通道、`TaskTracker` 显式汇合、`gridyard-fs-atomic` 隔离与核壳彻底解耦；`tests/e2e-oracle/` 保持只读禁改。
 
 ---
 
@@ -109,7 +110,11 @@
   - `docs/specs/01-proto-v2-wire-and-ack.md`：§12 登记 `DEFAULT_DISCO_PORT = 35100`（`OPEN-03` 初值）与 `B1`/`B2` 有界发现/单播规则；§13 增量夹具说明；新增 **附录 A**（`GY1-` 连接名片二进制布局、Crockford Base32 编解码与跨平台物理网卡 IP 优先级排序规则）
   - `docs/specs/03-storage-sqlite-and-backup.md`：§3.4 新增第 13 个封闭键 `listen_port`（`1024..=65535`，默认 `None`，不导出）
   - `docs/specs/04-web-portal-security-and-phase1-cards.md`：§2 增量命令/事件 DTO 与 `connect_card.ts` 边界契约
-  - Wave 2（`B14`）`refresh_presence` 与可选设置键章节：`[Wave 2 核实项：待实现前核实 docs/specs/]`
+  - **Wave 2（`B14`）`docs/specs/` v1.3 修订精确章节（先经 `DECISION-REGISTER.md` 登记并获用户确认后实施，遵守 `AGENTS.md` §3.4/§3.6）**：
+    - `docs/specs/01-proto-v2-wire-and-ack.md` **§12**（接 `285-289` 行 `DEFAULT_DISCO_PORT` 与 `B1`/`B2` 条目之后新增 `B14` `refresh_presence` 子条款）：命令 `{"type":"refresh_presence"}`、仅 `Trusted && !mismatch_locked`、每台 1 个最近成功 IP × UDP 发现端口（非 `last_tcp_port`）、近 30 天（`2_592_000_000 ms`）活跃前 20 台（`last_seen_ms DESC, peer_id ASC`）、单脉冲 `≤ 20` 包/轮、`3 s` 窗口、`32 pkt/s` 共享预算、single-flight 合并、应答 `peer_discovered.source = "presence"` 与轮末 `known_peers_snapshot`、异常静默跳过零新错误码；**§13**（`295` 行 Wave 1 增量夹具口径处）增补 Wave 2 `refresh_presence` 采用增量夹具/独立单测且 `core_dtos.v1.json` 与 `*.v1.json` 既有向量零修改；不改动 §1–§11 与附录 A 任何线协议字段；
+    - `docs/specs/03-storage-sqlite-and-backup.md` **§3.4**（`132-150` 行封闭键表）：表内新增第 14 行 `| presence_auto_refresh | boolean | true（`DEC-024` B14，默认开启；仅约束自动轮询，手动刷新仍可用） | 否 |`，表后说明由 13 键口径更新为 14 键封闭键集，并注明纯 `app_preferences` 行写入、**无 DDL 变更、`LATEST_SCHEMA_VERSION` 保持 `2`**（§6 导出白名单 6 键不变）；**§3.2 / §3.3 迁移表不改**；
+    - `docs/specs/04-web-portal-security-and-phase1-cards.md` **§2**（`104` 行增量 DTO 边界条目后新增 Wave 2 `B14` 条目）：`refresh_presence` 的 Zod v4 schema（`z.strictObject({ type: z.literal("refresh_presence") })`）、`contract_parity.test.mjs` 双向断言、`state.ts` 对 `peer_discovered`（`source === "presence"`）与 `known_peers_snapshot` 的归约、`presence_auto_refresh` 偏好键在设置页的读写绑定（与 `DEC-025` Wave 2 `B11` `get_preferences`/`preferences_snapshot`/`set_preference` 衔接，封闭键数 13 → 14）；
+    - `docs/specs/02-error-codes-and-trust-states.md`：**零修订**（§2.2 维持 53 个规范码）；`docs/specs/README.md` 头部状态由 `FROZEN (v1.2, 2026-12-25)` 升为 `FROZEN (v1.3, <批准日期>)` 并在括号摘要补记 `DEC-024` Wave 2 `B14` 增量。
   - 核对 `docs/decisions/DECISION-REGISTER.md` 与 `ADR-001`（批准后再更新）
 - **契约夹具与前端校验**：
   - 增量 DTO 夹具（保留 `core_dtos.v1.json` 不变）
@@ -119,7 +124,9 @@
   - 启用发现后 loopback 双节点互见、`rescan_peers` 2 脉冲与速率限制
   - `inquire_peer` 拒绝公网 IP 与主机名、无应答 `3 s` 超时、合法应答 `peer_id` 派生校验
   - `listen_port` 首次持久化与冲突回退 `LISTEN_FALLBACK_PORTS=8` 写回偏好
-  - `refresh_presence` 仅探已配对设备、每台仅 `1` 个最近成功 IP、单轮上限 `20` 台、总包率 `≤ 32 pkt/s` 断言
+  - `refresh_presence` 仅探 `Trusted && !mismatch_locked` 已配对设备（`Revoked`/`MismatchLocked`/未配对零包）、每台仅 `1` 个最近成功 IP 的 UDP 发现端口（断言不使用 `last_tcp_port`）、单脉冲单轮包数 `≤ 20`（验证不触发 `MAX_PENDING_INQUIRIES = 16` 拒绝与第二脉冲翻倍）、总包率 `≤ 32 pkt/s` 断言
+  - `refresh_presence` 30 天窗口边界（`2_592_000_000 ms` 含端点）、`last_seen_ms` 并列按 `peer_id ASC` 破并列、前 20 截断、single-flight 在途合并与关闭 `presence_auto_refresh` 后手动刷新仍可用断言
+  - 偏好键 `presence_auto_refresh` 第 14 键封闭集名称断言、默认 `true`、布尔严格解析（拒 `"true"`/`1`）、`is_exported() == false` 且导出白名单仍为 `6` 键、`app_preferences` 无需迁移直接读写往返断言
 - **合规 / 离线缓存清单**：
   - 本提案不引入新 Rust/npm 依赖（复用既有 `Hello` 与纯 TS 编解码），无需新增 `deny.toml` 豁免或离线缓存项。
 

@@ -16,9 +16,12 @@ import {
   getHostEnv,
   getPortalSnapshot,
   isTauriRuntime,
+  openReceiveDir,
   pickDirectory,
   pickFiles,
+  revealSavedItem,
   sendCommand,
+  sendPortalLifecycleCommand,
   setCompatPublishMode,
   subscribeEvents,
   subscribeNativeFileDrop,
@@ -544,11 +547,75 @@ function DesktopApp(): JSX.Element {
     }
   }, []);
 
+  const openReceiveDirAction = useCallback(async (): Promise<void> => {
+    const ok = await openReceiveDir();
+    if (!ok) {
+      dispatch({
+        type: "PUSH_TOAST",
+        id: "open-dir-unavailable",
+        message: state.isPreview
+          ? "当前为只读预览模式，未连接本地桌面服务"
+          : "暂时无法打开下载目录，请复制路径后在文件管理器中打开",
+        tone: "warning",
+      });
+    }
+  }, [state.isPreview]);
+
+  const revealSavedItemAction = useCallback(
+    async (finalPath: string): Promise<void> => {
+      const ok = await revealSavedItem(finalPath);
+      if (!ok) {
+        dispatch({
+          type: "PUSH_TOAST",
+          id: "reveal-file-unavailable",
+          message: state.isPreview
+            ? "当前为只读预览模式，未连接本地桌面服务"
+            : "暂时无法定位文件，请复制路径后在文件管理器中打开",
+          tone: "warning",
+        });
+      }
+    },
+    [state.isPreview],
+  );
+
+  const setPortalRunning = useCallback(
+    async (running: boolean): Promise<boolean> => {
+      try {
+        await sendPortalLifecycleCommand(running);
+        const snap = await getPortalSnapshot();
+        dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot: snap });
+        dispatch({
+          type: "PUSH_TOAST",
+          id: `portal-toggle-${running}`,
+          message: running ? "已开启手机传文件" : "已关闭手机传文件",
+          tone: "success",
+        });
+        return true;
+      } catch {
+        dispatch({
+          type: "PUSH_TOAST",
+          id: "portal-toggle-err",
+          message: state.isPreview
+            ? "当前为浏览器只读预览，未连接本地服务"
+            : running
+              ? "开启手机传文件失败，请在桌面端稍后重试"
+              : "关闭手机传文件失败，请在桌面端稍后重试",
+          tone: "warning",
+        });
+        return false;
+      }
+    },
+    [state.isPreview],
+  );
+
   const actions: ViewActions = {
     runCommand,
     pickFilesAndQueue,
     pickFilesForPeer,
     pickReceiveDir,
+    setPortalRunning,
+    openReceiveDir: openReceiveDirAction,
+    revealSavedItem: revealSavedItemAction,
     toggleCompatPublishMode,
     runExportBackup,
     copyText,

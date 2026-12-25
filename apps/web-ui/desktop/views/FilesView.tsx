@@ -115,20 +115,26 @@ export function FilesView({
           <button
             type="button"
             className="gy-btn gy-btn-sm"
+            onClick={() => void actions.revealSavedItem(item.finalPath)}
+          >
+            <Icon name="folder" size={14} />
+            <span>打开所在文件夹</span>
+          </button>
+          <button
+            type="button"
+            className="gy-btn gy-btn-link gy-btn-sm"
             onClick={() => {
               actions.dispatch({ type: "ADD_PENDING_SOURCES", paths: [item.finalPath] });
               actions.dispatch({ type: "SET_VIEW", view: "fanout" });
             }}
           >
-            <Icon name="forward" size={14} />
             <span>转发</span>
           </button>
           <button
             type="button"
-            className="gy-btn gy-btn-ghost gy-btn-sm"
+            className="gy-btn gy-btn-link gy-btn-sm"
             onClick={() => void actions.copyText(item.finalPath, "已复制文件路径")}
           >
-            <Icon name="copy" size={14} />
             <span>复制路径</span>
           </button>
           <button
@@ -137,7 +143,6 @@ export function FilesView({
             title="仅从列表移除，不删除磁盘文件"
             onClick={() => actions.dispatch({ type: "REMOVE_SESSION_SAVED_FILE", id: item.id })}
           >
-            <Icon name="trash" size={14} />
             <span>移除记录</span>
           </button>
         </div>
@@ -152,7 +157,7 @@ export function FilesView({
           <div>
             <h1 className="gy-view-title">文件管理</h1>
             <p className="gy-view-subtitle">
-              仅展示本次运行中已完整保存的文件；历史全量记录与磁盘存在性检查将在后续版本接入。
+              查看和管理已保存到这台电脑的文件（仅展示本次运行中已完整保存的文件，重启后列表重新记录）。
             </p>
           </div>
         </header>
@@ -169,11 +174,20 @@ export function FilesView({
               </span>
             </div>
           </div>
-          <div className="gy-files-dir-actions">
+          <div className="gy-files-dir-actions gy-wrap">
+            <button
+              type="button"
+              className="gy-btn gy-btn-sm"
+              disabled={receiveDir === null}
+              onClick={() => void actions.openReceiveDir()}
+            >
+              <Icon name="folder" size={14} />
+              <span>打开下载目录</span>
+            </button>
             {receiveDir !== null && (
               <button
                 type="button"
-                className="gy-btn gy-btn-ghost gy-btn-sm"
+                className="gy-btn gy-btn-link gy-btn-sm"
                 onClick={() => void actions.copyText(receiveDir, "已复制接收目录路径")}
               >
                 复制目录路径
@@ -181,7 +195,7 @@ export function FilesView({
             )}
             <button
               type="button"
-              className="gy-btn gy-btn-sm"
+              className="gy-btn gy-btn-link gy-btn-sm"
               onClick={() => void actions.pickReceiveDir()}
             >
               更改目录
@@ -260,7 +274,7 @@ export function FilesView({
                   ? "本次会话尚未完整保存任何文件"
                   : "没有符合当前筛选条件的文件"}
               </span>
-              <span className="gy-muted-text">所有文件均平铺保存在接收目录中，移除记录不会删除磁盘文件。</span>
+              <span className="gy-muted-text">所有文件均直接保存在接收目录中，移除记录不会删除磁盘文件。</span>
             </div>
           ) : sortMode === "time" ? (
             TIME_BUCKET_ORDER.map((bucket) => {

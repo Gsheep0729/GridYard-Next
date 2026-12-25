@@ -101,6 +101,8 @@ export interface TransferRecord {
   readonly files: readonly TransferFileEntry[];
   readonly expanded: boolean;
   readonly updatedAtMs: number;
+  readonly transferStartedAtMs: number;
+  readonly bytesDoneTotal: string;
 }
 
 export interface PendingChatRef {
@@ -409,6 +411,10 @@ export function parseMsString(value: string | null | undefined): number | null {
   }
 }
 
+function sanitizeDisplayLabel(value: string): string {
+  return value.replace(/\s*·\s*/g, " ").replace(/\s{2,}/g, " ").trim();
+}
+
 export function getPeerDisplayName(state: DesktopState, peerId: string | null): string {
   if (peerId === null) {
     return "未知设备";
@@ -419,9 +425,9 @@ export function getPeerDisplayName(state: DesktopState, peerId: string | null): 
   }
   const alias = found.alias?.trim() ?? "";
   if (alias.length > 0) {
-    return alias;
+    return sanitizeDisplayLabel(alias);
   }
-  return found.deviceName.trim().length > 0 ? found.deviceName : "未命名设备";
+  return found.deviceName.trim().length > 0 ? sanitizeDisplayLabel(found.deviceName) : "未命名设备";
 }
 
 export function getPeerDisplayLabel(
@@ -429,7 +435,8 @@ export function getPeerDisplayLabel(
   allPeers: Readonly<Record<string, PeerEntry>>,
 ): string {
   const alias = peer.alias?.trim() ?? "";
-  const baseName = alias.length > 0 ? alias : peer.deviceName.trim() || "未命名设备";
+  const rawName = alias.length > 0 ? alias : peer.deviceName.trim() || "未命名设备";
+  const baseName = sanitizeDisplayLabel(rawName);
   const hasDuplicate = Object.values(allPeers).some((other) => {
     if (other.peerId === peer.peerId) {
       return false;
@@ -919,6 +926,8 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         files,
         expanded: false,
         updatedAtMs: nowMs,
+        transferStartedAtMs: nowMs,
+        bytesDoneTotal: "0",
       };
       const transferOrder = [
         event.session_id,
@@ -994,6 +1003,8 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         files,
         expanded: false,
         updatedAtMs: nowMs,
+        transferStartedAtMs: nowMs,
+        bytesDoneTotal: "0",
       };
       const transferOrder = [
         event.session_id,
@@ -1027,6 +1038,11 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           : ratio;
       const nextPhase: TransferPhase =
         ratio >= 1 && existing.totalFiles > 0 ? "Verifying" : "Transferring";
+      const nextBytesTotal = nextFiles.reduce((acc, f) => acc + BigInt(f.bytesDone), 0n).toString();
+      const isFreshWindow =
+        existing.bytesDoneTotal === undefined ||
+        BigInt(nextBytesTotal) < BigInt(existing.bytesDoneTotal) ||
+        nowMs - existing.transferStartedAtMs > 15_000;
       return {
         ...state,
         transfers: {
@@ -1037,6 +1053,8 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
             progressRatio: Math.max(existing.progressRatio, Math.min(1, avgRatio)),
             files: nextFiles,
             updatedAtMs: nowMs,
+            transferStartedAtMs: isFreshWindow ? nowMs : existing.transferStartedAtMs,
+            bytesDoneTotal: nextBytesTotal,
           },
         },
       };
@@ -1134,6 +1152,8 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         files: [],
         expanded: false,
         updatedAtMs: nowMs,
+        transferStartedAtMs: nowMs,
+        bytesDoneTotal: "0",
       };
       const updated: TransferRecord = {
         ...base,

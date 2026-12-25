@@ -10,7 +10,7 @@ import { FingerprintDisclosure, QrCodeSvg } from "../components.js";
 import { Icon } from "../icons.js";
 import type { DesktopState } from "../state.js";
 import type { ViewActions } from "../views/types.js";
-import { buildLocalConnectCard, partitionLanCandidates } from "./timeline_model.js";
+import { buildLocalConnectCard, partitionLanCandidates, sanitizeHostDisplayName } from "./timeline_model.js";
 
 const RESCAN_COOLDOWN_MS = 10_000;
 
@@ -93,7 +93,7 @@ export function MyDeviceSheet({
         <div className="gy-flat-section">
           <div className="gy-kv-row">
             <span className="gy-label">设备名</span>
-            <span className="gy-kv-val">{state.hostEnv.device_name}</span>
+            <span className="gy-kv-val">{sanitizeHostDisplayName(state.hostEnv.device_name)}</span>
           </div>
           <div className="gy-kv-row">
             <span className="gy-label">稳定监听端口</span>
