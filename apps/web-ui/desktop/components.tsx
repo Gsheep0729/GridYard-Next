@@ -174,10 +174,13 @@ export function FingerprintGrid({
                 : isEdge
                   ? "gy-fp-cell gy-fp-cell-edge"
                   : "gy-fp-cell";
+              const groupNumber = cellIdx + 1;
+              const cellAriaLabel = isDiff
+                ? `第 ${groupNumber} 组 ${cell.text}，不一致`
+                : `第 ${groupNumber} 组 ${cell.text}`;
               return (
-                <span className={cls} key={colIdx}>
+                <span className={cls} aria-label={cellAriaLabel} key={colIdx}>
                   {cell.text}
-                  {isDiff ? " [≠]" : ""}
                 </span>
               );
             })}
@@ -192,11 +195,16 @@ export function FingerprintGrid({
 
 interface ToastStackProps {
   readonly items: readonly ToastItem[];
+  readonly suppressed?: boolean;
   readonly onDismiss: (id: string) => void;
 }
 
-export function ToastStack({ items, onDismiss }: ToastStackProps): JSX.Element | null {
-  if (items.length === 0) {
+export function ToastStack({
+  items,
+  suppressed = false,
+  onDismiss,
+}: ToastStackProps): JSX.Element | null {
+  if (suppressed || items.length === 0) {
     return null;
   }
   return (
@@ -224,6 +232,7 @@ export function ToastStack({ items, onDismiss }: ToastStackProps): JSX.Element |
 
 interface HttpCompatAlertDialogProps {
   readonly open: boolean;
+  readonly httpsUrls?: readonly string[];
   readonly onKeepHttps: () => void;
   readonly onConfirmEnable: (confirmationPhrase: typeof HTTP_COMPAT_CONFIRM_PHRASE) => void;
 }
@@ -238,10 +247,14 @@ interface HttpCompatAlertDialogProps {
  */
 export function HttpCompatAlertDialog({
   open,
+  httpsUrls = [],
   onKeepHttps,
   onConfirmEnable,
 }: HttpCompatAlertDialogProps): JSX.Element | null {
   const [acknowledged, setAcknowledged] = useState(false);
+  const fallbackHttpsUrls = httpsUrls
+    .map((u) => u.trim())
+    .filter((u) => /^https:\/\/.+:\d+/i.test(u));
   const safeBtnRef = useRef<HTMLButtonElement | null>(null);
   const dangerBtnRef = useRef<HTMLButtonElement | null>(null);
   const checkboxRef = useRef<HTMLInputElement | null>(null);
@@ -355,6 +368,18 @@ export function HttpCompatAlertDialog({
             <strong>存在中间人（MITM）与窃听风险</strong>：仅限可信近距离临时互传，传输结束后请立即切回 HTTPS。
           </li>
         </ul>
+        {fallbackHttpsUrls.length > 0 && (
+          <div className="gy-https-fallback-box">
+            <span className="gy-label">可切回的 HTTPS 地址（含端口）</span>
+            <ul className="gy-https-url-list">
+              {fallbackHttpsUrls.map((url) => (
+                <li key={url} className="gy-mono">
+                  {url}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="gy-phrase-box">
           确认契约串：{HTTP_COMPAT_CONFIRM_PHRASE}
         </div>
@@ -664,7 +689,7 @@ export function MismatchRevokeDialog({
             <FingerprintGrid
               hex={normalizedReceived}
               compareHex={normalizedPinned}
-              title="本次收到公钥指纹（与已钉扎对比，差异组标 [≠]）"
+              title="本次收到公钥指纹（与已钉扎对比，不一致组已高亮标注）"
             />
             <span className="gy-muted-text gy-mono">设备 ID：{peerId}</span>
           </div>

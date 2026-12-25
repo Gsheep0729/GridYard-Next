@@ -92,9 +92,9 @@
 
 ### Anti-Patterns（已知存量 + 后续评审回写区）
 
-- [ ] Toast 压在模态框之上（`tokens.css` `--gy-z-toast: 400 > --gy-z-modal: 300`）。
-- [ ] 指纹差异组追加 `" [≠]"` 破坏 4×4 等宽对齐（`components.tsx:180`）。
-- [ ] 群发复选框不检查配对/锁定态（`views.tsx:697-715`）。
+- [x] Toast 压在模态框之上（已修复：`tokens.json`/`tokens.css` `--gy-z-toast: 250 < --gy-z-modal: 300`，且 `alertdialog` 打开时 `ToastStack` 只排队不渲染；G7 守卫）。
+- [x] 指纹差异组追加 `" [≠]"` 破坏 4×4 等宽对齐（已修复：`components.tsx` `FingerprintGrid`/`MismatchRevokeDialog` 仅留 4 位 hex，差异经 class 与 `aria-label` 表达；G9 守卫）。
+- [x] 群发复选框不检查配对/锁定态（已修复：`views.tsx` 接入 `canSelectFanoutPeer` 并显示禁用文字原因与跳转按钮；G11 守卫）。
 - [ ] 顶栏常驻默认态胶囊与 ` · ` 拼词（`main.tsx:445,455`）。
 - [ ] 错误横幅与表单直接渲染内部枚举/字段/决策号（`views.tsx`、`main.tsx:529`）。
 - [ ] `gy-card` 内再套 `gy-card-muted` 卡片套娃（`views.tsx:1811,1887`）。
