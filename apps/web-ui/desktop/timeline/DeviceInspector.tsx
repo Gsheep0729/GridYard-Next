@@ -167,7 +167,7 @@ export function DeviceInspector({
             <button
               type="button"
               className="gy-btn gy-btn-sm"
-              disabled={peer.addresses.length === 0 || peer.tcpPort <= 0}
+              disabled={state.diagnosticPendingPeerId !== null || peer.addresses.length === 0 || peer.tcpPort <= 0}
               onClick={() =>
                 void actions.runCommand(
                   { type: "probe", target: peerToDtoTarget(peer) },
@@ -176,7 +176,7 @@ export function DeviceInspector({
               }
             >
               <Icon name="diag" size={14} />
-              <span>运行排查</span>
+              <span>{state.diagnosticPendingPeerId === peer.peerId ? "正在排查" : "运行排查"}</span>
             </button>
           </div>
           {state.diagnosticReport === null ? (

@@ -38,6 +38,7 @@ interface TauriEventEnvelope {
 
 interface TauriInternals {
   invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>;
+  unregisterCallback?(id: number): void;
   transformCallback?(callback: (event: TauriEventEnvelope) => void, once?: boolean): number;
 }
 
@@ -94,7 +95,7 @@ async function listenTauri(
   handler: (payload: unknown) => void,
 ): Promise<() => void> {
   if (typeof window === "undefined") {
-    return () => {};
+    throw new Error("TAURI_IPC_UNAVAILABLE");
   }
   const pubEvent = window.__TAURI__?.event;
   if (pubEvent !== undefined && typeof pubEvent.listen === "function") {
@@ -111,22 +112,22 @@ async function listenTauri(
     const callbackId = internals.transformCallback((ev) => {
       handler(ev.payload);
     }, false);
-    const rawId = await internals.invoke("plugin:event|listen", {
-      event: eventName,
-      target: { kind: "Any" },
-      handler: callbackId,
-    });
-    const eventId = typeof rawId === "number" ? rawId : null;
-    return () => {
-      if (eventId !== null) {
-        void internals.invoke("plugin:event|unlisten", {
-          event: eventName,
-          eventId,
-        });
-      }
-    };
+    try {
+      const eventId = z.number().int().nonnegative().parse(await internals.invoke("plugin:event|listen", {
+        event: eventName,
+        target: { kind: "Any" },
+        handler: callbackId,
+      }));
+      return () => {
+        internals.unregisterCallback?.(callbackId);
+        void internals.invoke("plugin:event|unlisten", { event: eventName, eventId }).catch(() => {});
+      };
+    } catch (err) {
+      internals.unregisterCallback?.(callbackId);
+      throw err;
+    }
   }
-  return () => {};
+  throw new Error("TAURI_IPC_UNAVAILABLE");
 }
 
 export const PREVIEW_HOST_ENV: HostEnv = {

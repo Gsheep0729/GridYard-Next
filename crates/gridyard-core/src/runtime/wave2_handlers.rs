@@ -11,9 +11,9 @@ use gridyard_net::api::NetCommand;
 use gridyard_proto::error_code::ErrorCode;
 use gridyard_proto::json_scalar::Hex64;
 use gridyard_storage::{
-    ItemState, PeerTimelineEntry, PeerTimelineQuery, PreferenceKey, PreferenceValue,
-    ReceivedFileCategory, ReceivedFileSort, ReceivedFileSource, ReceivedFilesQuery,
-    SessionDirection, StorageError, TimelineKind, TrustState,
+    ItemState, PeerTimelineEntry, PeerTimelineQuery, ReceivedFileCategory, ReceivedFileSort,
+    ReceivedFileSource, ReceivedFilesQuery, SessionDirection, StorageError, TimelineKind,
+    TrustState,
 };
 use serde_json::Value as JsonValue;
 use tokio::sync::oneshot;
@@ -26,6 +26,18 @@ use crate::wave2::{DiskPresence, check_item_disk_presence};
 const PRESENCE_WINDOW_MS: u64 = 2_592_000_000;
 const MAX_PRESENCE_TARGETS: usize = 20;
 const PORTAL_STOP_BUDGET: Duration = Duration::from_millis(500);
+
+#[derive(Clone, Copy)]
+pub(super) enum PortalChange {
+    Start(Option<u16>),
+    Port(u16),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StopIntent {
+    Explicit,
+    Preference,
+}
 
 impl CoreRuntime {
     pub(super) async fn handle_refresh_presence(&mut self) -> Result<(), CoreError> {
@@ -118,8 +130,24 @@ impl CoreRuntime {
         Ok(())
     }
 
+    /// All three paged views share a single warning per degraded runtime; every
+    /// command still gets its own empty page so no loading indicator is stranded.
+    async fn history_empty_page(&mut self, page: CoreEvent) -> Result<(), CoreError> {
+        self.publish_event(page).await?;
+        if !self.history_warning_sent {
+            self.publish_event(CoreEvent::Error {
+                code: ErrorCode::HistoryStoreCorrupt.code().to_owned(),
+                detail: "history unavailable".to_owned(),
+                session_id: None,
+            })
+            .await?;
+            self.history_warning_sent = true;
+        }
+        Ok(())
+    }
+
     pub(super) async fn handle_load_peer_timeline(
-        &self,
+        &mut self,
         peer_id: String,
         before_ms: Option<u64>,
         before_kind: Option<String>,
@@ -127,25 +155,6 @@ impl CoreRuntime {
         limit: u32,
     ) -> Result<(), CoreError> {
         let storage = self.storage_ref()?;
-        if !storage.history().is_available() {
-            let _ = self
-                .publish_event(CoreEvent::PeerTimelinePage {
-                    peer_id,
-                    items: Vec::new(),
-                    has_more: false,
-                    next_before_ms: None,
-                    next_before_kind: None,
-                    next_before_id: None,
-                })
-                .await;
-            return self
-                .publish_event(CoreEvent::Error {
-                    code: ErrorCode::HistoryStoreCorrupt.code().to_owned(),
-                    detail: "history unavailable".to_owned(),
-                    session_id: None,
-                })
-                .await;
-        }
         let parsed_kind = match before_kind.as_deref() {
             Some(raw) => Some(
                 TimelineKind::parse(raw)
@@ -160,27 +169,22 @@ impl CoreRuntime {
             before_id,
             limit,
         };
-        let page = match storage.history().list_peer_timeline(query).await {
-            Ok(page) => page,
-            Err(_) => {
-                let _ = self
-                    .publish_event(CoreEvent::PeerTimelinePage {
-                        peer_id,
-                        items: Vec::new(),
-                        has_more: false,
-                        next_before_ms: None,
-                        next_before_kind: None,
-                        next_before_id: None,
-                    })
-                    .await;
-                return self
-                    .publish_event(CoreEvent::Error {
-                        code: ErrorCode::HistoryStoreCorrupt.code().to_owned(),
-                        detail: "history unavailable".to_owned(),
-                        session_id: None,
-                    })
-                    .await;
-            }
+        let history = storage.history();
+        let page = if history_writable(history)
+            && let Ok(page) = history.list_peer_timeline(query).await
+        {
+            page
+        } else {
+            return self
+                .history_empty_page(CoreEvent::PeerTimelinePage {
+                    peer_id,
+                    items: Vec::new(),
+                    has_more: false,
+                    next_before_ms: None,
+                    next_before_kind: None,
+                    next_before_id: None,
+                })
+                .await;
         };
         let (next_before_ms, next_before_kind, next_before_id) = if page.has_more {
             match page.items.last() {
@@ -241,51 +245,27 @@ impl CoreRuntime {
     }
 
     pub(super) async fn handle_list_recent_conversations(
-        &self,
+        &mut self,
         limit: u32,
     ) -> Result<(), CoreError> {
         let storage = self.storage_ref()?;
-        if !storage.history().is_available() {
-            let _ = self
-                .publish_event(CoreEvent::RecentConversationsSnapshot {
-                    conversations: Vec::new(),
-                    truncated: false,
-                })
-                .await;
-            return self
-                .publish_event(CoreEvent::Error {
-                    code: ErrorCode::HistoryStoreCorrupt.code().to_owned(),
-                    detail: "history unavailable".to_owned(),
-                    session_id: None,
-                })
-                .await;
-        }
         let viewed: HashMap<String, u64> = self
             .last_viewed_ms
             .iter()
             .map(|(k, v)| (k.to_hex_string(), *v))
             .collect();
-        let page = match storage
-            .history()
-            .list_recent_conversations(limit, viewed)
-            .await
+        let history = storage.history();
+        let page = if history_writable(history)
+            && let Ok(page) = history.list_recent_conversations(limit, viewed).await
         {
-            Ok(page) => page,
-            Err(_) => {
-                let _ = self
-                    .publish_event(CoreEvent::RecentConversationsSnapshot {
-                        conversations: Vec::new(),
-                        truncated: false,
-                    })
-                    .await;
-                return self
-                    .publish_event(CoreEvent::Error {
-                        code: ErrorCode::HistoryStoreCorrupt.code().to_owned(),
-                        detail: "history unavailable".to_owned(),
-                        session_id: None,
-                    })
-                    .await;
-            }
+            page
+        } else {
+            return self
+                .history_empty_page(CoreEvent::RecentConversationsSnapshot {
+                    conversations: Vec::new(),
+                    truncated: false,
+                })
+                .await;
         };
         let conversations = page
             .conversations
@@ -320,7 +300,12 @@ impl CoreRuntime {
         let storage = self.storage_ref()?;
         let mut values = BTreeMap::new();
         for key in PreferenceKey::ALL {
-            let stored = if storage.history().is_available() {
+            // Desktop startup has validated live values, including environment overrides.
+            let stored = if self.desktop
+                && matches!(key, PreferenceKey::ReceiveDir | PreferenceKey::DeviceName)
+            {
+                None
+            } else {
                 match storage.history().get_preference(key).await {
                     Ok(v) => v,
                     Err(StorageError::Json(_)) => {
@@ -328,8 +313,6 @@ impl CoreRuntime {
                     }
                     Err(_) => None,
                 }
-            } else {
-                None
             };
             let json_val = match stored.or_else(|| key.default_value()) {
                 Some(v) => v.to_json(),
@@ -386,9 +369,9 @@ impl CoreRuntime {
             }
             PreferenceValue::WebPortalEnabled(enabled) => {
                 if enabled {
-                    self.start_portal_inner(None).await?;
+                    self.change_portal(PortalChange::Start(None)).await?;
                 } else {
-                    self.stop_portal_inner().await?;
+                    self.stop_portal_inner(StopIntent::Preference).await?;
                 }
                 return self
                     .publish_event(CoreEvent::PreferenceUpdated {
@@ -398,10 +381,7 @@ impl CoreRuntime {
                     .await;
             }
             PreferenceValue::WebPortalPort(port) => {
-                if let Some(portal) = self.portal_handle() {
-                    let _ = portal.change_port(port).await.map_err(portal_error)?;
-                }
-                self.persist_preference(parsed_val.clone()).await?;
+                self.change_portal(PortalChange::Port(port)).await?;
                 return self
                     .publish_event(CoreEvent::PreferenceUpdated {
                         key: parsed_key.as_str().to_owned(),
@@ -411,8 +391,20 @@ impl CoreRuntime {
             }
             other => {
                 self.persist_preference(other.clone()).await?;
-                if let PreferenceValue::DeviceName(name) = &other {
-                    self.device_name = name.clone();
+                match &other {
+                    PreferenceValue::DeviceName(name) => {
+                        if let Some(net) = &self.net {
+                            net.update_device_name(name.clone()).map_err(net_error)?;
+                        }
+                        self.device_name = name.clone();
+                    }
+                    PreferenceValue::NotificationPrivacy(privacy) => {
+                        self.show_sender_and_count.store(
+                            *privacy == NotificationPrivacy::ShowSenderAndCount,
+                            Ordering::Release,
+                        )
+                    }
+                    _ => {}
                 }
                 return self
                     .publish_event(CoreEvent::PreferenceUpdated {
@@ -501,7 +493,7 @@ impl CoreRuntime {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn handle_list_received_files(
-        &self,
+        &mut self,
         query: Option<String>,
         category: String,
         source: String,
@@ -512,24 +504,6 @@ impl CoreRuntime {
         limit: u32,
     ) -> Result<(), CoreError> {
         let storage = self.storage_ref()?;
-        if !storage.history().is_available() {
-            let _ = self
-                .publish_event(CoreEvent::ReceivedFilesPage {
-                    items: Vec::new(),
-                    has_more: false,
-                    next_before_sort_key: None,
-                    next_before_item_id: None,
-                    total_matched: "0".to_owned(),
-                })
-                .await;
-            return self
-                .publish_event(CoreEvent::Error {
-                    code: ErrorCode::HistoryStoreCorrupt.code().to_owned(),
-                    detail: "history unavailable".to_owned(),
-                    session_id: None,
-                })
-                .await;
-        }
         let parsed_cat = ReceivedFileCategory::parse(&category)
             .ok_or_else(|| CoreError::new(ErrorCode::ProtocolViolation, "category"))?;
         let parsed_src = ReceivedFileSource::parse(&source)
@@ -546,26 +520,21 @@ impl CoreRuntime {
             before_item_id,
             limit,
         };
-        let page = match storage.history().list_received_files(req).await {
-            Ok(p) => p,
-            Err(_) => {
-                let _ = self
-                    .publish_event(CoreEvent::ReceivedFilesPage {
-                        items: Vec::new(),
-                        has_more: false,
-                        next_before_sort_key: None,
-                        next_before_item_id: None,
-                        total_matched: "0".to_owned(),
-                    })
-                    .await;
-                return self
-                    .publish_event(CoreEvent::Error {
-                        code: ErrorCode::HistoryStoreCorrupt.code().to_owned(),
-                        detail: "history unavailable".to_owned(),
-                        session_id: None,
-                    })
-                    .await;
-            }
+        let history = storage.history();
+        let page = if history_writable(history)
+            && let Ok(page) = history.list_received_files(req).await
+        {
+            page
+        } else {
+            return self
+                .history_empty_page(CoreEvent::ReceivedFilesPage {
+                    items: Vec::new(),
+                    has_more: false,
+                    next_before_sort_key: None,
+                    next_before_item_id: None,
+                    total_matched: "0".to_owned(),
+                })
+                .await;
         };
         let canonical_root = self
             .receive_dir
@@ -695,114 +664,132 @@ impl CoreRuntime {
         .await
     }
 
-    pub(super) async fn start_portal_inner(
-        &mut self,
-        explicit_port: Option<u16>,
-    ) -> Result<(), CoreError> {
-        if self.portal_disabled_by_env {
-            return Err(CoreError::new(
-                ErrorCode::PermissionDenied,
-                "web_portal_disabled_by_env",
-            ));
-        }
-        let Some(receive_dir) = self.receive_dir.clone() else {
-            return Err(CoreError::new(
+    async fn open_portal(&self, port: u16) -> Result<Portal, CoreError> {
+        let receive_dir = self.receive_dir.clone().ok_or_else(|| {
+            CoreError::new(
                 ErrorCode::ProtocolViolation,
                 "web portal requires a configured receive directory",
-            ));
-        };
-        if let Some(port) = explicit_port
-            && !(1024..=u16::MAX).contains(&port)
-        {
-            return Err(CoreError::new(
-                ErrorCode::ProtocolViolation,
-                "web portal port",
-            ));
-        }
-        if let Some(existing) = self.portal_handle() {
-            let info = existing.info().await.map_err(portal_error)?;
-            let target_port = explicit_port.unwrap_or(info.port);
-            if target_port != info.port {
-                let updated = existing
-                    .change_port(target_port)
-                    .await
-                    .map_err(portal_error)?;
-                if explicit_port.is_some() {
-                    let _ = self
-                        .persist_preference(PreferenceValue::WebPortalPort(target_port))
-                        .await;
-                }
-                return self
-                    .publish_event(CoreEvent::WebPortalStarted {
-                        urls: updated.urls,
-                        fingerprint_hex: updated.fingerprint_hex,
-                        port: updated.port,
-                    })
-                    .await;
-            }
-            return self
-                .publish_event(CoreEvent::WebPortalStarted {
-                    urls: info.urls,
-                    fingerprint_hex: info.fingerprint_hex,
-                    port: info.port,
-                })
-                .await;
-        }
-
-        let persisted_port = match self.storage.as_ref() {
-            Some(storage) if storage.history().is_available() => storage
-                .history()
-                .get_preference(PreferenceKey::WebPortalPort)
-                .await
-                .ok()
-                .flatten()
-                .and_then(|v| match v {
-                    PreferenceValue::WebPortalPort(p) => Some(p),
-                    _ => None,
-                }),
-            _ => None,
-        }
-        .unwrap_or(gridyard_storage::DEFAULT_WEB_PORTAL_PORT);
-        let port = explicit_port
-            .or(self.portal_port_override)
-            .unwrap_or(persisted_port);
-        let compat_listen_port = if port == 8080 { 0 } else { 8080 };
-        let app_data_dir = self.storage_ref()?.app_data_dir().to_path_buf();
-        let portal_config = PortalConfig {
-            app_data_dir,
+            )
+        })?;
+        validate_receive_dir(&receive_dir).await?;
+        let portal = start_portal(PortalConfig {
+            app_data_dir: self.storage_ref()?.app_data_dir().to_path_buf(),
             listen_port: port,
             bind_ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             receive_dir,
             allowed_hosts: Vec::new(),
             lan_addrs: self.announced_addrs.clone(),
             host_local_name: self.portal_host_local_name.clone(),
-            compat_listen_port,
-        };
-        let portal = start_portal(portal_config).await.map_err(portal_error)?;
-        let handle = portal.handle();
-        let info = handle.info().await.map_err(portal_error)?;
-        self.portal = Some(portal);
-        *self.portal_handle_slot.write().await = Some(handle);
+            compat_listen_port: if port == 8080 { 0 } else { 8080 },
+        })
+        .await
+        .map_err(portal_error)?;
         if self.compat_publish_mode.load(Ordering::SeqCst)
-            && let Some(h) = self.portal_handle()
+            && let Err(error) = portal.handle().set_compat_publish_mode(true).await
         {
-            let _ = h.set_compat_publish_mode(true).await;
+            shutdown_portal(&portal).await?;
+            return Err(portal_error(error));
         }
-        if let Err(err) = self
-            .persist_preference(PreferenceValue::WebPortalEnabled(true))
-            .await
-        {
-            if let Some(p) = self.portal.take() {
-                *self.portal_handle_slot.write().await = None;
-                let _ = tokio::time::timeout(PORTAL_STOP_BUDGET, p.shutdown()).await;
+        Ok(portal)
+    }
+
+    async fn install_portal(&mut self, portal: Portal) {
+        *self.portal_handle_slot.write().await = Some(portal.handle());
+        self.portal = Some(portal);
+    }
+
+    async fn detach_portal(&mut self) -> Result<(), CoreError> {
+        *self.portal_handle_slot.write().await = None;
+        if let Some(portal) = self.portal.take() {
+            shutdown_portal(&portal).await?;
+        }
+        Ok(())
+    }
+
+    async fn save_portal_change(&self, change: PortalChange) -> Result<(), CoreError> {
+        let history = self.storage_ref()?.history();
+        match change {
+            PortalChange::Start(port) => history.save_portal_start(port).await,
+            PortalChange::Port(port) => {
+                history
+                    .set_preference(PreferenceValue::WebPortalPort(port))
+                    .await
             }
-            return Err(err);
         }
-        if let Some(user_port) = explicit_port {
-            let _ = self
-                .persist_preference(PreferenceValue::WebPortalPort(user_port))
-                .await;
+        .map_err(|_| {
+            CoreError::new(
+                ErrorCode::HistoryStoreCorrupt,
+                "portal settings unavailable",
+            )
+        })
+    }
+
+    /// Start and both port-edit entry points share one commit and rollback path.
+    pub(super) async fn change_portal(&mut self, change: PortalChange) -> Result<(), CoreError> {
+        let explicit_port = match change {
+            PortalChange::Start(_) if self.portal_disabled_by_env => {
+                return Err(CoreError::new(
+                    ErrorCode::PermissionDenied,
+                    "web_portal_disabled_by_env",
+                ));
+            }
+            PortalChange::Start(port) => port,
+            PortalChange::Port(port) => Some(port),
+        };
+        let history = self.storage_ref()?.history();
+        if !history_writable(history) {
+            return Err(CoreError::new(
+                ErrorCode::HistoryStoreCorrupt,
+                "portal settings unavailable",
+            ));
         }
+
+        let info = if let Some(handle) = self.portal_handle() {
+            let previous = handle.info().await.map_err(portal_error)?;
+            let active = match explicit_port {
+                Some(port) if port != previous.port => {
+                    handle.change_port(port).await.map_err(portal_error)?
+                }
+                _ => previous.clone(),
+            };
+            if let Err(error) = self.save_portal_change(change).await {
+                if active.port != previous.port && handle.change_port(previous.port).await.is_err()
+                {
+                    // The old port was taken: do not expose an unintended listener.
+                    self.detach_portal().await?;
+                    self.publish_event(CoreEvent::WebPortalStopped).await?;
+                }
+                return Err(error);
+            }
+            active
+        } else {
+            if matches!(change, PortalChange::Port(_)) {
+                return self.save_portal_change(change).await;
+            }
+            let port = match explicit_port.or(self.portal_port_override) {
+                Some(port) => port,
+                None => match history.get_preference(PreferenceKey::WebPortalPort).await {
+                    Ok(Some(PreferenceValue::WebPortalPort(port))) => port,
+                    _ => gridyard_storage::DEFAULT_WEB_PORTAL_PORT,
+                },
+            };
+            let portal = self.open_portal(port).await?;
+            if let Err(error) = self.save_portal_change(change).await {
+                shutdown_portal(&portal).await?;
+                return Err(error);
+            }
+            let info = portal.info().clone();
+            self.install_portal(portal).await;
+            info
+        };
+
+        if matches!(change, PortalChange::Start(_)) {
+            self.publish_portal_started(info).await?;
+        }
+        Ok(())
+    }
+
+    async fn publish_portal_started(&self, info: PortalInfo) -> Result<(), CoreError> {
         self.publish_event(CoreEvent::WebPortalStarted {
             urls: info.urls,
             fingerprint_hex: info.fingerprint_hex,
@@ -811,27 +798,52 @@ impl CoreRuntime {
         .await
     }
 
-    pub(super) async fn stop_portal_inner(&mut self) -> Result<(), CoreError> {
-        if let Some(portal) = self.portal.take() {
-            *self.portal_handle_slot.write().await = None;
-            match tokio::time::timeout(PORTAL_STOP_BUDGET, portal.shutdown()).await {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => return Err(portal_error(err)),
-                Err(_) => {
-                    return Err(CoreError::new(
-                        ErrorCode::IoError,
-                        "web portal operation failed",
-                    ));
-                }
+    pub(super) async fn stop_portal_inner(&mut self, intent: StopIntent) -> Result<(), CoreError> {
+        // A preference transaction may restore the old listener on write failure.
+        // Explicit Stop must always revoke and stay stopped, including read-only history.
+        let restore_port = if intent == StopIntent::Preference {
+            if !history_writable(self.storage_ref()?.history()) {
+                return Err(CoreError::new(
+                    ErrorCode::HistoryStoreCorrupt,
+                    "portal settings unavailable",
+                ));
+            }
+            match self.portal_handle() {
+                Some(handle) => Some(handle.info().await.map_err(portal_error)?.port),
+                None => None,
             }
         } else {
-            *self.portal_handle_slot.write().await = None;
-        }
-        let _ = self
+            None
+        };
+        self.detach_portal().await?;
+        let saved = self
             .persist_preference(PreferenceValue::WebPortalEnabled(false))
             .await;
-        self.publish_event(CoreEvent::WebPortalStopped).await
+        if saved.is_err()
+            && let Some(port) = restore_port
+        {
+            match self.open_portal(port).await {
+                Ok(portal) => {
+                    let info = portal.info().clone();
+                    self.install_portal(portal).await;
+                    self.publish_portal_started(info).await?;
+                    return saved;
+                }
+                Err(err) => {
+                    tracing::error!(code = err.code.code(), "portal listener rollback failed")
+                }
+            }
+        }
+        self.publish_event(CoreEvent::WebPortalStopped).await?;
+        saved
     }
+}
+
+async fn shutdown_portal(portal: &Portal) -> Result<(), CoreError> {
+    tokio::time::timeout(PORTAL_STOP_BUDGET, portal.shutdown())
+        .await
+        .map_err(|_| CoreError::new(ErrorCode::IoError, "web portal operation timed out"))?
+        .map_err(portal_error)
 }
 
 /// B16 宿主纯只读解析辅助（严格位于当前生效 `receive_dir` 内）。

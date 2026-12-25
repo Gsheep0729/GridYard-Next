@@ -168,6 +168,15 @@ function expandIpv6Words(value: string): number[] | null {
   return [...left, ...new Array<number>(zeros).fill(0), ...right];
 }
 
+// Rust prints IPv6 in its compressed form. Compare numeric words without
+// resolving host names or treating different address families as equivalent.
+export function sameIpLiteral(left: string, right: string): boolean {
+  if (left === right) return isIpLiteral(left);
+  const a = expandIpv6Words(left);
+  const b = expandIpv6Words(right);
+  return a !== null && b !== null && a.every((word, index) => word === b[index]);
+}
+
 function isAllowedIpv4LanOrLoopback(octets: [number, number, number, number]): boolean {
   const [a, b] = octets;
   if (a === 100 && (b & 0xc0) === 64) {
@@ -715,7 +724,8 @@ export const coreCommandSchema = z.discriminatedUnion("type", [
 ]);
 
 export const r3ObservedFactSchema = z.strictObject({
-  tier: connTierSchema,
+  // An observation may be a discovery packet, never a selected connection tier.
+  tier: z.union([connTierSchema, z.literal("discovery")]),
   target: z.string().min(1),
   protocol: z.string().min(1),
   outcome: z.string().min(1),

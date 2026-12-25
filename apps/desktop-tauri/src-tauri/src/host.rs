@@ -112,34 +112,45 @@ pub fn resolve_app_data_dir() -> PathBuf {
         .join("gridyard")
 }
 
-/// 接收目录（支持 `GY_RECEIVE_DIR` 覆盖；否则落在用户下载目录下的 `GridYard`）。
+/// 返回候选接收目录及其来源；仅显式环境覆盖优先于已保存偏好。
 #[must_use]
-pub fn resolve_receive_dir(app_data_dir: &std::path::Path) -> PathBuf {
-    if let Ok(override_dir) = std::env::var("GY_RECEIVE_DIR") {
-        if !override_dir.trim().is_empty() {
-            return PathBuf::from(override_dir);
-        }
+pub fn resolve_receive_dir(app_data_dir: &std::path::Path) -> (PathBuf, bool) {
+    if let Some(path) = std::env::var("GY_RECEIVE_DIR")
+        .ok()
+        .filter(|path| !path.trim().is_empty())
+    {
+        return (PathBuf::from(path), true);
     }
-    dirs::download_dir()
+    let default_dir = dirs::download_dir()
         .map(|d| d.join("GridYard"))
-        .unwrap_or_else(|| app_data_dir.join("received"))
+        .unwrap_or_else(|| app_data_dir.join("received"));
+    (default_dir, false)
 }
 
-/// 本机设备名（零网络查询）。
-#[must_use]
-pub fn resolve_device_name() -> String {
-    if let Ok(name) = std::env::var("GY_DEVICE_NAME") {
-        let trimmed = name.trim();
-        if !trimmed.is_empty() {
-            return trimmed.chars().take(64).collect();
-        }
+fn bounded_device_name(raw: &str) -> Option<String> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return None;
     }
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .ok()
-        .map(|s| s.trim().chars().take(64).collect::<String>())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "GridYard-Desktop".to_owned())
+    let end = name.floor_char_boundary(gridyard_storage::MAX_DEVICE_NAME_BYTES);
+    Some(name[..end].to_owned())
+}
+
+/// 本机设备名及是否由环境显式指定（零网络查询，按 UTF-8 字节截断）。
+#[must_use]
+pub fn resolve_device_name() -> (String, bool) {
+    let read = |key| {
+        std::env::var(key)
+            .ok()
+            .and_then(|s| bounded_device_name(&s))
+    };
+    if let Some(name) = read("GY_DEVICE_NAME") {
+        return (name, true);
+    }
+    let name = read("HOSTNAME")
+        .or_else(|| read("COMPUTERNAME"))
+        .unwrap_or_else(|| "GridYard-Desktop".to_owned());
+    (name, false)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -677,6 +688,21 @@ mod tests {
         parse_macos_ifconfig_candidates, parse_windows_ipconfig_addrs,
         parse_windows_ipconfig_candidates, sort_and_dedup_candidates, LanCandidateKind,
     };
+
+    #[test]
+    fn device_names_fit_the_wire_byte_limit_without_splitting_utf8() {
+        assert_eq!(
+            super::bounded_device_name(&"机".repeat(22)),
+            Some("机".repeat(21))
+        );
+        let exact = format!("{}机", "a".repeat(61));
+        assert_eq!(
+            super::bounded_device_name(&format!("  {exact}x  ")),
+            Some(exact)
+        );
+        assert_eq!(super::bounded_device_name("test\nname"), None);
+        assert_eq!(super::bounded_device_name("  "), None);
+    }
 
     #[test]
     fn parses_platform_interface_output_and_filters_public_cgnat_and_tun() {

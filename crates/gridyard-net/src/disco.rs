@@ -111,7 +111,7 @@ fn encode_local_hello(ctx: &NodeCtx, is_reply: bool) -> Result<Vec<u8>, NetError
         proto_ver: gridyard_proto::frame::PROTO_VER_1_0,
         peer_id: ctx.identity.peer_id(),
         pubkey: Hex64::from_bytes(ctx.identity.pubkey()),
-        device_name: ctx.config.device_name.clone(),
+        device_name: ctx.device_name(),
         tcp_port: ctx.listen_port,
         ipv6_addrs,
         is_reply,

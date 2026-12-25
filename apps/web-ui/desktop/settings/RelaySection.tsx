@@ -13,8 +13,28 @@ import type { RelayInvitePayload } from "../../shared/relay_invite.js";
 import { QrCodeSvg } from "../components.js";
 import { Icon } from "../icons.js";
 import { getPeerDisplayName, peerToDtoTarget } from "../state.js";
-import type { DesktopState } from "../state.js";
+import type { DesktopState, PeerEntry } from "../state.js";
 import type { ViewActions } from "../views/types.js";
+
+export function relayEndpoints(
+  state: DesktopState, senderId: string, receiverId: string,
+): readonly [PeerEntry, PeerEntry] | null {
+  // The host runs until stopped. Only issued invitations expire after 60 seconds.
+  if (state.isPreview || !state.relayHost.listening || state.trustStoreState !== "healthy" || senderId === receiverId) return null;
+  const valid = (peer: PeerEntry | undefined): peer is PeerEntry =>
+    peer?.trustState === "Trusted" && peer.peerId !== state.deviceId && peer.tcpPort > 0 && peer.addresses.length > 0;
+  const sender = state.peers[senderId];
+  const receiver = state.peers[receiverId];
+  return valid(sender) && valid(receiver) ? [sender, receiver] : null;
+}
+
+export function inviteActive(code: string, nowMs: number): boolean {
+  try {
+    return BigInt(decodeRelayInvite(code).expires_at_ms) > BigInt(nowMs);
+  } catch {
+    return false;
+  }
+}
 
 export function RelaySection({
   state,
@@ -30,9 +50,14 @@ export function RelaySection({
   const [receiverPeerId, setReceiverPeerId] = useState("");
   const [showQrRole, setShowQrRole] = useState<"sender" | "receiver" | null>(null);
 
+  const [busy, setBusy] = useState(false);
+  const canIssue = !busy && relayEndpoints(state, senderPeerId, receiverPeerId) !== null;
+  const remainingSeconds = decodedInvite
+    ? (BigInt(decodedInvite.expires_at_ms) - BigInt(state.nowMs) + 999n) / 1000n : 0n;
+  const expired = decodedInvite !== null && remainingSeconds <= 0n;
   const trustedPeers = state.peerOrder
     .map((id) => state.peers[id])
-    .filter((p): p is NonNullable<typeof p> => p !== undefined && p.trustState === "Trusted");
+    .filter((p): p is NonNullable<typeof p> => p !== undefined && p.trustState === "Trusted" && state.trustStoreState === "healthy" && p.addresses.length > 0 && p.tcpPort > 0 && p.peerId !== state.deviceId);
 
   const handleDecodePaste = (nextValue: string): void => {
     setInvitePaste(nextValue);
@@ -57,8 +82,11 @@ export function RelaySection({
       setInviteError("请先粘贴有效的 GYR1- 邀请码");
       return;
     }
+    if (busy || state.isPreview || state.trustStoreState !== "healthy" || !inviteActive(invitePaste.trim(), Date.now())) return;
+    setBusy(true);
     const cmd = toJoinRelayCommand(decodedInvite);
     void actions.runCommand(cmd, "已发起加入临时中继").then((ok) => {
+      setBusy(false);
       if (ok) {
         setInvitePaste("");
         setDecodedInvite(null);
@@ -67,13 +95,13 @@ export function RelaySection({
   };
 
   const handleIssueInvites = (): void => {
-    const sender = state.peers[senderPeerId];
-    const receiver = state.peers[receiverPeerId];
-    if (sender === undefined || receiver === undefined) {
-      setInviteError("请先选择发送方与接收方设备");
-      return;
-    }
+    const pair = relayEndpoints(state, senderPeerId, receiverPeerId);
+    if (!pair || busy) return;
+    const [sender, receiver] = pair;
     setInviteError(null);
+    setBusy(true);
+    setShowQrRole(null);
+    actions.dispatch({ type: "CLEAR_ISSUED_RELAY_INVITES" });
     void actions.runCommand(
       {
         type: "issue_relay_invites",
@@ -81,7 +109,7 @@ export function RelaySection({
         receiver: peerToDtoTarget(receiver),
       },
       "已生成双端临时邀请",
-    );
+    ).finally(() => setBusy(false));
   };
 
   return (
@@ -126,12 +154,13 @@ export function RelaySection({
             <select
               className="gy-files-select"
               aria-label="选择发送方"
+              disabled={busy}
               value={senderPeerId}
-              onChange={(ev) => setSenderPeerId(ev.target.value)}
+              onChange={(ev) => { setSenderPeerId(ev.target.value); actions.dispatch({ type: "CLEAR_ISSUED_RELAY_INVITES" }); }}
             >
               <option value="">选择发送方设备</option>
               {trustedPeers.map((p) => (
-                <option key={p.peerId} value={p.peerId}>
+                <option key={p.peerId} value={p.peerId} disabled={p.peerId === receiverPeerId}>
                   {getPeerDisplayName(state, p.peerId)}
                 </option>
               ))}
@@ -139,12 +168,13 @@ export function RelaySection({
             <select
               className="gy-files-select"
               aria-label="选择接收方"
+              disabled={busy}
               value={receiverPeerId}
-              onChange={(ev) => setReceiverPeerId(ev.target.value)}
+              onChange={(ev) => { setReceiverPeerId(ev.target.value); actions.dispatch({ type: "CLEAR_ISSUED_RELAY_INVITES" }); }}
             >
               <option value="">选择接收方设备</option>
               {trustedPeers.map((p) => (
-                <option key={p.peerId} value={p.peerId}>
+                <option key={p.peerId} value={p.peerId} disabled={p.peerId === senderPeerId}>
                   {getPeerDisplayName(state, p.peerId)}
                 </option>
               ))}
@@ -154,7 +184,7 @@ export function RelaySection({
             <button
               type="button"
               className="gy-btn gy-btn-sm"
-              disabled={senderPeerId.length === 0 || receiverPeerId.length === 0}
+              disabled={!canIssue}
               onClick={handleIssueInvites}
             >
               生成 GYR1- 邀请
@@ -178,6 +208,10 @@ export function RelaySection({
             const code = state.issuedRelayInvites[role];
             if (code === null) return null;
             const roleLabel = role === "sender" ? "发送方邀请" : "接收方邀请";
+            if (!inviteActive(code, state.nowMs) || state.trustStoreState !== "healthy" ||
+              (senderPeerId && receiverPeerId && !relayEndpoints(state, senderPeerId, receiverPeerId))) {
+              return <span key={role} className="gy-muted-text">{roleLabel}已失效，请重新选择设备并生成邀请。</span>;
+            }
             return (
               <div className="gy-stack-sm" key={role}>
                 <div className="gy-row-between gy-wrap">
@@ -189,7 +223,7 @@ export function RelaySection({
                     <button
                       type="button"
                       className="gy-btn gy-btn-sm"
-                      onClick={() => void actions.copyText(code, `已复制${roleLabel}`)}
+                      onClick={() => { if (inviteActive(code, Date.now())) void actions.copyText(code, `已复制${roleLabel}`); }}
                     >
                       <Icon name="copy" size={14} />
                       <span>复制整串</span>
@@ -225,6 +259,7 @@ export function RelaySection({
           rows={2}
           aria-label="GYR1- 邀请码"
           placeholder="粘贴对方分享的 GYR1- 整串邀请码"
+          readOnly={busy}
           value={invitePaste}
           onChange={(ev) => handleDecodePaste(ev.target.value)}
         />
@@ -238,7 +273,9 @@ export function RelaySection({
             <span className="gy-mono gy-tabular">
               身份：{decodedInvite.role === "sender" ? "发送方" : "接收方"}
             </span>
-            <span className="gy-mono gy-tabular">到期时间：{decodedInvite.expires_at_ms}</span>
+            <span className="gy-mono gy-tabular">
+              {expired ? "邀请已过期，请向对方索取新邀请。" : `剩余 ${remainingSeconds} 秒`}
+            </span>
           </div>
         )}
         {inviteError !== null && <span className="gy-error-text">{inviteError}</span>}
@@ -246,7 +283,7 @@ export function RelaySection({
           <button
             type="button"
             className="gy-btn gy-btn-sm"
-            disabled={state.isPreview || decodedInvite === null}
+            disabled={state.isPreview || busy || state.trustStoreState !== "healthy" || decodedInvite === null || expired}
             onClick={handleJoinRelay}
           >
             加入临时中继

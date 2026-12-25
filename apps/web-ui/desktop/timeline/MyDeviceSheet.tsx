@@ -4,9 +4,9 @@
 // and honest discovery status with 10s rescan cooldown.
 
 import { useEffect, useRef, useState } from "react";
-import type { JSX, KeyboardEvent } from "react";
+import type { JSX } from "react";
 
-import { FingerprintDisclosure, QrCodeSvg } from "../components.js";
+import { FingerprintDisclosure, QrCodeSvg, useDialogFocusTrap } from "../components.js";
 import { Icon } from "../icons.js";
 import type { DesktopState } from "../state.js";
 import type { ViewActions } from "../views/types.js";
@@ -32,12 +32,7 @@ export function MyDeviceSheet({
     return () => window.clearTimeout(timer);
   }, []);
 
-  const handleKeyDown = (ev: KeyboardEvent<HTMLDivElement>): void => {
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      onClose();
-    }
-  };
+  const handleKeyDown = useDialogFocusTrap(true, onClose);
 
   const parts = partitionLanCandidates(state.hostEnv.lan_candidates);
   const connectCard = buildLocalConnectCard(state);

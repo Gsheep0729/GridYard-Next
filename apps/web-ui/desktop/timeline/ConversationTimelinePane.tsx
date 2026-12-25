@@ -16,7 +16,7 @@ import {
 } from "../../shared/ime_guard.js";
 import { ProgressBar, TierBadge, TrustBadge } from "../components.js";
 import { Icon } from "../icons.js";
-import { formatErrorCopy, getPeerDisplayName, peerToDtoTarget } from "../state.js";
+import { deliveryErrorCopy, getPeerDisplayName, peerToDtoTarget } from "../state.js";
 import type { DesktopState, PeerEntry, TransferRecord } from "../state.js";
 import type { ViewActions } from "../views/types.js";
 import { buildPeerTimeline, formatTimeShort } from "./timeline_model.js";
@@ -67,7 +67,7 @@ export function ConversationTimelinePane({
   const isLocked = peer.trustState === "MismatchLocked";
   const isCorrupt = state.trustStoreState === "corrupt_or_unreadable";
   const isPaired = peer.trustState === "Trusted";
-  const offlineProbe = state.offlineSendProbeByPeer[peer.peerId];
+  const failedFiles = state.failedFilesByPeer[peer.peerId] ?? [];
   const unsupportedFs = state.persistentError?.code === "DiskPublishUnsupportedFs";
   const chatBlockedByRelay = isRelay && !isChatAllowedForTier(peer.tier);
 
@@ -138,28 +138,30 @@ export function ConversationTimelinePane({
 
       {unsupportedFs && (
         <div className="gy-notice-bar gy-notice-danger" role="alert">
-          <span>当前接收文件夹不支持防覆盖保存，本次接收已停止，未覆盖任何原文件。</span>
-          <button type="button" className="gy-btn gy-btn-sm" onClick={() => void actions.pickReceiveDir()}>
+          <span>{state.persistentError?.detail}</span>
+          <button type="button" className="gy-btn gy-btn-sm" disabled={state.portal.running} title={state.portal.running ? "请先关闭手机传文件" : undefined} onClick={() => void actions.pickReceiveDir()}>
             换一个接收文件夹
           </button>
         </div>
       )}
 
-      {offlineProbe?.timedOut === true && (
-        <div className="gy-notice-bar gy-notice-warning" role="status">
-          <span>未发送（对方不在线），草稿已保留。</span>
+      {failedFiles.length > 0 && (
+        <div className="gy-notice-bar gy-notice-warning gy-wrap" role="status">
+          <span>{failedFiles.length} 项文件未发送。</span>
           <button
             type="button"
             className="gy-btn gy-btn-sm"
-            onClick={() => {
-              if (offlineProbe.kind === "chat" && offlineProbe.body !== undefined) {
-                void actions.sendChatWithOnDemandProbe(peer, offlineProbe.body);
-              } else if (offlineProbe.paths !== undefined) {
-                void actions.stageOrSendFilesToPeer(peer, offlineProbe.paths);
-              }
-            }}
+            disabled={isCorrupt || !isPaired}
+            onClick={() => void actions.stageOrSendFilesToPeer(peer, failedFiles)}
           >
-            重试
+            重试发送
+          </button>
+          <button
+            type="button"
+            className="gy-btn gy-btn-ghost gy-btn-sm"
+            onClick={() => actions.dispatch({ type: "FILE_SEND_RESULT", peerId: peer.peerId, paths: failedFiles, ok: true })}
+          >
+            移除待发项
           </button>
         </div>
       )}
@@ -222,6 +224,15 @@ export function ConversationTimelinePane({
                   <div className="gy-tl-meta gy-mono gy-tabular">
                     <span>{formatTimeShort(item.timestampMs)}</span>
                     {statusText.length > 0 && <span>{statusText}</span>}
+                    {msg.status === "failed" && msg.direction === "out" && !chatBlockedByRelay && isPaired && !isCorrupt && (
+                      <button
+                        type="button"
+                        className="gy-btn gy-btn-link gy-btn-sm"
+                        onClick={() => void actions.sendChatWithOnDemandProbe(peer, msg.body, msg.correlationId ?? msg.msgId)}
+                      >
+                        重试
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -242,7 +253,7 @@ export function ConversationTimelinePane({
                     <ProgressBar ratio={rec.progressRatio} label={`${rec.rootName} 进度`} />
                   )}
                   {rec.errorCode !== null && rec.phase === "Failed" && (
-                    <span className="gy-error-text">{formatErrorCopy(rec.errorCode)}</span>
+                    <span className="gy-error-text">{deliveryErrorCopy(rec.errorCode, "conversations")}</span>
                   )}
                   {rec.phase === "Offering" && (
                     <div className="gy-row">
@@ -263,13 +274,18 @@ export function ConversationTimelinePane({
                       <button
                         type="button"
                         className="gy-btn gy-btn-ghost gy-btn-sm"
+                        disabled={state.portal.running}
+                        title={state.portal.running ? "请先关闭手机传文件" : undefined}
                         onClick={() => void actions.pickReceiveDir()}
                       >
                         改保存位置
                       </button>
                     </div>
                   )}
-                  {rec.phase === "Interrupted" && (
+                  {rec.phase === "Interrupted" && rec.direction !== "send" && (
+                    <span className="gy-muted-text">等待发送方继续传输</span>
+                  )}
+                  {rec.phase === "Interrupted" && rec.direction === "send" && (
                     <button
                       type="button"
                       className="gy-btn gy-btn-sm"

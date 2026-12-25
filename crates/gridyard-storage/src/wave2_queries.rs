@@ -5,6 +5,7 @@
 //! 全部读写经历史库 FIFO 单写 Actor 串行执行；B18 删除**仅删 `transfer_items` 行**，
 //! 严禁删父 `transfer_sessions` 行，严禁触碰任何磁盘文件。
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::{Connection, TransactionBehavior};
@@ -797,11 +798,20 @@ fn sort_key_for(row: &ReceivedFileRow, sort: ReceivedFileSort) -> String {
 pub(crate) fn list_all_received_file_rows(
     connection: &Connection,
 ) -> Result<Vec<ReceivedFileRow>, StorageError> {
+    // Only the explicit whole-library cleanup needs the full set.
+    let mut rows = Vec::new();
+    scan_received_files(connection, |row| rows.push(row))?;
+    Ok(rows)
+}
+
+fn scan_received_files(
+    connection: &Connection,
+    mut visit: impl FnMut(ReceivedFileRow),
+) -> Result<(), StorageError> {
     fn to_u64(v: i64, col: usize) -> rusqlite::Result<u64> {
         u64::try_from(v).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(col, v))
     }
-    Ok(collect(
-        connection,
+    let mut stmt = connection.prepare(
         "SELECT i.session_id, i.file_index, i.rel_path, i.final_name, i.size_bytes, \
                 s.direction, s.peer_id, s.created_at_ms, s.finished_at_ms, \
                 p.alias, p.display_name \
@@ -811,59 +821,76 @@ pub(crate) fn list_all_received_file_rows(
          WHERE s.direction IN ('recv', 'web_recv') \
            AND i.item_state = 'saved' \
            AND s.terminal_state = 'PeerSaved'",
-        [],
-        |row| {
-            let session_id: String = row.get(0)?;
-            let idx_raw: i64 = row.get(1)?;
-            let file_index = u32::try_from(idx_raw)
-                .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(1, idx_raw))?;
-            let rel_path: String = row.get(2)?;
-            let final_name: Option<String> = row.get(3)?;
-            let size_bytes = to_u64(row.get(4)?, 4)?;
-            let dir_raw: String = row.get(5)?;
-            let direction = SessionDirection::parse(&dir_raw).ok_or_else(|| {
-                rusqlite::Error::InvalidColumnType(5, dir_raw, rusqlite::types::Type::Text)
-            })?;
-            let peer_id: Option<String> = row.get(6)?;
-            let created_at_ms = to_u64(row.get(7)?, 7)?;
-            let finished_raw: Option<i64> = row.get(8)?;
-            let finished_at_ms = finished_raw.map(|v| to_u64(v, 8)).transpose()?;
-            let alias: Option<String> = row.get(9)?;
-            let display_name: Option<String> = row.get(10)?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let session_id: String = row.get(0)?;
+        let idx_raw: i64 = row.get(1)?;
+        let file_index = u32::try_from(idx_raw)
+            .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(1, idx_raw))?;
+        let rel_path: String = row.get(2)?;
+        let final_name: Option<String> = row.get(3)?;
+        let size_bytes = to_u64(row.get(4)?, 4)?;
+        let dir_raw: String = row.get(5)?;
+        let direction = SessionDirection::parse(&dir_raw).ok_or_else(|| {
+            rusqlite::Error::InvalidColumnType(5, dir_raw, rusqlite::types::Type::Text)
+        })?;
+        let peer_id: Option<String> = row.get(6)?;
+        let created_at_ms = to_u64(row.get(7)?, 7)?;
+        let finished_raw: Option<i64> = row.get(8)?;
+        let finished_at_ms = finished_raw.map(|v| to_u64(v, 8)).transpose()?;
+        let alias: Option<String> = row.get(9)?;
+        let display_name: Option<String> = row.get(10)?;
 
-            let file_name = final_name
-                .clone()
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| {
-                    rel_path
-                        .rsplit(['/', '\\'])
-                        .next()
-                        .unwrap_or(&rel_path)
-                        .to_owned()
-                });
-            let category = classify_file_category(&file_name, size_bytes);
-            let source_label = format_source_label(
-                direction,
-                peer_id.as_deref(),
-                alias.as_deref(),
-                display_name.as_deref(),
-            );
-            Ok(ReceivedFileRow {
-                item_id: format!("{session_id}:{file_index}"),
-                session_id,
-                file_index,
-                file_name,
-                rel_path,
-                direction,
-                final_name,
-                peer_id,
-                source_label,
-                category,
-                size_bytes,
-                saved_at_ms: finished_at_ms.unwrap_or(created_at_ms),
-            })
-        },
-    )?)
+        let file_name = final_name
+            .clone()
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| {
+                rel_path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(&rel_path)
+                    .to_owned()
+            });
+        let category = classify_file_category(&file_name, size_bytes);
+        let source_label = format_source_label(
+            direction,
+            peer_id.as_deref(),
+            alias.as_deref(),
+            display_name.as_deref(),
+        );
+        Ok(ReceivedFileRow {
+            item_id: format!("{session_id}:{file_index}"),
+            session_id,
+            file_index,
+            file_name,
+            rel_path,
+            direction,
+            final_name,
+            peer_id,
+            source_label,
+            category,
+            size_bytes,
+            saved_at_ms: finished_at_ms.unwrap_or(created_at_ms),
+        })
+    })?;
+    for row in rows {
+        visit(row?);
+    }
+    Ok(())
+}
+
+// Preserve the same Unicode case-folding, exact-case and item-id tie breaks for
+// the cursor and the page. Numeric order is descending, even for tied values.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum ReceivedOrder {
+    Descending(Reverse<u64>),
+    Name(String, String),
+}
+
+impl ReceivedOrder {
+    fn name(name: &str) -> Self {
+        Self::Name(name.to_lowercase(), name.to_owned())
+    }
 }
 
 pub(crate) fn list_received_files(
@@ -878,76 +905,65 @@ pub(crate) fn list_received_files(
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase);
 
-    let mut rows: Vec<ReceivedFileRow> = list_all_received_file_rows(connection)?
-        .into_iter()
-        .filter(|row| match query.source {
+    let cursor = match (&query.before_sort_key, &query.before_item_id) {
+        (Some(key), Some(id)) => {
+            let order = match query.sort {
+                ReceivedFileSort::TimeDesc | ReceivedFileSort::SizeDesc => {
+                    let value = parse_decimal_u64(key)
+                        .ok_or_else(|| invalid_argument("before_sort_key"))?;
+                    ReceivedOrder::Descending(Reverse(value))
+                }
+                ReceivedFileSort::NameAsc => ReceivedOrder::name(key),
+            };
+            Some((order, id.clone()))
+        }
+        _ => None,
+    };
+    // Count all matches, including earlier pages, but keep at most limit rows.
+    // SQLite's built-in lower() is ASCII-only, so fold Unicode in this streaming pass.
+    let cap = query.limit as usize;
+    let mut page = BTreeMap::new();
+    let mut total_matched = 0_u64;
+    let mut has_more = false;
+    scan_received_files(connection, |row| {
+        let matches_source = match query.source {
             ReceivedFileSource::All => true,
             ReceivedFileSource::Peer => {
                 row.direction == SessionDirection::Recv
                     && row.peer_id.as_deref() == query.peer_id.as_deref()
             }
             ReceivedFileSource::WebPortal => row.direction == SessionDirection::WebRecv,
-        })
-        .filter(|row| query.category == ReceivedFileCategory::All || row.category == query.category)
-        .filter(|row| {
-            needle.as_deref().is_none_or(|q| {
-                row.file_name.to_lowercase().contains(q)
-                    || row.rel_path.to_lowercase().contains(q)
-                    || row.source_label.to_lowercase().contains(q)
+        };
+        if !matches_source
+            || (query.category != ReceivedFileCategory::All && row.category != query.category)
+            || needle.as_deref().is_some_and(|q| {
+                !row.file_name.to_lowercase().contains(q)
+                    && !row.rel_path.to_lowercase().contains(q)
+                    && !row.source_label.to_lowercase().contains(q)
             })
-        })
-        .collect();
-
-    let total_matched = u64::try_from(rows.len()).unwrap_or(u64::MAX);
-
-    rows.sort_by(|a, b| match query.sort {
-        ReceivedFileSort::TimeDesc => b
-            .saved_at_ms
-            .cmp(&a.saved_at_ms)
-            .then_with(|| a.item_id.cmp(&b.item_id)),
-        ReceivedFileSort::SizeDesc => b
-            .size_bytes
-            .cmp(&a.size_bytes)
-            .then_with(|| a.item_id.cmp(&b.item_id)),
-        ReceivedFileSort::NameAsc => a
-            .file_name
-            .to_lowercase()
-            .cmp(&b.file_name.to_lowercase())
-            .then_with(|| a.file_name.cmp(&b.file_name))
-            .then_with(|| a.item_id.cmp(&b.item_id)),
-    });
-
-    if let (Some(cursor_key), Some(cursor_id)) = (
-        query.before_sort_key.as_deref(),
-        query.before_item_id.as_deref(),
-    ) {
-        rows.retain(|row| match query.sort {
-            ReceivedFileSort::TimeDesc => {
-                let Some(cursor_ms) = parse_decimal_u64(cursor_key) else {
-                    return false;
-                };
-                row.saved_at_ms < cursor_ms
-                    || (row.saved_at_ms == cursor_ms && row.item_id.as_str() > cursor_id)
+        {
+            return;
+        }
+        total_matched += 1;
+        let order = match query.sort {
+            ReceivedFileSort::TimeDesc => ReceivedOrder::Descending(Reverse(row.saved_at_ms)),
+            ReceivedFileSort::SizeDesc => ReceivedOrder::Descending(Reverse(row.size_bytes)),
+            ReceivedFileSort::NameAsc => ReceivedOrder::name(&row.file_name),
+        };
+        let key = (order, row.item_id.clone());
+        if cursor.as_ref().is_some_and(|after| &key <= after) {
+            return;
+        }
+        if page.len() == cap {
+            has_more = true;
+            if page.last_key_value().is_some_and(|(last, _)| &key >= last) {
+                return;
             }
-            ReceivedFileSort::SizeDesc => {
-                let Some(cursor_sz) = parse_decimal_u64(cursor_key) else {
-                    return false;
-                };
-                row.size_bytes < cursor_sz
-                    || (row.size_bytes == cursor_sz && row.item_id.as_str() > cursor_id)
-            }
-            ReceivedFileSort::NameAsc => {
-                let lower = row.file_name.to_lowercase();
-                let cursor_lower = cursor_key.to_lowercase();
-                (lower.as_str(), row.file_name.as_str(), row.item_id.as_str())
-                    > (cursor_lower.as_str(), cursor_key, cursor_id)
-            }
-        });
-    }
-
-    let cap = usize::try_from(query.limit).unwrap_or(MAX_RECEIVED_FILES_LIMIT as usize);
-    let has_more = rows.len() > cap;
-    rows.truncate(cap);
+            page.pop_last();
+        }
+        page.insert(key, row);
+    })?;
+    let rows: Vec<_> = page.into_values().collect();
     let (next_before_sort_key, next_before_item_id) = if has_more {
         match rows.last() {
             Some(last) => (
@@ -1039,4 +1055,72 @@ pub(crate) fn get_received_item_for_reveal(
         TransferItem::from_row,
     )?;
     Ok(items.pop().map(|item| (direction, item)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn received_pages_match_reference_order_with_ties_and_unicode() -> Result<(), StorageError> {
+        let db = Connection::open_in_memory()?;
+        for (_, ddl) in crate::schema::MIGRATIONS {
+            db.execute_batch(ddl)?;
+        }
+        db.execute_batch(
+            "INSERT INTO transfer_sessions VALUES
+                ('11111111111111111111111111111111', NULL, 'web_recv', 1, 'WebPortal',
+                 'PeerSaved', 513, 513, 0, 123, 456);
+             WITH RECURSIVE files(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM files WHERE n<512)
+             INSERT INTO transfer_items(session_id, file_index, rel_path, size_bytes, item_state)
+             SELECT '11111111111111111111111111111111', n,
+                 CASE n%4 WHEN 0 THEN 'É.txt' WHEN 1 THEN 'é.txt'
+                          WHEN 2 THEN 'é小.txt' ELSE 'skipped.txt' END,
+                 n%11, 'saved' FROM files;",
+        )?;
+        let mut expected = list_all_received_file_rows(&db)?;
+        expected.retain(|r| r.file_name != "skipped.txt");
+        assert_eq!(expected.len(), 385);
+        for sort in [
+            ReceivedFileSort::TimeDesc,
+            ReceivedFileSort::SizeDesc,
+            ReceivedFileSort::NameAsc,
+        ] {
+            expected.sort_by(|a, b| {
+                match sort {
+                    ReceivedFileSort::TimeDesc => b.saved_at_ms.cmp(&a.saved_at_ms),
+                    ReceivedFileSort::SizeDesc => b.size_bytes.cmp(&a.size_bytes),
+                    ReceivedFileSort::NameAsc => a
+                        .file_name
+                        .to_lowercase()
+                        .cmp(&b.file_name.to_lowercase())
+                        .then_with(|| a.file_name.cmp(&b.file_name)),
+                }
+                .then_with(|| a.item_id.cmp(&b.item_id))
+            });
+            let mut query = ReceivedFilesQuery {
+                query: Some("É".to_owned()),
+                category: ReceivedFileCategory::All,
+                source: ReceivedFileSource::WebPortal,
+                peer_id: None,
+                sort,
+                before_sort_key: None,
+                before_item_id: None,
+                limit: 37,
+            };
+            let mut seen = 0;
+            for chunk in expected.chunks(37) {
+                let page = list_received_files(&db, &query)?;
+                seen += page.items.len();
+                assert_eq!(page.total_matched, 385);
+                assert_eq!(page.items, chunk);
+                assert_eq!(page.has_more, seen < expected.len());
+                query.before_sort_key = page.next_before_sort_key;
+                query.before_item_id = page.next_before_item_id;
+            }
+            assert_eq!(seen, expected.len());
+            assert_eq!(query.before_item_id, None);
+        }
+        Ok(())
+    }
 }

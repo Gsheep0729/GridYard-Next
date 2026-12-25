@@ -3,8 +3,11 @@
 // GPU scaleX ProgressBar, ToastStack, HttpCompatAlertDialog (04 §1.5), SasPairingDialog, MismatchRevokeDialog.
 
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties, JSX, KeyboardEvent, RefObject } from "react";
+import type { CSSProperties, JSX, KeyboardEvent } from "react";
 
+import {
+  createImeGuardState, handleCompositionEnd, handleCompositionStart, shouldSubmitOnKeydown,
+} from "../shared/ime_guard.js";
 import { getConnTierMeta } from "../shared/conn_tier_badge.js";
 import type { ConnTier } from "../shared/conn_tier_badge.js";
 import {
@@ -510,16 +513,29 @@ interface SasPairingDialogProps {
   readonly deviceName: string;
   readonly code: string;
   readonly pendingFilesCount?: number;
+  readonly firstPendingFileName?: string;
   readonly onCopyFingerprint?: (hex: string) => void;
   readonly onConfirm: (peerId: string) => void;
   readonly onMismatch: (peerId: string) => void;
   readonly onCancel: (peerId: string) => void;
 }
 
-function useDialogFocusTrap(
+export function useImeSubmit(submit: () => void) {
+  const ime = useRef(createImeGuardState());
+  return {
+    onCompositionStart() { ime.current = handleCompositionStart(ime.current); },
+    onCompositionEnd() { ime.current = handleCompositionEnd(ime.current, Date.now()); },
+    onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+      if (event.repeat || !shouldSubmitOnKeydown(ime.current, event.nativeEvent, Date.now())) return;
+      event.preventDefault();
+      submit();
+    },
+  };
+}
+
+export function useDialogFocusTrap(
   open: boolean,
   onClose: () => void,
-  focusableRefs: readonly RefObject<HTMLElement | null>[],
 ): (event: KeyboardEvent<HTMLDivElement>) => void {
   const lastFocusRef = useRef<HTMLElement | null>(null);
   const composingRef = useRef(false);
@@ -574,10 +590,13 @@ function useDialogFocusTrap(
       }
       return;
     }
-    const focusables = focusableRefs
-      .map((ref) => ref.current)
-      .filter((element): element is HTMLElement => element !== null && !element.hasAttribute("disabled"));
+    // Disclosure, QR and copy controls can appear after the dialog opens.
+    const focusables = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+      "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex]",
+    )).filter((element) => element.tabIndex >= 0 && !element.matches(":disabled") &&
+      !element.closest("[inert], [hidden]") && element.getClientRects().length > 0);
     if (focusables.length === 0) {
+      event.preventDefault();
       return;
     }
     const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -595,6 +614,7 @@ export function SasPairingDialog({
   deviceName,
   code,
   pendingFilesCount = 0,
+  firstPendingFileName,
   onCopyFingerprint,
   onConfirm,
   onMismatch,
@@ -605,7 +625,7 @@ export function SasPairingDialog({
   const mismatchRef = useRef<HTMLButtonElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
   const checkRef = useRef<HTMLInputElement | null>(null);
-  const handleDialogKeyDown = useDialogFocusTrap(true, () => onCancel(peerId), [checkRef, cancelRef, mismatchRef, confirmRef]);
+  const handleDialogKeyDown = useDialogFocusTrap(true, () => onCancel(peerId));
 
   useEffect(() => {
     setChecked(false);
@@ -620,35 +640,42 @@ export function SasPairingDialog({
       onKeyDown={handleDialogKeyDown}
     >
       <div
-        className="gy-modal-sheet"
+        className="gy-modal-sheet gy-pairing-sheet"
         role="dialog"
         aria-modal="true"
         aria-labelledby="gy-sas-title"
       >
-        <h2 id="gy-sas-title" className="gy-modal-title">
-          <Icon name="shield-clock" size={20} />
-          <span>核对配对码（{deviceName}）</span>
-        </h2>
-        <p className="gy-card-desc">
-          请在对方设备屏幕核对下方 6 位配对码完全一致后再确认。若任何一位不符，请点“报告不一致”。
-        </p>
-        {pendingFilesCount > 0 && (
-          <div className="gy-banner gy-banner-info" role="status">
-            <span className="gy-banner-content">
-              <Icon name="paperclip" size={15} />
-              <span>完成配对后将立即发送这 {pendingFilesCount} 个文件</span>
-            </span>
+        <div className="gy-pairing-check" role="region" aria-label="配对码与设备指纹" tabIndex={0}>
+          <h2 id="gy-sas-title" className="gy-modal-title">
+            <Icon name="shield-clock" size={20} />
+            <span>核对配对码（{deviceName}）</span>
+          </h2>
+          <p className="gy-card-desc">
+            请在对方设备屏幕核对下方 6 位配对码完全一致后再确认。若任何一位不符，请点“报告不一致”。
+          </p>
+          {pendingFilesCount > 0 && (
+            <div className="gy-banner gy-banner-info" role="status">
+              <span className="gy-banner-content">
+                <Icon name="paperclip" size={15} />
+                <span className="gy-pairing-files">
+                  完成配对后将立即发送这 {pendingFilesCount} 个文件
+                  {firstPendingFileName && (
+                    <bdi className="gy-path-text" title={firstPendingFileName}>{firstPendingFileName}</bdi>
+                  )}
+                </span>
+              </span>
+            </div>
+          )}
+          <div className="gy-row">
+            <span className="gy-pin-display">{code}</span>
           </div>
-        )}
-        <div className="gy-row">
-          <span className="gy-pin-display">{code}</span>
+          <FingerprintDisclosure
+            hex={peerId}
+            title="对方完整设备指纹（64 位）"
+            defaultExpanded={false}
+            onCopy={onCopyFingerprint}
+          />
         </div>
-        <FingerprintDisclosure
-          hex={peerId}
-          title="对方完整设备指纹（64 位）"
-          defaultExpanded={false}
-          onCopy={onCopyFingerprint}
-        />
         <label className="gy-checkbox-row">
           <input
             ref={checkRef}
@@ -723,7 +750,7 @@ export function MismatchRevokeDialog({
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const checkRef = useRef<HTMLInputElement | null>(null);
   const revokeRef = useRef<HTMLButtonElement | null>(null);
-  const handleDialogKeyDown = useDialogFocusTrap(true, onCancel, [checkRef, cancelRef, revokeRef]);
+  const handleDialogKeyDown = useDialogFocusTrap(true, onCancel);
 
   useEffect(() => {
     setChecked(false);

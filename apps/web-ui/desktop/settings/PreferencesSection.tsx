@@ -27,7 +27,7 @@ export function PreferencesSection({
 }): JSX.Element {
   const prefs = state.preferences;
   const [dirInput, setDirInput] = useState(
-    prefs.receive_dir ?? state.receiveDirOverride ?? state.hostEnv.receive_dir ?? "",
+    state.receiveDirOverride ?? state.hostEnv.receive_dir ?? "",
   );
   const [dirError, setDirError] = useState<string | null>(null);
   const [deviceNameInput, setDeviceNameInput] = useState(
@@ -43,8 +43,8 @@ export function PreferencesSection({
   const [fieldError, setFieldError] = useState<string | null>(null);
 
   useEffect(() => {
-    setDirInput(prefs.receive_dir ?? state.receiveDirOverride ?? state.hostEnv.receive_dir ?? "");
-  }, [prefs.receive_dir, state.receiveDirOverride, state.hostEnv.receive_dir]);
+    setDirInput(state.receiveDirOverride ?? state.hostEnv.receive_dir ?? "");
+  }, [state.receiveDirOverride, state.hostEnv.receive_dir, state.portal.running]);
 
   useEffect(() => {
     setDeviceNameInput(prefs.device_name ?? state.hostEnv.device_name);
@@ -125,7 +125,7 @@ export function PreferencesSection({
     }
     void (async () => {
       const okQuota = await actions.setPreference("resume_quota_bytes", converted.bytes);
-      const okTtl = await actions.setPreference("resume_ttl_hours", ttlNum, "已保存续传策略");
+      const okTtl = okQuota && await actions.setPreference("resume_ttl_hours", ttlNum, "已保存续传策略，下次启动生效。");
       if (!okQuota || !okTtl) {
         setFieldError("部分续传设置未能保存，请稍后重试");
       } else {
@@ -179,6 +179,7 @@ export function PreferencesSection({
           <div className="gy-row">
             <input
               id="gy-pref-listen-port"
+              inputMode="numeric"
               className="gy-input gy-mono"
               placeholder={state.listenPort !== null ? String(state.listenPort) : "1024–65535"}
               value={listenPortInput}
@@ -205,11 +206,15 @@ export function PreferencesSection({
             aria-label="接收目录路径"
             placeholder="例如 /home/user/Downloads"
             value={dirInput}
+            disabled={state.portal.running || state.isPreview}
+            aria-describedby="gy-dir-policy"
             onChange={(ev) => setDirInput(ev.target.value)}
           />
           <button
             type="button"
             className="gy-btn gy-btn-sm"
+            disabled={state.portal.running || state.isPreview}
+            aria-describedby="gy-dir-policy"
             onClick={() => void actions.pickReceiveDir()}
           >
             选择文件夹
@@ -217,16 +222,17 @@ export function PreferencesSection({
           <button
             type="button"
             className="gy-btn gy-btn-sm"
-            disabled={state.isPreview}
+            disabled={state.portal.running || state.isPreview}
+            aria-describedby="gy-dir-policy"
             onClick={() => void handleSaveDir()}
           >
             保存路径
           </button>
         </div>
         {dirError !== null && <span className="gy-error-text">{dirError}</span>}
-        <span className="gy-muted-text">
+        <span className="gy-muted-text" id="gy-dir-policy">
           {state.portal.running
-            ? "手机传文件运行中不可更换接收目录；文件直接保存到此处，绝不覆盖已有同名文件。"
+            ? "请先关闭手机传文件，再更改接收目录。"
             : "文件直接保存到这个文件夹，绝不覆盖已有的同名文件。"}
         </span>
 
@@ -257,9 +263,10 @@ export function PreferencesSection({
             )}
           </div>
           <div className="gy-field">
-            <label className="gy-label" htmlFor="gy-pref-ttl">续传保留小时（1–8760）</label>
+            <label className="gy-label" htmlFor="gy-pref-ttl">续传保留时间（1–8760 小时）</label>
             <input
               id="gy-pref-ttl"
+              inputMode="numeric"
               className="gy-input gy-mono"
               value={ttlInput}
               onChange={(ev) => setTtlInput(ev.target.value)}
@@ -304,8 +311,8 @@ export function PreferencesSection({
             onChange={(ev) => {
               const v = ev.target.value;
               if (v === "system" || v === "light" || v === "dark") {
-                actions.dispatch({ type: "SET_THEME", theme: v });
-                if (!state.isPreview) {
+                if (state.isPreview) actions.dispatch({ type: "SET_THEME", theme: v });
+                else {
                   void savePref("appearance", v, "已保存外观设置");
                 }
               }
@@ -331,8 +338,8 @@ export function PreferencesSection({
                       ? "solid"
                       : state.hostEnv.default_material
                     : v;
-                actions.dispatch({ type: "SET_MATERIAL", mode: resolved });
-                if (!state.isPreview) {
+                if (state.isPreview) actions.dispatch({ type: "SET_MATERIAL", mode: resolved });
+                else {
                   void savePref("material_mode", v, "已保存材质设置");
                 }
               }
@@ -352,11 +359,11 @@ export function PreferencesSection({
             onChange={(ev) => {
               const v = ev.target.value;
               if (v === "auto" || v === "reduced") {
-                actions.dispatch({
+                if (state.isPreview) actions.dispatch({
                   type: "SET_REDUCED_MOTION",
                   pref: v === "reduced" ? "reduce" : "auto",
                 });
-                if (!state.isPreview) {
+                else {
                   void savePref("motion", v, "已保存动效设置");
                 }
               }
@@ -404,7 +411,9 @@ export function PreferencesSection({
               )
             }
           >
-            {prefs.presence_auto_refresh ? "已开启" : "已关闭"}
+            {state.unreadablePreference !== null
+              ? prefs.presence_auto_refresh ? "关闭自动刷新" : "开启自动刷新"
+              : prefs.presence_auto_refresh ? "已开启" : "已关闭"}
           </button>
         </div>
         {fieldError !== null && <span className="gy-error-text">{fieldError}</span>}

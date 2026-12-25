@@ -838,37 +838,43 @@ async fn b7_portal_default_off_start_stop_persistence_and_env_overrides() {
 }
 
 #[tokio::test]
-async fn b9_relay_host_session_auth_start_and_stop() {
+async fn b9_relay_host_session_auth_start_and_stop() -> Result<(), Box<dyn std::error::Error>> {
     let dir = TempDir::new("b9");
     let app_dir = dir.path().join("app");
     let recv_dir = dir.path().join("recv");
-    fs::create_dir_all(&recv_dir).expect("create recv dir");
+    fs::create_dir_all(&recv_dir)?;
 
-    let (runtime, core, mut events) = CoreRuntime::start_desktop(
-        core_config(app_dir, recv_dir, "B9"),
-        DesktopStartOptions::default(),
-    )
-    .await
-    .expect("start b9");
+    let mut cfg = core_config(app_dir, recv_dir, "B9");
+    cfg.params.relay_ticket_ttl = Duration::from_millis(1);
+    let (runtime, core, mut events) =
+        CoreRuntime::start_desktop(cfg, DesktopStartOptions::default()).await?;
     let task = tokio::spawn(runtime.run());
 
-    core.command(CoreCommand::StartRelayHost)
-        .await
-        .expect("start relay host with session-level explicit auth");
-    let _ = wait_for_event(&mut events, Duration::from_secs(3), |e| {
+    core.command(CoreCommand::StartRelayHost).await?;
+    let listening = wait_for_event(&mut events, Duration::from_secs(3), |e| {
         matches!(
             e,
             CoreEvent::RelayHostChanged {
                 listening: true,
+                address: Some(_),
                 ..
             }
         )
     })
     .await;
 
-    core.command(CoreCommand::StopRelayHost)
-        .await
-        .expect("stop relay host waits cleanly");
+    // The initial ticket-time reference can expire while the listener is still active.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    core.refresh_host_state().await?;
+    assert!(matches!(events.try_recv(), Ok(CoreEvent::Started { .. })));
+    assert!(matches!(
+        events.try_recv(),
+        Ok(CoreEvent::DiscoveryStateChanged { .. })
+    ));
+    assert_eq!(events.try_recv().ok(), Some(listening));
+    assert!(events.try_recv().is_err());
+
+    core.command(CoreCommand::StopRelayHost).await?;
     let _ = wait_for_event(&mut events, Duration::from_secs(3), |e| {
         matches!(
             e,
@@ -880,6 +886,198 @@ async fn b9_relay_host_session_auth_start_and_stop() {
     })
     .await;
 
-    core.command(CoreCommand::Shutdown).await.expect("shutdown");
-    task.await.expect("join").expect("ok");
+    core.refresh_host_state().await?;
+    assert!(matches!(events.try_recv(), Ok(CoreEvent::Started { .. })));
+    assert!(matches!(
+        events.try_recv(),
+        Ok(CoreEvent::DiscoveryStateChanged { .. })
+    ));
+    assert_eq!(
+        events.try_recv().ok(),
+        Some(CoreEvent::RelayHostChanged {
+            listening: false,
+            address: None,
+            expires_at_ms: None,
+        })
+    );
+    assert!(events.try_recv().is_err());
+
+    core.command(CoreCommand::Shutdown).await?;
+    task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn t026_read_only_history_returns_all_empty_pages_with_one_warning()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempDir::new("readonly-pages");
+    let app = dir.path().join("app");
+    let make_config = || core_config(app.clone(), dir.path().join("recv"), "read-only");
+    let (mut seed, _, _events) =
+        CoreRuntime::start_desktop(make_config(), DesktopStartOptions::default()).await?;
+    seed.handle_portal_event(gridyard_web_portal::PortalEvent::UploadCompleted {
+        file_name: "example.txt".to_owned(),
+        bytes: 1,
+        sha256_hex: "a".repeat(64),
+    })
+    .await?;
+    seed.shutdown().await?;
+    mark_future_schema(&app)?;
+    let (mut runtime, handle, mut events) =
+        CoreRuntime::start_desktop(make_config(), DesktopStartOptions::default()).await?;
+    assert!(runtime.open_report().history.is_read_only());
+    assert!(matches!(
+        events.try_recv()?,
+        CoreEvent::Started {
+            history_available: false,
+            ..
+        }
+    ));
+    runtime
+        .handle_command(CoreCommand::ListReceivedFiles {
+            query: None,
+            category: "all".to_owned(),
+            source: "all".to_owned(),
+            peer_id: None,
+            sort: "time_desc".to_owned(),
+            before_sort_key: None,
+            before_item_id: None,
+            limit: 10,
+        })
+        .await?;
+    assert!(
+        matches!(events.try_recv()?, CoreEvent::ReceivedFilesPage { items, has_more: false, total_matched, .. } if items.is_empty() && total_matched == "0")
+    );
+    assert!(
+        matches!(events.try_recv()?, CoreEvent::Error { code, .. } if code == "HistoryStoreCorrupt")
+    );
+    runtime
+        .handle_command(CoreCommand::ListRecentConversations { limit: 10 })
+        .await?;
+    runtime
+        .handle_command(CoreCommand::LoadPeerTimeline {
+            peer_id: "1".repeat(64),
+            before_ms: None,
+            before_kind: None,
+            before_id: None,
+            limit: 10,
+        })
+        .await?;
+    assert!(
+        matches!(events.try_recv()?, CoreEvent::RecentConversationsSnapshot { conversations, truncated: false } if conversations.is_empty())
+    );
+    assert!(
+        matches!(events.try_recv()?, CoreEvent::PeerTimelinePage { items, has_more: false, .. } if items.is_empty())
+    );
+    assert!(events.try_recv().is_err());
+    let (snapshot, _) = tokio::join!(handle.refresh_host_state(), runtime.process_next_command());
+    snapshot?;
+    assert!(matches!(
+        events.try_recv()?,
+        CoreEvent::Started {
+            history_available: false,
+            ..
+        }
+    ));
+    runtime.shutdown().await?;
+    Ok(())
+}
+
+fn mark_future_schema(app: &std::path::Path) -> std::io::Result<()> {
+    // SQLite user_version, as in the Wave 1 read-only regression.
+    let db = app.join("gridyard.db");
+    let mut bytes = fs::read(&db)?;
+    bytes[60..64].copy_from_slice(&99_u32.to_be_bytes());
+    fs::write(db, bytes)
+}
+
+#[tokio::test]
+async fn t026_portal_rebind_and_stop_failures_are_reported_honestly()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempDir::new("portal-write");
+    let app = dir.path().join("app");
+    let make_config = || core_config(app.clone(), dir.path().join("recv"), "portal");
+    let options = DesktopStartOptions {
+        persist_portal_preferences: true,
+        ..Default::default()
+    };
+    let action = |action| CoreCommand::WebPortal { action };
+    let (mut runtime, core, _events) =
+        CoreRuntime::start_desktop(make_config(), options.clone()).await?;
+    let port = pick_free_port();
+    runtime
+        .handle_command(action(WebPortalAction::ChangePort { port }))
+        .await?;
+    assert!(core.portal_handle().await.is_none());
+    runtime
+        .handle_command(action(WebPortalAction::Start { port: None }))
+        .await?;
+    let handle = core.portal_handle().await.ok_or("missing active portal")?;
+    assert_eq!(handle.info().await?.port, port);
+    let occupied = TcpListener::bind(("0.0.0.0", 0))?;
+    let blocked = occupied.local_addr()?.port();
+    let pref_port = CoreCommand::SetPreference {
+        key: "web_portal_port".to_owned(),
+        value: json!(blocked),
+    };
+    assert!(runtime.handle_command(pref_port).await.is_err());
+    assert_eq!(handle.info().await?.port, port);
+    assert_eq!(
+        runtime
+            .storage()
+            .ok_or("missing storage")?
+            .history()
+            .get_preference(gridyard_storage::PreferenceKey::WebPortalPort)
+            .await?,
+        Some(gridyard_storage::PreferenceValue::WebPortalPort(port))
+    );
+    drop(occupied);
+    runtime
+        .handle_command(action(WebPortalAction::Start {
+            port: Some(blocked),
+        }))
+        .await?;
+    assert_eq!(handle.info().await?.port, blocked);
+    // A normal application shutdown retains enabled=true for the next desktop startup.
+    runtime.shutdown().await?;
+    mark_future_schema(&app)?;
+    let (mut runtime, core, mut events) =
+        CoreRuntime::start_desktop(make_config(), options).await?;
+    let handle = core
+        .portal_handle()
+        .await
+        .ok_or("missing restored portal")?;
+    assert_eq!(handle.info().await?.port, blocked);
+    for command in [
+        CoreCommand::SetPreference {
+            key: "web_portal_enabled".to_owned(),
+            value: json!(false),
+        },
+        CoreCommand::SetPreference {
+            key: "web_portal_port".to_owned(),
+            value: json!(port),
+        },
+        action(WebPortalAction::ChangePort { port }),
+        action(WebPortalAction::Start { port: Some(port) }),
+    ] {
+        assert!(
+            matches!(runtime.handle_command(command).await, Err(err) if err.code == ErrorCode::HistoryStoreCorrupt)
+        );
+        assert_eq!(handle.info().await?.port, blocked);
+    }
+    // Explicit stop still revokes the live listener. Its failed persistence is not a success.
+    assert!(
+        matches!(runtime.handle_command(action(WebPortalAction::Stop)).await, Err(err) if err.code == ErrorCode::HistoryStoreCorrupt)
+    );
+    assert!(core.portal_handle().await.is_none());
+    assert!(matches!(events.try_recv()?, CoreEvent::Started { .. }));
+    assert_eq!(events.try_recv()?, CoreEvent::WebPortalStopped);
+    assert!(events.try_recv().is_err());
+    assert!(TcpListener::bind(("0.0.0.0", blocked)).is_ok());
+    assert!(
+        matches!(runtime.handle_command(action(WebPortalAction::ChangePort { port })).await, Err(err) if err.code == ErrorCode::HistoryStoreCorrupt)
+    );
+    assert!(core.portal_handle().await.is_none());
+    runtime.shutdown().await?;
+    Ok(())
 }

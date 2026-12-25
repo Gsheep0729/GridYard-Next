@@ -108,6 +108,7 @@ export function PhonePortalView({
               <button
                 type="button"
                 className="gy-btn gy-btn-primary"
+                disabled={state.portalBusy}
                 onClick={() => void actions.setPortalRunning(false)}
               >
                 <Icon name="x" size={14} />
@@ -117,7 +118,7 @@ export function PhonePortalView({
               <button
                 type="button"
                 className="gy-btn gy-btn-primary"
-                disabled={isLocked || portalDisabledByEnv}
+                disabled={state.portalBusy || isLocked || portalDisabledByEnv}
                 onClick={() => void actions.setPortalRunning(true)}
               >
                 <Icon name="phone" size={14} />
@@ -127,7 +128,7 @@ export function PhonePortalView({
             <button
               type="button"
               className="gy-btn gy-btn-sm"
-              disabled={!portal.running || isLocked}
+              disabled={state.portalBusy || !portal.running || isLocked}
               onClick={() =>
                 void actions.runCommand(
                   { type: "web_portal", action: "rotate_pin" },
@@ -141,6 +142,9 @@ export function PhonePortalView({
           </div>
         </header>
 
+        {state.portalWarning && (
+          <div className="gy-notice-bar gy-notice-warning" role="alert">{state.portalWarning}</div>
+        )}
         {portalDisabledByEnv && (
           <div className="gy-notice-bar gy-notice-warning" role="status">
             <span>当前启动环境已禁用手机传文件功能，移除禁用环境变量后方可开启。</span>
@@ -330,6 +334,7 @@ export function PhonePortalView({
                   </label>
                   <input
                     id="gy-portal-port"
+                    inputMode="numeric"
                     className="gy-input gy-mono"
                     value={portInput}
                     onChange={(ev) => setPortInput(ev.target.value)}

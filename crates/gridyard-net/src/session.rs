@@ -1126,7 +1126,7 @@ impl Link {
             proto_ver: PROTO_VER_1_0,
             peer_id,
             pubkey: gridyard_proto::json_scalar::Hex64::from_bytes(pubkey),
-            device_name: self.ctx.config.device_name.clone(),
+            device_name: self.ctx.device_name(),
             tcp_port: self.ctx.listen_port,
             ipv6_addrs,
             is_reply,
@@ -1568,7 +1568,7 @@ impl Link {
             self.write_control(&ControlFrame::SessionOpen(SessionOpen {
                 generation: self.proposed_gen,
                 peer_id: self.ctx.identity.peer_id(),
-                device_name: self.ctx.config.device_name.clone(),
+                device_name: self.ctx.device_name(),
                 path_tier: self.path_tier,
                 chat_relay_policy: self.advertised_chat_relay_policy(),
             }))
