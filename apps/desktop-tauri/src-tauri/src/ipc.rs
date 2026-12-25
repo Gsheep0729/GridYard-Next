@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! 极薄 Tauri IPC 桥接层：零业务裁决逻辑，全部安全校验/授权/覆盖避让留在 Rust 核心 crate。
 
+use std::path::{Component, Path};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -9,10 +10,11 @@ use std::sync::{
 use gridyard_core::{CoreCommand, CoreHandle};
 use gridyard_web_portal::PortalHandle;
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::{DialogExt, FilePath};
 use tokio::sync::Mutex;
 
-use crate::host::{platform_name, HostEnvDto};
+use crate::host::{platform_name, HostEnvDto, LanCandidateDto};
 use crate::single_instance::ActivateListener;
 
 /// 后台 `CoreRuntime::run` 任务槽位，保留运行结果供宿主汇报真实停机状态。
@@ -64,6 +66,8 @@ pub struct AppState {
     pub receive_dir: String,
     /// 本机设备名。
     pub device_name: String,
+    /// 局域网候选地址（物理网卡四档排序快照）。
+    pub lan_candidates: Vec<LanCandidateDto>,
 }
 
 /// 门户管理面板快照（对齐 `apps/web-ui/shared/schemas.ts::portalSnapshotSchema`）。
@@ -148,6 +152,7 @@ pub fn host_env(state: State<'_, AppState>) -> HostEnvDto {
         compat_publish_mode: state.core.compat_publish_mode(),
         device_name: state.device_name.clone(),
         app_version: env!("CARGO_PKG_VERSION"),
+        lan_candidates: state.lan_candidates.clone(),
     }
 }
 
@@ -228,14 +233,73 @@ pub async fn export_backup_summary(
     })
 }
 
-/// 文件选择占位（无额外未缓存 dialog 插件时走原生拖放路径）。
-#[tauri::command]
-pub fn pick_files() -> Vec<String> {
-    Vec::new()
+fn sanitize_picked_path(path: &Path) -> Option<String> {
+    if !path.is_absolute() {
+        return None;
+    }
+    if !path
+        .components()
+        .all(|component| !matches!(component, Component::ParentDir | Component::CurDir))
+    {
+        return None;
+    }
+    let text = path.to_str()?;
+    if text.is_empty()
+        || text.contains('\0')
+        || text.split(['/', '\\']).any(|seg| seg == "." || seg == "..")
+    {
+        return None;
+    }
+    Some(text.to_owned())
 }
 
-/// 目录选择占位（无额外未缓存 dialog 插件时由环境变量或后续插件提供）。
+/// 调用宿主原生文件选择器（仅返回路径字符串，文件字节绝不经过 JS/IPC）。
 #[tauri::command]
-pub fn pick_directory() -> Option<String> {
-    None
+pub async fn pick_files(app: AppHandle) -> Vec<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_files(move |selected| {
+        let paths = selected
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|item| match item {
+                FilePath::Path(path) => sanitize_picked_path(&path),
+                FilePath::Url(_) => None,
+            })
+            .collect();
+        let _ = tx.send(paths);
+    });
+    rx.await.unwrap_or_default()
+}
+
+/// 调用宿主原生目录选择器（仅返回路径字符串，`capabilities/default.json` 维持零放宽）。
+#[tauri::command]
+pub async fn pick_directory(app: AppHandle) -> Option<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_folder(move |selected| {
+        let path = selected.and_then(|item| match item {
+            FilePath::Path(path) => sanitize_picked_path(&path),
+            FilePath::Url(_) => None,
+        });
+        let _ = tx.send(path);
+    });
+    rx.await.ok().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::sanitize_picked_path;
+
+    #[test]
+    fn sanitize_picked_path_accepts_clean_absolute_and_rejects_traversal() {
+        assert_eq!(
+            sanitize_picked_path(Path::new("/tmp/sample.txt")).as_deref(),
+            Some("/tmp/sample.txt")
+        );
+        assert_eq!(sanitize_picked_path(Path::new("relative/sample.txt")), None);
+        assert_eq!(sanitize_picked_path(Path::new("/tmp/../etc/passwd")), None);
+        assert_eq!(sanitize_picked_path(Path::new("/tmp/./a")), None);
+        assert_eq!(sanitize_picked_path(Path::new("/tmp/bad\0name")), None);
+    }
 }

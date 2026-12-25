@@ -17,6 +17,8 @@ export const SESSION_IDLE_TIMEOUT_MS = 900_000;
 export const SESSION_ABSOLUTE_TIMEOUT_MS = 43_200_000;
 export const MAX_CHAT_BODY_BYTES = 64 * 1024;
 export const MAX_UPLOAD_BYTES = 4_000_000_000;
+export const MAX_PEER_ALIAS_BYTES = 64;
+export const MAX_KNOWN_PEERS = 500;
 
 export const U64_MAX = 18_446_744_073_709_551_615n;
 
@@ -110,6 +112,120 @@ export function isIpLiteral(value: string): boolean {
   return isValidIpv4(value) || isValidIpv6(value);
 }
 
+function parseIpv4Octets(value: string): [number, number, number, number] | null {
+  if (!isValidIpv4(value)) {
+    return null;
+  }
+  const parts = value.split(".").map(Number);
+  if (parts.length !== 4) {
+    return null;
+  }
+  const [a, b, c, d] = parts;
+  if (a === undefined || b === undefined || c === undefined || d === undefined) {
+    return null;
+  }
+  return [a, b, c, d];
+}
+
+function expandIpv6Words(value: string): number[] | null {
+  if (!isValidIpv6(value)) {
+    return null;
+  }
+  const halves = value.split("::");
+  const parseSide = (segment: string): number[] | null => {
+    if (segment === "") {
+      return [];
+    }
+    const words: number[] = [];
+    for (const part of segment.split(":")) {
+      if (part.includes(".")) {
+        const octets = parseIpv4Octets(part);
+        if (octets === null) {
+          return null;
+        }
+        words.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        words.push(Number.parseInt(part, 16));
+      }
+    }
+    return words;
+  };
+  const left = parseSide(halves[0] ?? "");
+  if (left === null) {
+    return null;
+  }
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const right = parseSide(halves[1] ?? "");
+  if (right === null) {
+    return null;
+  }
+  const zeros = 8 - left.length - right.length;
+  if (zeros <= 0) {
+    return null;
+  }
+  return [...left, ...new Array<number>(zeros).fill(0), ...right];
+}
+
+function isAllowedIpv4LanOrLoopback(octets: [number, number, number, number]): boolean {
+  const [a, b] = octets;
+  if (a === 100 && (b & 0xc0) === 64) {
+    return false;
+  }
+  if (a === 198 && (b & 0xfe) === 18) {
+    return false;
+  }
+  return (
+    a === 127 ||
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254)
+  );
+}
+
+export function isLanOrLoopbackIp(value: string): boolean {
+  const v4 = parseIpv4Octets(value);
+  if (v4 !== null) {
+    return isAllowedIpv4LanOrLoopback(v4);
+  }
+  const words = expandIpv6Words(value);
+  if (words === null || words.length !== 8) {
+    return false;
+  }
+  const [w0, w1, w2, w3, w4, w5, w6, w7] = words;
+  if (
+    w0 === undefined ||
+    w1 === undefined ||
+    w2 === undefined ||
+    w3 === undefined ||
+    w4 === undefined ||
+    w5 === undefined ||
+    w6 === undefined ||
+    w7 === undefined
+  ) {
+    return false;
+  }
+  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0 && w6 === 0 && w7 === 1) {
+    return true;
+  }
+  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0xffff) {
+    return isAllowedIpv4LanOrLoopback([w6 >> 8, w6 & 0xff, w7 >> 8, w7 & 0xff]);
+  }
+  return (w0 & 0xfe00) === 0xfc00 || (w0 & 0xffc0) === 0xfe80;
+}
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isIpPortLiteral(value: string): boolean {
   if (value.startsWith("[")) {
     const closeIdx = value.indexOf("]:");
@@ -161,10 +277,38 @@ export const correlationIdSchema = z
   .string()
   .regex(CORRELATION_ID_RE, "expected 1-128 ASCII [A-Za-z0-9_-] chars");
 export const ipLiteralSchema = z.string().refine(isIpLiteral, "expected IP literal without DNS");
+export const lanOrLoopbackIpSchema = z
+  .string()
+  .refine(isLanOrLoopbackIp, "expected private or loopback IP literal without DNS");
 export const ipPortLiteralSchema = z.string().refine(isIpPortLiteral, "expected IP:port literal");
 export const safeAbsolutePathSchema = z
   .string()
   .refine(isSafeAbsolutePath, "expected safe absolute path without traversal");
+export const peerAliasInputSchema = z
+  .string()
+  .refine((s) => !hasControlChar(s) && utf8ByteLength(s.trim()) <= MAX_PEER_ALIAS_BYTES, {
+    message: "peer alias must be <= 64 UTF-8 bytes without control characters",
+  });
+export const discoverySourceSchema = z.enum(["broadcast", "inquiry", "presence"]);
+export const inquiryFailReasonSchema = z.enum([
+  "no_reply",
+  "invalid_address",
+  "rate_limited",
+  "discovery_unavailable",
+]);
+export const knownPeerVisualStateSchema = z.enum(["Trusted", "Revoked", "MismatchLocked"]);
+export const peerPresenceSchema = z.enum(["online", "recently_seen", "unknown"]);
+export const lanCandidateKindSchema = z.enum([
+  "recommended",
+  "secondary",
+  "virtual",
+  "link_local",
+]);
+export const lanCandidateSchema = z.strictObject({
+  address: ipLiteralSchema,
+  interface_name: z.string().min(1).max(128),
+  kind: lanCandidateKindSchema,
+});
 export const portSchema = z.number().int().min(1).max(65535);
 export const portalPortSchema = z.number().int().min(1024).max(65535);
 export const relayRoleSchema = z.enum(["sender", "receiver"]);
@@ -189,6 +333,17 @@ export const connTierSchema = z.enum([
   "Tier3ServerRelay",
   "Tier4Unreachable",
 ]);
+export const dtoKnownPeerSchema = z.strictObject({
+  peer_id: hex64Schema,
+  display_name: z.string(),
+  alias: peerAliasInputSchema.optional(),
+  visual_state: knownPeerVisualStateSchema,
+  last_addrs: z.array(lanOrLoopbackIpSchema).max(4),
+  last_tcp_port: z.number().int().min(1).max(65535).optional(),
+  last_seen_ms: u64DecimalSchema.optional(),
+  last_tier: connTierSchema.optional(),
+  presence: peerPresenceSchema,
+});
 export const errorHandlingSchema = z.enum(["retryable", "manual_action", "policy_blocked"]);
 export const errorCodeSchema = z.string().min(1).max(64).regex(/^[A-Z][A-Za-z0-9]*$/);
 
@@ -288,6 +443,14 @@ export const coreCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("web_portal"), action: webPortalActionSchema }),
   z.strictObject({ type: z.literal("set_compat_publish_mode"), enabled: z.boolean() }),
   z.strictObject({ type: z.literal("export_backup_summary") }),
+  z.strictObject({ type: z.literal("rescan_peers") }),
+  z.strictObject({ type: z.literal("inquire_peer"), address: lanOrLoopbackIpSchema }),
+  z.strictObject({ type: z.literal("list_known_peers") }),
+  z.strictObject({
+    type: z.literal("set_peer_alias"),
+    peer_id: hex64Schema,
+    alias: peerAliasInputSchema.nullable(),
+  }),
   z.strictObject({ type: z.literal("shutdown") }),
 ]);
 
@@ -333,6 +496,7 @@ export const coreEventSchema = z.discriminatedUnion("type", [
     device_name: z.string(),
     tcp_port: portSchema,
     address: ipLiteralSchema,
+    source: discoverySourceSchema.optional(),
   }),
   z.strictObject({
     type: z.literal("trust_changed"),
@@ -509,6 +673,26 @@ export const coreEventSchema = z.discriminatedUnion("type", [
     orphan_tasks: u64DecimalSchema,
   }),
   z.strictObject({
+    type: z.literal("discovery_state_changed"),
+    listening: z.boolean(),
+    port_is_default: z.boolean(),
+  }),
+  z.strictObject({
+    type: z.literal("inquiry_failed"),
+    address: ipLiteralSchema,
+    reason: inquiryFailReasonSchema,
+  }),
+  z.strictObject({
+    type: z.literal("known_peers_snapshot"),
+    peers: z.array(dtoKnownPeerSchema).max(MAX_KNOWN_PEERS),
+    truncated: z.boolean(),
+  }),
+  z.strictObject({
+    type: z.literal("peer_alias_updated"),
+    peer_id: hex64Schema,
+    alias: peerAliasInputSchema.nullable(),
+  }),
+  z.strictObject({
     type: z.literal("error"),
     code: errorCodeSchema,
     detail: z.string().max(1024),
@@ -598,6 +782,7 @@ export const hostEnvSchema = z.strictObject({
   compat_publish_mode: z.boolean(),
   device_name: z.string(),
   app_version: z.string(),
+  lan_candidates: z.array(lanCandidateSchema).optional(),
 });
 
 // --- Backup Manifest (closed key set, zero secrets guaranteed) ---
@@ -637,6 +822,12 @@ export type HostEnv = z.infer<typeof hostEnvSchema>;
 export type R3DiagnosticReport = z.infer<typeof r3DiagnosticReportSchema>;
 export type BackupManifest = z.infer<typeof backupManifestSchema>;
 export type PortalWsEvent = z.infer<typeof portalWsEventSchema>;
+export type DiscoverySource = z.infer<typeof discoverySourceSchema>;
+export type InquiryFailReason = z.infer<typeof inquiryFailReasonSchema>;
+export type PeerPresence = z.infer<typeof peerPresenceSchema>;
+export type LanCandidateKind = z.infer<typeof lanCandidateKindSchema>;
+export type LanCandidate = z.infer<typeof lanCandidateSchema>;
+export type DtoKnownPeer = z.infer<typeof dtoKnownPeerSchema>;
 
 /** Monotonic generation gate helper (guards late cross-connection/stale callbacks). */
 export interface GenerationGate {

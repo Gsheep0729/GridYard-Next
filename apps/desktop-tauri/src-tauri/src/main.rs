@@ -35,8 +35,8 @@ use tracing::field::{Field, Visit};
 use tracing::{span, Event, Level, Metadata, Subscriber};
 
 use crate::host::{
-    default_material, detect_lan_addrs, is_dmabuf_disabled, resolve_app_data_dir,
-    resolve_device_name, resolve_receive_dir,
+    default_material, detect_lan_addrs, detect_lan_candidates, is_dmabuf_disabled,
+    resolve_app_data_dir, resolve_device_name, resolve_receive_dir,
 };
 use crate::ipc::{AppState, CoreRuntimeSlot};
 use crate::single_instance::{notify_existing_instance, ActivateListener};
@@ -354,6 +354,7 @@ fn main() -> ExitCode {
     let app_data_dir = resolve_app_data_dir();
     let receive_dir = resolve_receive_dir(&app_data_dir);
     let device_name = resolve_device_name();
+    let lan_candidates = detect_lan_candidates();
     let lan_addrs = detect_lan_addrs();
     if lan_addrs.iter().all(std::net::IpAddr::is_loopback) {
         tracing::warn!(
@@ -370,7 +371,13 @@ fn main() -> ExitCode {
     let listen_port: u16 = std::env::var("GY_LISTEN_PORT")
         .ok()
         .and_then(|v| v.parse::<u16>().ok())
+        .filter(|p| *p >= gridyard_storage::MIN_LISTEN_PORT)
         .unwrap_or(0);
+    let disco_port: u16 = std::env::var("GY_DISCO_PORT")
+        .ok()
+        .and_then(|v| v.parse::<u16>().ok())
+        .filter(|p| *p >= gridyard_storage::MIN_LISTEN_PORT)
+        .unwrap_or(gridyard_net::config::DEFAULT_DISCO_PORT);
     let disable_portal = std::env::var("GY_DISABLE_PORTAL")
         .ok()
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
@@ -392,7 +399,10 @@ fn main() -> ExitCode {
         listen: ListenConfig {
             preferred_port: listen_port,
         },
-        disco_bind: None,
+        disco_bind: Some(std::net::SocketAddr::from((
+            std::net::Ipv4Addr::UNSPECIFIED,
+            disco_port,
+        ))),
         announced_addrs: lan_addrs,
         relay_host_enabled: false,
         params: Default::default(),
@@ -409,7 +419,7 @@ fn main() -> ExitCode {
         outbound_tap: None,
     };
 
-    let started = rt.block_on(CoreRuntime::start(core_config));
+    let started = rt.block_on(CoreRuntime::start_with_persisted_listen_port(core_config));
     let (runtime, core_handle, mut core_events) = match started {
         Ok(tuple) => tuple,
         Err(err) if err.code == ErrorCode::AnotherInstanceRunning => {
@@ -461,11 +471,13 @@ fn main() -> ExitCode {
         default_material: initial_material,
         receive_dir: receive_dir.to_string_lossy().into_owned(),
         device_name,
+        lan_candidates,
     };
 
     let context = tauri::generate_context!();
     let app_build = tauri::Builder::default()
         .plugin(navigation_guard_plugin())
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .on_webview_event(|_, _| {})
         .invoke_handler(tauri::generate_handler![

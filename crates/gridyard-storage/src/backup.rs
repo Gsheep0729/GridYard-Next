@@ -12,7 +12,7 @@
 //!   通用 `Value` 树，特制备份不会把内存放大数十倍）；单事务内按主键追加，冲突跳过。
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
@@ -49,6 +49,7 @@ const REJECTED_ITEM: &str = "an invalid transfer_items row";
 const REJECTED_CHAT: &str = "an invalid chat_messages row";
 const REJECTED_DUPLICATE: &str = "a duplicate primary key inside the document";
 const REJECTED_ORPHAN_ITEM: &str = "a transfer_items row whose session is absent";
+const REJECTED_PEER_ALIAS: &str = "an invalid peer_aliases entry";
 
 fn rejected(reason: &'static str) -> StorageError {
     StorageError::BackupRejected { reason }
@@ -134,6 +135,9 @@ pub struct BackupDocument {
     pub chat_messages: Vec<ChatMessage>,
     /// 导出白名单内的偏好键。
     pub app_preferences: BackupPreferences,
+    /// 可选设备备注映射（`DEC-025` Wave 1；仅导出非空备注，为空时省略；绝不触碰 `trust_pins.json`）。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub peer_aliases: BTreeMap<String, String>,
 }
 
 impl BackupDocument {
@@ -195,6 +199,14 @@ impl BackupDocument {
         for (key, json) in self.app_preferences.entries() {
             crate::prefs::PreferenceValue::parse(key, &json)
                 .map_err(|_| rejected("an invalid app_preferences value"))?;
+        }
+        for (peer_id, alias) in &self.peer_aliases {
+            crate::model::check_hex64(peer_id, "peer_id")
+                .map_err(|_| rejected(REJECTED_PEER_ALIAS))?;
+            match crate::history::normalize_peer_alias(Some(alias)) {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return Err(rejected(REJECTED_PEER_ALIAS)),
+            }
         }
         Ok(())
     }
@@ -371,6 +383,7 @@ pub(crate) fn export_from(connection: &Connection) -> Result<BackupDocument, Sto
         ChatMessage::from_row,
     )?;
     let app_preferences = export_preferences(&transaction)?;
+    let peer_aliases = export_peer_aliases(&transaction)?;
     drop(transaction);
     Ok(BackupDocument {
         schema_version: BACKUP_SCHEMA_VERSION,
@@ -379,7 +392,28 @@ pub(crate) fn export_from(connection: &Connection) -> Result<BackupDocument, Sto
         transfer_items,
         chat_messages,
         app_preferences,
+        peer_aliases,
     })
+}
+
+fn export_peer_aliases(connection: &Connection) -> Result<BTreeMap<String, String>, StorageError> {
+    let mut statement = connection.prepare(
+        "SELECT peer_id, alias FROM peers_cache \
+         WHERE alias IS NOT NULL AND alias <> '' ORDER BY peer_id ASC",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut aliases = BTreeMap::new();
+    for entry in rows {
+        let (peer_id, raw_alias) = entry?;
+        if crate::model::check_hex64(&peer_id, "peer_id").is_ok()
+            && let Ok(Some(normalized)) = crate::history::normalize_peer_alias(Some(&raw_alias))
+        {
+            aliases.insert(peer_id, normalized);
+        }
+    }
+    Ok(aliases)
 }
 
 /// 读出导出白名单内的 6 个偏好键（严禁触及私钥、身份密钥、`PIN`、令牌或 `trust_pins.json`）。
@@ -511,6 +545,8 @@ pub struct ImportReport {
     pub chat_messages: AddedSkipped,
     /// `app_preferences`（导出白名单键）。
     pub app_preferences: AddedSkipped,
+    /// `peer_aliases`（设备备注）。
+    pub peer_aliases: AddedSkipped,
 }
 
 fn tally(outcome: &mut AddedSkipped, changed: usize) {
@@ -561,6 +597,21 @@ pub(crate) fn import_into(
             rusqlite::params![key.as_str(), json.to_string()],
         )?;
         tally(&mut report.app_preferences, changed);
+    }
+    for (peer_id, raw_alias) in &document.peer_aliases {
+        let normalized = crate::history::normalize_peer_alias(Some(raw_alias))
+            .ok()
+            .flatten()
+            .ok_or_else(|| rejected(REJECTED_PEER_ALIAS))?;
+        let fallback_name = crate::history::fallback_display_name(peer_id);
+        let changed = transaction.execute(
+            "INSERT INTO peers_cache (peer_id, display_name, last_seen_ms, last_tier, alias, last_addrs_json, last_tcp_port) \
+             VALUES (?1, ?2, 0, NULL, ?3, '[]', NULL) \
+             ON CONFLICT(peer_id) DO UPDATE SET alias = excluded.alias \
+             WHERE peers_cache.alias IS NULL OR peers_cache.alias = ''",
+            rusqlite::params![peer_id, fallback_name, normalized],
+        )?;
+        tally(&mut report.peer_aliases, changed);
     }
     transaction.commit()?;
     Ok(report)
@@ -682,6 +733,7 @@ mod tests {
                 motion: Some("reduced".to_owned()),
                 notification_privacy: None,
             },
+            peer_aliases: BTreeMap::new(),
         }
     }
 
@@ -1117,5 +1169,69 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn peer_aliases_export_import_validate_and_omit_when_empty() {
+        let dir = crate::util::test_support::TestDir::new("backup", "peer-aliases").unwrap();
+        let source = open(&dir.join("src.db"));
+        source
+            .execute(
+                "INSERT INTO peers_cache (peer_id, display_name, last_seen_ms, alias, last_addrs_json, last_tcp_port) \
+                 VALUES (?1, 'ephemeral-name', 999, '宿舍主机', '[\"192.168.1.20\"]', 35200)",
+                rusqlite::params![PEER],
+            )
+            .unwrap();
+        let exported = export_from(&source).unwrap();
+        assert_eq!(
+            exported.peer_aliases.get(PEER).map(String::as_str),
+            Some("宿舍主机")
+        );
+        let text = String::from_utf8(exported.to_json_bytes().unwrap()).unwrap();
+        assert!(text.contains("\"peer_aliases\""));
+        assert!(text.contains("宿舍主机"));
+        assert!(!text.contains("ephemeral-name"));
+        assert!(!text.contains("192.168.1.20"));
+        assert!(!text.contains("last_addrs_json"));
+
+        // Empty peer_aliases is omitted from JSON.
+        let empty = document();
+        let empty_text = String::from_utf8(empty.to_json_bytes().unwrap()).unwrap();
+        assert!(!empty_text.contains("peer_aliases"));
+
+        // Import appends on fresh DB and skips existing non-empty alias.
+        let mut target = open(&dir.join("dst.db"));
+        let report1 = import_into(&mut target, &exported).unwrap();
+        assert_eq!(
+            report1.peer_aliases,
+            AddedSkipped {
+                added: 1,
+                skipped: 0
+            }
+        );
+        let report2 = import_into(&mut target, &exported).unwrap();
+        assert_eq!(
+            report2.peer_aliases,
+            AddedSkipped {
+                added: 0,
+                skipped: 1
+            }
+        );
+
+        // Invalid key, >64B value, control char, empty value, and sensitive key are rejected.
+        for bad_aliases in [
+            serde_json::json!({ "NOTHEX": "ok" }),
+            serde_json::json!({ PEER: "x".repeat(65) }),
+            serde_json::json!({ PEER: "bad\u{0000}name" }),
+            serde_json::json!({ PEER: "   " }),
+            serde_json::json!({ "token_leak": "ok" }),
+        ] {
+            let mut val = serde_json::to_value(document()).unwrap();
+            val["peer_aliases"] = bad_aliases;
+            assert!(
+                BackupDocument::parse(val.to_string().as_bytes()).is_err(),
+                "must reject {val}"
+            );
+        }
     }
 }

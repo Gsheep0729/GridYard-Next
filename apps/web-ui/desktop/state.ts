@@ -10,9 +10,12 @@ import { ratioFromDecimalStrings } from "../shared/format.js";
 import type {
   BackupManifest,
   CoreEvent,
+  DiscoverySource,
   DtoFile,
   DtoTarget,
   HostEnv,
+  InquiryFailReason,
+  PeerPresence,
   PortalSnapshot,
   R3DiagnosticReport,
 } from "../shared/schemas.js";
@@ -54,6 +57,9 @@ export interface PeerEntry {
   readonly pinnedFingerprint: string | null;
   readonly receivedFingerprint: string | null;
   readonly mismatchPersistFailed: boolean;
+  readonly alias?: string | null;
+  readonly presence?: PeerPresence;
+  readonly discoverySource?: DiscoverySource | null;
 }
 
 export type TransferPhase =
@@ -187,6 +193,10 @@ export interface DesktopState {
   readonly persistentError: CoreErrorNotice | null;
   readonly toasts: ToastQueueState;
   readonly unreadChatCount: number;
+  readonly discoveryListening: boolean | null;
+  readonly discoveryPortIsDefault: boolean | null;
+  readonly knownPeersTruncated: boolean;
+  readonly lastInquiryFailure: { readonly address: string; readonly reason: InquiryFailReason } | null;
   readonly nowMs: number;
 }
 
@@ -233,6 +243,10 @@ export function createInitialDesktopState(isPreview: boolean): DesktopState {
     persistentError: null,
     toasts: createToastQueue("peers"),
     unreadChatCount: 0,
+    discoveryListening: null,
+    discoveryPortIsDefault: null,
+    knownPeersTruncated: false,
+    lastInquiryFailure: null,
     nowMs,
   };
 }
@@ -504,6 +518,7 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           addresses: addrs,
           tcpPort: event.tcp_port,
           lastSeenMs: nowMs,
+          discoverySource: event.source ?? base.discoverySource ?? null,
         };
       });
       return {
@@ -1261,6 +1276,76 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           orphanTasks: event.orphan_tasks,
         },
       };
+
+    case "discovery_state_changed": {
+      return {
+        ...state,
+        discoveryListening: event.listening,
+        discoveryPortIsDefault: event.port_is_default,
+      };
+    }
+
+    case "inquiry_failed": {
+      return {
+        ...state,
+        lastInquiryFailure: {
+          address: event.address,
+          reason: event.reason,
+        },
+      };
+    }
+
+    case "known_peers_snapshot": {
+      let nextPeers = state.peers;
+      let nextOrder = state.peerOrder;
+      for (const item of event.peers) {
+        const existing = nextPeers[item.peer_id];
+        const base = existing ?? makeDefaultPeer(item.peer_id, nowMs);
+        const parsedLastSeen =
+          item.last_seen_ms !== undefined ? Number(item.last_seen_ms) : base.lastSeenMs;
+        const nextPeer: PeerEntry = {
+          ...base,
+          deviceName: item.display_name || base.deviceName,
+          alias: item.alias ?? null,
+          trustState: item.visual_state,
+          addresses: item.last_addrs.length > 0 ? item.last_addrs : base.addresses,
+          tcpPort: item.last_tcp_port ?? base.tcpPort,
+          tier:
+            item.last_tier !== undefined && item.last_tier !== "Tier4Unreachable"
+              ? connTierEnumToNumber(item.last_tier)
+              : base.tier,
+          lastSeenMs: Number.isFinite(parsedLastSeen) ? parsedLastSeen : base.lastSeenMs,
+          presence: item.presence,
+        };
+        nextPeers = { ...nextPeers, [item.peer_id]: nextPeer };
+        if (!nextOrder.includes(item.peer_id)) {
+          nextOrder = [...nextOrder, item.peer_id];
+        }
+      }
+      return {
+        ...state,
+        peers: nextPeers,
+        peerOrder: nextOrder,
+        knownPeersTruncated: event.truncated,
+      };
+    }
+
+    case "peer_alias_updated": {
+      const existing = state.peers[event.peer_id];
+      if (existing === undefined) {
+        return state;
+      }
+      return {
+        ...state,
+        peers: {
+          ...state.peers,
+          [event.peer_id]: {
+            ...existing,
+            alias: event.alias,
+          },
+        },
+      };
+    }
 
     case "error": {
       const isFatalTrustError =

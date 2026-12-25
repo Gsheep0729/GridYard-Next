@@ -140,6 +140,8 @@ pub struct CoreRuntime {
     net_events: mpsc::Receiver<NetEvent>,
     pairing: PairingActor,
     last_reported_tiers: HashMap<Hex64, LinkTier>,
+    disco_inquiry_port: u16,
+    known_target_hints: HashMap<Hex64, (Vec<String>, u16)>,
     ledger: TransferLedger,
     receive_dir: Option<PathBuf>,
     device_name: String,
@@ -160,6 +162,22 @@ impl CoreRuntime {
     pub async fn start(
         config: CoreConfig,
     ) -> Result<(Self, CoreHandle, mpsc::Receiver<CoreEvent>), CoreError> {
+        Self::start_inner(config, false).await
+    }
+
+    /// Start Core with persistent `app_preferences.listen_port` binding/fallback/write-back
+    /// (B13). Used by desktop shell so ports stay stable across restarts while keeping
+    /// `CoreRuntime::start` free of implicit preference writes.
+    pub async fn start_with_persisted_listen_port(
+        config: CoreConfig,
+    ) -> Result<(Self, CoreHandle, mpsc::Receiver<CoreEvent>), CoreError> {
+        Self::start_inner(config, true).await
+    }
+
+    async fn start_inner(
+        config: CoreConfig,
+        persist_listen_port: bool,
+    ) -> Result<(Self, CoreHandle, mpsc::Receiver<CoreEvent>), CoreError> {
         if config.web_portal.is_some() && config.receive_dir.is_none() {
             return Err(CoreError::new(
                 ErrorCode::ProtocolViolation,
@@ -178,23 +196,80 @@ impl CoreRuntime {
                 .map_err(|_| CoreError::new(ErrorCode::IoError, "storage startup task failed"))?
                 .map_err(storage_error)?;
 
+        let saved_listen_port = if persist_listen_port
+            && config.listen.preferred_port == 0
+            && storage.history().is_available()
+        {
+            match storage
+                .history()
+                .get_preference(gridyard_storage::PreferenceKey::ListenPort)
+                .await
+            {
+                Ok(Some(gridyard_storage::PreferenceValue::ListenPort(port))) => Some(port),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let effective_listen = match saved_listen_port {
+            Some(port) => gridyard_net::config::ListenConfig {
+                preferred_port: port,
+            },
+            None => config.listen,
+        };
         let net_config = NetConfig {
             app_data_dir: storage.app_data_dir().to_path_buf(),
             device_name: config.device_name.clone(),
-            listen: config.listen,
+            listen: effective_listen,
             disco_bind: config.disco_bind,
             announced_addrs: config.announced_addrs.clone(),
             relay_host_enabled: config.relay_host_enabled,
             params: config.params,
             outbound_tap: config.outbound_tap.clone(),
         };
-        let (net, net_handle, net_events) = match NetNode::start(net_config).await {
+        let started_net = match NetNode::start(net_config.clone()).await {
+            Ok(started) => Ok(started),
+            Err(error)
+                if saved_listen_port.is_some() && error.detail == "listen_candidates_exhausted" =>
+            {
+                let mut fallback = net_config;
+                fallback.listen = gridyard_net::config::ListenConfig { preferred_port: 0 };
+                NetNode::start(fallback).await
+            }
+            Err(error) => Err(error),
+        };
+        let (net, net_handle, net_events) = match started_net {
             Ok(started) => started,
             Err(error) => {
                 let original = net_error(error);
                 return Err(rollback_storage(storage, original).await);
             }
         };
+        let actual_listen_port = net.local_addr().port();
+        if persist_listen_port
+            && config.listen.preferred_port == 0
+            && actual_listen_port >= gridyard_storage::MIN_LISTEN_PORT
+            && saved_listen_port != Some(actual_listen_port)
+            && storage.history().is_available()
+            && !storage.history().is_read_only()
+            && let Err(error) = storage
+                .history()
+                .set_preference(gridyard_storage::PreferenceValue::ListenPort(
+                    actual_listen_port,
+                ))
+                .await
+        {
+            tracing::warn!(
+                target: "gridyard_core::history",
+                code = error.code(),
+                "failed to persist stable listen_port preference"
+            );
+        }
+        let disco_inquiry_port = config
+            .disco_bind
+            .map(|addr| addr.port())
+            .filter(|&port| port != 0)
+            .unwrap_or(gridyard_net::config::DEFAULT_DISCO_PORT);
         let pairing = PairingActor::new(net.peer_id(), net.local_pubkey());
 
         let portal = if let Some(settings) = &config.web_portal {
@@ -248,6 +323,17 @@ impl CoreRuntime {
                 receive_dir_set,
             })
             .await;
+        if config.disco_bind.is_some() {
+            let disco_addr = net.disco_local_addr();
+            let _ = events
+                .send(CoreEvent::DiscoveryStateChanged {
+                    listening: disco_addr.is_some(),
+                    port_is_default: disco_addr.is_some_and(|addr| {
+                        addr.port() == gridyard_net::config::DEFAULT_DISCO_PORT
+                    }),
+                })
+                .await;
+        }
         if open_report.compat_journal_scan_failed {
             let _ = events
                 .send(CoreEvent::Error {
@@ -282,6 +368,8 @@ impl CoreRuntime {
                 net_events,
                 pairing,
                 last_reported_tiers: HashMap::new(),
+                disco_inquiry_port,
+                known_target_hints: HashMap::new(),
                 ledger: TransferLedger::new(),
                 receive_dir: config.receive_dir,
                 device_name: config.device_name,
@@ -423,7 +511,7 @@ impl CoreRuntime {
     }
 
     /// Execute a user-authorized R3 probe and publish its honest, redacted report as a Core DTO.
-    pub async fn handle_probe_command(&self, command: CoreCommand) -> Result<(), CoreError> {
+    pub async fn handle_probe_command(&mut self, command: CoreCommand) -> Result<(), CoreError> {
         command.validate()?;
         let CoreCommand::Probe { target } = command else {
             return Err(CoreError::new(
@@ -431,6 +519,7 @@ impl CoreRuntime {
                 "command is outside the probe actor",
             ));
         };
+        self.record_target_hint(&target);
         let peer_id = Hex64::from_hex(&target.peer_id)
             .ok_or_else(|| CoreError::new(ErrorCode::ProtocolViolation, "invalid peer id"))?;
         let addrs = target
@@ -639,6 +728,9 @@ impl CoreRuntime {
         source_paths: Vec<String>,
     ) -> Result<(), CoreError> {
         let sources = transfer_sources(&source_paths).await?;
+        for target in &targets {
+            self.record_target_hint(target);
+        }
         let storage = self
             .storage
             .as_ref()
@@ -732,12 +824,20 @@ impl CoreRuntime {
 
     /// Dispatch one pairing-related Core command through the serialized pairing state machine.
     pub async fn handle_pairing_command(&mut self, command: CoreCommand) -> Result<(), CoreError> {
+        if let CoreCommand::StartPairing { target } = &command {
+            self.record_target_hint(target);
+        }
+        let confirm_peer = match &command {
+            CoreCommand::ConfirmPairing { peer_id } => Hex64::from_hex(peer_id),
+            _ => None,
+        };
         let trust = self
             .storage
             .as_ref()
             .map(Storage::trust)
             .ok_or_else(|| CoreError::new(ErrorCode::IoError, "storage is shut down"))?;
-        self.pairing
+        let res = self
+            .pairing
             .handle_command(
                 command,
                 trust,
@@ -745,7 +845,18 @@ impl CoreRuntime {
                 &self.events,
                 Some(&mut self.net_events),
             )
-            .await
+            .await;
+        if let Some(peer_id) = confirm_peer {
+            self.sync_paired_peer_from_live(peer_id, true).await;
+        }
+        res
+    }
+
+    /// 覆盖单播询问目标端口（供回环测试指向临时发现端口，默认 `35100`）。
+    pub fn set_disco_inquiry_port(&mut self, port: u16) {
+        if port > 0 {
+            self.disco_inquiry_port = port;
+        }
     }
 
     /// Receive the next native network event, including events deferred while pairing connects.
@@ -1489,6 +1600,7 @@ mod tests {
                     tcp_port: 35100,
                     candidate_addrs: vec![observed],
                     observed_at_ms: 1_700_000_000_000,
+                    source: gridyard_net::api::DiscoverySource::Broadcast,
                 },
             })
             .await
@@ -1509,6 +1621,7 @@ mod tests {
                 device_name: "LAB-PC-04".to_owned(),
                 tcp_port: 35100,
                 address: "192.168.1.21".to_owned(),
+                source: Some("broadcast".to_owned()),
             }
         );
 

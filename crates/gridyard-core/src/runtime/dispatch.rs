@@ -6,7 +6,8 @@ use std::sync::Arc;
 use gridyard_net::{NetError, TransferDecision};
 use gridyard_proto::control::{ChatAckStatus, LinkTier, RelayInvite, RelayRole, RelayTicket};
 use gridyard_storage::{
-    ChatDeliveryState, ChatDirection, ChatMessage, ChatPathTier, PreferenceValue,
+    ChatDeliveryState, ChatDirection, ChatMessage, ChatPathTier, PeerCacheUpsert, PeerTier,
+    PreferenceValue, TrustState,
 };
 
 use super::*;
@@ -110,6 +111,15 @@ impl CoreRuntime {
                             "pairing trust refresh failed; connection rolled back and Core stays alive"
                         );
                     }
+                    let paired_ids: Vec<Hex64> = self
+                        .pairing
+                        .connection_tiers()
+                        .into_iter()
+                        .map(|(peer_id, _)| peer_id)
+                        .collect();
+                    for peer_id in paired_ids {
+                        self.sync_paired_peer_from_live(peer_id, true).await;
+                    }
                 }
             }
             self.sync_peer_connection_events().await?;
@@ -128,6 +138,7 @@ impl CoreRuntime {
         closed.sort_by_key(Hex64::to_hex_string);
         for peer_id in closed {
             self.last_reported_tiers.remove(&peer_id);
+            self.sync_paired_peer_from_live(peer_id, false).await;
             self.publish_event(CoreEvent::PeerConnectionChanged {
                 peer_id: peer_id.to_hex_string(),
                 path_tier: None,
@@ -142,6 +153,7 @@ impl CoreRuntime {
         changed.sort_by_key(|(peer_id, _)| peer_id.to_hex_string());
         for (peer_id, tier) in changed {
             self.last_reported_tiers.insert(peer_id, tier);
+            self.sync_paired_peer_from_live(peer_id, false).await;
             self.publish_event(CoreEvent::PeerConnectionChanged {
                 peer_id: peer_id.to_hex_string(),
                 path_tier: Some(crate::pairing_actor::link_tier_name(tier).to_owned()),
@@ -214,6 +226,16 @@ impl CoreRuntime {
                     .send(NetCommand::DisconnectPeer { peer_id })
                     .await
                     .map_err(|_| channel_closed())?;
+                self.sync_paired_peer_cache(
+                    peer_id,
+                    None,
+                    now_ms(),
+                    self.last_reported_tiers.get(&peer_id).copied(),
+                    None,
+                    None,
+                    false,
+                )
+                .await;
                 self.publish_event(CoreEvent::TrustChanged {
                     peer_id: peer_id.to_hex_string(),
                     visual_state: "Revoked".to_owned(),
@@ -402,6 +424,69 @@ impl CoreRuntime {
                 let _ = self.export_backup_summary().await?;
                 Ok(())
             }
+            CoreCommand::RescanPeers => {
+                let (reply, response) = oneshot::channel();
+                self.net_handle
+                    .command_tx()
+                    .send(NetCommand::RescanPeers { reply })
+                    .await
+                    .map_err(|_| channel_closed())?;
+                match self.await_net_reply(response).await {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        if error.detail == "discovery_unavailable" {
+                            let _ = self
+                                .publish_event(CoreEvent::DiscoveryStateChanged {
+                                    listening: false,
+                                    port_is_default: false,
+                                })
+                                .await;
+                        }
+                        Err(error)
+                    }
+                }
+            }
+            CoreCommand::InquirePeer { address } => {
+                let ip: IpAddr = address.parse().map_err(|_| {
+                    CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "inquire address must be a private or loopback IP literal",
+                    )
+                })?;
+                let (reply, response) = oneshot::channel();
+                self.net_handle
+                    .command_tx()
+                    .send(NetCommand::InquirePeer {
+                        address: ip,
+                        port: self.disco_inquiry_port,
+                        reply,
+                    })
+                    .await
+                    .map_err(|_| channel_closed())?;
+                match self.await_net_reply(response).await {
+                    Ok(discovered) => {
+                        self.handle_discovered_peer(discovered).await?;
+                        Ok(())
+                    }
+                    Err(error) => {
+                        let reason = match error.detail.as_str() {
+                            "invalid_address" => "invalid_address",
+                            "rate_limited" => "rate_limited",
+                            "discovery_unavailable" => "discovery_unavailable",
+                            _ => "no_reply",
+                        };
+                        self.publish_event(CoreEvent::InquiryFailed {
+                            address,
+                            reason: reason.to_owned(),
+                        })
+                        .await
+                    }
+                }
+            }
+            CoreCommand::ListKnownPeers => self.list_known_peers().await,
+            CoreCommand::SetPeerAlias { peer_id, alias } => {
+                self.set_peer_alias(peer_id, alias).await
+            }
             CoreCommand::Shutdown => {
                 self.shutdown_requested = true;
                 self.commands.close();
@@ -509,6 +594,7 @@ impl CoreRuntime {
                 "too many pending chats",
             ));
         }
+        self.record_target_hint(&target);
         let target = parse_target(target)?;
         let peer_id = target.peer_id;
         let info = self.connect_command_target(target.clone()).await?;
@@ -809,22 +895,273 @@ impl CoreRuntime {
             // 投递。`candidate_addrs` 由 disco 以「观察到的报文源地址」作为首项，故取其 IP 作为
             // 呈现的来源地址（不含端口）。
             NetEvent::PeerDiscovered { info } => {
-                let address = info
-                    .candidate_addrs
-                    .first()
-                    .map(|candidate| candidate.ip().to_string())
-                    .unwrap_or_default();
-                self.publish_event(CoreEvent::PeerDiscovered {
-                    peer_id: info.peer_id.to_hex_string(),
-                    device_name: info.device_name,
-                    tcp_port: info.tcp_port,
-                    address,
-                })
-                .await?;
+                self.handle_discovered_peer(info).await?;
                 Ok(None)
             }
             event => Ok(Some(event)),
         }
+    }
+
+    pub(super) fn record_target_hint(&mut self, target: &DtoTarget) {
+        let Some(peer_id) = Hex64::from_hex(&target.peer_id) else {
+            return;
+        };
+        let addrs = filter_allowed_last_addrs(target.addresses.iter().map(String::as_str));
+        if addrs.is_empty() || target.tcp_port == 0 {
+            return;
+        }
+        if self.known_target_hints.len() >= 512
+            && !self.known_target_hints.contains_key(&peer_id)
+            && let Some(evict) = self.known_target_hints.keys().next().copied()
+        {
+            self.known_target_hints.remove(&evict);
+        }
+        self.known_target_hints
+            .insert(peer_id, (addrs, target.tcp_port));
+    }
+
+    pub(super) async fn handle_discovered_peer(
+        &mut self,
+        info: gridyard_net::api::DiscoveredPeer,
+    ) -> Result<(), CoreError> {
+        let address = info
+            .candidate_addrs
+            .first()
+            .map(|candidate| candidate.ip().to_string())
+            .unwrap_or_default();
+        let last_addrs = filter_allowed_last_addrs(
+            info.candidate_addrs
+                .iter()
+                .map(|candidate| candidate.ip().to_string())
+                .collect::<Vec<_>>()
+                .iter()
+                .map(String::as_str),
+        );
+        self.sync_paired_peer_cache(
+            info.peer_id,
+            Some(info.device_name.clone()),
+            info.observed_at_ms,
+            None,
+            (!last_addrs.is_empty()).then_some(last_addrs),
+            (info.tcp_port > 0).then_some(info.tcp_port),
+            true,
+        )
+        .await;
+        self.publish_event(CoreEvent::PeerDiscovered {
+            peer_id: info.peer_id.to_hex_string(),
+            device_name: info.device_name,
+            tcp_port: info.tcp_port,
+            address,
+            source: Some(info.source.as_str().to_owned()),
+        })
+        .await
+    }
+
+    pub(super) async fn sync_paired_peer_from_live(
+        &self,
+        peer_id: Hex64,
+        require_trusted_only: bool,
+    ) {
+        let live = self.pairing.connection(&peer_id);
+        let hint = self.known_target_hints.get(&peer_id);
+        let display_name = live.map(|info| info.device_name.clone());
+        let last_tier = live
+            .map(|info| info.path_tier)
+            .or_else(|| self.last_reported_tiers.get(&peer_id).copied());
+        let last_addrs = hint.map(|(addrs, _)| addrs.clone());
+        let last_tcp_port = hint.map(|(_, port)| *port);
+        self.sync_paired_peer_cache(
+            peer_id,
+            display_name,
+            now_ms(),
+            last_tier,
+            last_addrs,
+            last_tcp_port,
+            require_trusted_only,
+        )
+        .await;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn sync_paired_peer_cache(
+        &self,
+        peer_id: Hex64,
+        display_name: Option<String>,
+        last_seen_ms: u64,
+        last_tier: Option<LinkTier>,
+        last_addrs: Option<Vec<String>>,
+        last_tcp_port: Option<u16>,
+        require_trusted_only: bool,
+    ) {
+        let Some(storage) = self.storage.as_ref() else {
+            return;
+        };
+        if !storage.history().is_available() || storage.history().is_read_only() {
+            return;
+        }
+        let Ok(pins) = storage.trust().inspect().await else {
+            return;
+        };
+        let peer_hex = peer_id.to_hex_string();
+        let Some(entry) = pins.iter().find(|entry| entry.peer_id == peer_hex) else {
+            return;
+        };
+        let paired_allowed = if require_trusted_only {
+            entry.state == TrustState::Trusted && !entry.mismatch_locked
+        } else {
+            entry.mismatch_locked
+                || matches!(entry.state, TrustState::Trusted | TrustState::Revoked)
+        };
+        if !paired_allowed {
+            return;
+        }
+        let clean_name = display_name.map(|s| s.trim().to_owned()).filter(|s| {
+            !s.is_empty()
+                && s.len() <= gridyard_storage::MAX_DISPLAY_NAME_BYTES
+                && !s.contains('\0')
+        });
+        let upsert = PeerCacheUpsert {
+            peer_id: peer_hex,
+            display_name: clean_name,
+            last_seen_ms,
+            last_tier: last_tier.map(peer_tier_from_link),
+            last_addrs,
+            last_tcp_port,
+        };
+        if let Err(error) = storage.history().upsert_known_peer(upsert).await {
+            tracing::warn!(
+                target: "gridyard_core::history",
+                code = error.code(),
+                "failed to update paired peer cache"
+            );
+        }
+    }
+
+    async fn list_known_peers(&self) -> Result<(), CoreError> {
+        let storage = self.storage_ref()?;
+        let pins = storage
+            .trust()
+            .inspect()
+            .await
+            .map_err(|error| storage_error(error.into()))?;
+        let mut cache_map: HashMap<String, gridyard_storage::PeerCacheRecord> = HashMap::new();
+        if storage.history().is_available()
+            && let Ok(rows) = storage
+                .history()
+                .list_known_peer_cache(gridyard_storage::MAX_LIST_LIMIT)
+                .await
+        {
+            for row in rows {
+                cache_map.insert(row.peer_id.clone(), row);
+            }
+        }
+        let now = now_ms();
+        let mut peers = Vec::new();
+        for entry in pins {
+            let visual_state = if entry.mismatch_locked {
+                "MismatchLocked"
+            } else {
+                match entry.state {
+                    TrustState::Trusted => "Trusted",
+                    TrustState::Revoked => "Revoked",
+                    TrustState::Untrusted | TrustState::Pending => continue,
+                }
+            };
+            let cached = cache_map.remove(&entry.peer_id);
+            let is_online = Hex64::from_hex(&entry.peer_id)
+                .is_some_and(|peer_id| self.pairing.connection(&peer_id).is_some());
+            let last_seen_ms = cached
+                .as_ref()
+                .map(|row| row.last_seen_ms)
+                .filter(|&v| v > 0);
+            let presence = if is_online {
+                "online"
+            } else if last_seen_ms.is_some_and(|seen| now.saturating_sub(seen) <= 120_000) {
+                "recently_seen"
+            } else {
+                "unknown"
+            };
+            let fallback_name = {
+                let prefix: String = entry.peer_id.chars().take(8).collect();
+                format!("peer:{prefix}")
+            };
+            peers.push(crate::DtoKnownPeer {
+                peer_id: entry.peer_id,
+                display_name: cached
+                    .as_ref()
+                    .map(|row| row.display_name.clone())
+                    .unwrap_or(fallback_name),
+                alias: cached.as_ref().and_then(|row| row.alias.clone()),
+                visual_state: visual_state.to_owned(),
+                last_addrs: cached
+                    .as_ref()
+                    .map(|row| row.last_addrs.clone())
+                    .unwrap_or_default(),
+                last_tcp_port: cached.as_ref().and_then(|row| row.last_tcp_port),
+                last_seen_ms,
+                last_tier: cached
+                    .as_ref()
+                    .and_then(|row| row.last_tier.map(|tier| tier.as_str().to_owned())),
+                presence: presence.to_owned(),
+            });
+        }
+        peers.sort_by(|a, b| {
+            b.last_seen_ms
+                .unwrap_or(0)
+                .cmp(&a.last_seen_ms.unwrap_or(0))
+                .then_with(|| a.peer_id.cmp(&b.peer_id))
+        });
+        let truncated = peers.len() > crate::MAX_KNOWN_PEERS;
+        peers.truncate(crate::MAX_KNOWN_PEERS);
+        self.publish_event(CoreEvent::KnownPeersSnapshot { peers, truncated })
+            .await
+    }
+
+    async fn set_peer_alias(
+        &self,
+        peer_id: String,
+        alias: Option<String>,
+    ) -> Result<(), CoreError> {
+        let storage = self.storage_ref()?;
+        let pins = storage
+            .trust()
+            .inspect()
+            .await
+            .map_err(|error| storage_error(error.into()))?;
+        let is_paired = pins.iter().any(|entry| {
+            entry.peer_id == peer_id && entry.state == TrustState::Trusted && !entry.mismatch_locked
+        });
+        if !is_paired {
+            return Err(CoreError::new(
+                ErrorCode::TrustRequired,
+                "peer is not paired",
+            ));
+        }
+        if !storage.history().is_available() || storage.history().is_read_only() {
+            return Err(CoreError::new(
+                ErrorCode::HistoryStoreCorrupt,
+                "history store is unavailable",
+            ));
+        }
+        let fallback_name = {
+            let prefix: String = peer_id.chars().take(8).collect();
+            format!("peer:{prefix}")
+        };
+        let normalized = storage
+            .history()
+            .set_peer_alias(peer_id.clone(), alias, fallback_name, now_ms())
+            .await
+            .map_err(|error| match error {
+                StorageError::InvalidArgument { .. } => {
+                    CoreError::new(ErrorCode::ProtocolViolation, "invalid peer alias")
+                }
+                _ => CoreError::new(ErrorCode::HistoryStoreCorrupt, "history store unavailable"),
+            })?;
+        self.publish_event(CoreEvent::PeerAliasUpdated {
+            peer_id,
+            alias: normalized,
+        })
+        .await
     }
 
     async fn authorized_connection(
@@ -897,4 +1234,31 @@ fn channel_closed() -> CoreError {
         ErrorCode::IoError,
         "network command or reply channel is closed",
     )
+}
+
+const fn peer_tier_from_link(tier: LinkTier) -> PeerTier {
+    match tier {
+        LinkTier::Tier0Direct => PeerTier::Direct,
+        LinkTier::Tier1HolePunch => PeerTier::HolePunch,
+        LinkTier::Tier2PeerRelay => PeerTier::PeerRelay,
+        LinkTier::Tier3ServerRelay => PeerTier::ServerRelay,
+    }
+}
+
+fn filter_allowed_last_addrs<'a>(iter: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out = Vec::new();
+    for text in iter {
+        if let Ok(ip) = text.parse::<IpAddr>()
+            && crate::dto::is_lan_or_loopback(ip)
+        {
+            let canonical = ip.to_string();
+            if !out.contains(&canonical) {
+                out.push(canonical);
+            }
+            if out.len() >= gridyard_storage::MAX_PEER_LAST_ADDRS {
+                break;
+            }
+        }
+    }
+    out
 }

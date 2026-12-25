@@ -33,6 +33,8 @@ pub const RELAY_TICKET_TTL: Duration = Duration::from_secs(60);
 pub const RELAY_MAX_PAIRS: usize = 8;
 /// 固定端口之后的回退端口数量（「固定端口 + 小范围回退」）。
 pub const LISTEN_FALLBACK_PORTS: u16 = 8;
+/// 默认 UDP 发现监听端口（`DEC-024` Wave 1 / `OPEN-03` 初值）。
+pub const DEFAULT_DISCO_PORT: u16 = 35100;
 
 /// `OPEN-03` 连通引擎参数（全部字段均可在测试中覆盖；生产取 [`EngineParams::default`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
