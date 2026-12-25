@@ -354,22 +354,19 @@ impl NetNode {
             probe_gate: tokio::sync::Semaphore::new(1),
             compat_publish_mode: Arc::new(AtomicBool::new(false)),
         });
-        if let Some(socket) = disco_socket {
-            match explicit_disco_targets {
-                Some(targets) => {
-                    crate::disco::spawn_discovery_with_targets(Arc::clone(&ctx), socket, targets);
-                }
-                None => {
-                    crate::disco::spawn_discovery(Arc::clone(&ctx), socket);
-                }
+        let disco = disco_socket.map(|socket| match explicit_disco_targets {
+            Some(targets) => {
+                crate::disco::spawn_discovery_with_targets(Arc::clone(&ctx), socket, targets)
             }
-        }
+            None => crate::disco::spawn_discovery(Arc::clone(&ctx), socket),
+        });
         let tracker = Arc::clone(&ctx.tracker);
         let actor_tracker = TaskTracker::new();
         let actor = actor_tracker.spawn(
             NodeActor {
                 ctx,
                 listener: Some(listener),
+                disco,
                 command_rx,
                 hub_rx,
                 peers: HashMap::new(),
@@ -535,6 +532,7 @@ struct LiveLink {
 struct NodeActor {
     ctx: Arc<NodeCtx>,
     listener: Option<TcpListener>,
+    disco: Option<crate::disco::DiscoHandle>,
     command_rx: mpsc::Receiver<NetCommand>,
     hub_rx: mpsc::Receiver<HubMsg>,
     peers: HashMap<PeerId, Arc<PeerCell>>,
@@ -1492,6 +1490,86 @@ impl NodeActor {
                     .store(enabled, Ordering::SeqCst);
                 let _ = reply.send(());
             }
+            NetCommand::RescanPeers { reply } => {
+                let Some(disco) = self.disco.as_ref() else {
+                    let _ = reply.send(Err(NetError::new(
+                        ErrorCode::NoReachablePath,
+                        "discovery_unavailable",
+                    )));
+                    return;
+                };
+                if let Err(err) = disco
+                    .tx()
+                    .try_send(crate::disco::DiscoCommand::Rescan { reply })
+                {
+                    let (error, reply) = match err {
+                        mpsc::error::TrySendError::Full(crate::disco::DiscoCommand::Rescan {
+                            reply,
+                        }) => (
+                            NetError::new(ErrorCode::NoReachablePath, "rate_limited"),
+                            Some(reply),
+                        ),
+                        mpsc::error::TrySendError::Closed(crate::disco::DiscoCommand::Rescan {
+                            reply,
+                        }) => (
+                            NetError::new(ErrorCode::NoReachablePath, "discovery_unavailable"),
+                            Some(reply),
+                        ),
+                        _ => (
+                            NetError::new(ErrorCode::NoReachablePath, "discovery_unavailable"),
+                            None,
+                        ),
+                    };
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Err(error));
+                    }
+                }
+            }
+            NetCommand::InquirePeer {
+                address,
+                port,
+                reply,
+            } => {
+                if !is_lan_or_loopback(address) || port == 0 {
+                    let _ = reply.send(Err(NetError::violation("invalid_address")));
+                    return;
+                }
+                let Some(disco) = self.disco.as_ref() else {
+                    let _ = reply.send(Err(NetError::new(
+                        ErrorCode::NoReachablePath,
+                        "discovery_unavailable",
+                    )));
+                    return;
+                };
+                if let Err(err) = disco.tx().try_send(crate::disco::DiscoCommand::Inquire {
+                    address,
+                    port,
+                    reply,
+                }) {
+                    let (error, reply) = match err {
+                        mpsc::error::TrySendError::Full(crate::disco::DiscoCommand::Inquire {
+                            reply,
+                            ..
+                        }) => (
+                            NetError::new(ErrorCode::NoReachablePath, "rate_limited"),
+                            Some(reply),
+                        ),
+                        mpsc::error::TrySendError::Closed(
+                            crate::disco::DiscoCommand::Inquire { reply, .. },
+                        ) => (
+                            NetError::new(ErrorCode::NoReachablePath, "discovery_unavailable"),
+                            Some(reply),
+                        ),
+                        _ => (
+                            NetError::new(ErrorCode::NoReachablePath, "discovery_unavailable"),
+                            None,
+                        ),
+                    };
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Err(error));
+                    }
+                }
+            }
             NetCommand::Shutdown { reply } => {
                 self.ctx.cancel.cancel();
                 let _ = reply.send(());
@@ -2220,7 +2298,145 @@ mod tests {
         let seen_by_b = seen_by_b.expect("node B must discover node A via Hello reply");
         assert_eq!(seen_by_a.tcp_port, node_b.local_addr().port());
         assert_eq!(seen_by_b.tcp_port, node_a.local_addr().port());
+        assert_eq!(seen_by_a.source, crate::api::DiscoverySource::Broadcast);
+        assert_eq!(seen_by_b.source, crate::api::DiscoverySource::Broadcast);
 
+        node_b.shutdown().await.unwrap();
+        node_a.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rescan_and_inquire_peer_enforce_lan_scope_peer_id_and_timeout() {
+        let dir_a = TestDir::new();
+        let dir_b = TestDir::new();
+        let mut cfg_a = dir_a.config();
+        cfg_a.device_name = "node-a".to_owned();
+        cfg_a.disco_bind = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        let (mut node_a, handle_a, _events_a) = NetNode::start(cfg_a).await.unwrap();
+
+        let mut cfg_b = dir_b.config();
+        cfg_b.device_name = "node-b".to_owned();
+        cfg_b.disco_bind = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        let (mut node_b, handle_b, mut events_b) = NetNode::start(cfg_b).await.unwrap();
+        let disco_b = node_b.disco_local_addr().unwrap();
+
+        // RescanPeers on node A succeeds immediately.
+        let (reply, rx) = oneshot::channel();
+        handle_a
+            .command_tx()
+            .send(NetCommand::RescanPeers { reply })
+            .await
+            .unwrap();
+        assert!(rx.await.unwrap().is_ok());
+
+        // InquirePeer rejects public IP, unspecified IP, and port 0.
+        for (addr, port) in [
+            ("8.8.8.8".parse::<std::net::IpAddr>().unwrap(), 35100),
+            ("0.0.0.0".parse::<std::net::IpAddr>().unwrap(), 35100),
+            ("127.0.0.1".parse::<std::net::IpAddr>().unwrap(), 0),
+        ] {
+            let (reply, rx) = oneshot::channel();
+            handle_a
+                .command_tx()
+                .send(NetCommand::InquirePeer {
+                    address: addr,
+                    port,
+                    reply,
+                })
+                .await
+                .unwrap();
+            let err = rx.await.unwrap().unwrap_err();
+            assert_eq!(err.code, ErrorCode::ProtocolViolation);
+            assert_eq!(err.detail, "invalid_address");
+        }
+
+        // InquirePeer to node B returns DiscoverySource::Inquiry with matching peer_id.
+        let (reply, rx) = oneshot::channel();
+        handle_a
+            .command_tx()
+            .send(NetCommand::InquirePeer {
+                address: disco_b.ip(),
+                port: disco_b.port(),
+                reply,
+            })
+            .await
+            .unwrap();
+        let found = tokio::time::timeout(Duration::from_secs(2), rx)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.peer_id, node_b.peer_id());
+        assert_eq!(found.tcp_port, node_b.local_addr().port());
+        assert_eq!(found.source, crate::api::DiscoverySource::Inquiry);
+
+        // Node B saw Node A's Hello packet.
+        let b_seen = tokio::time::timeout(Duration::from_secs(1), async {
+            while let Some(ev) = events_b.recv().await {
+                if let NetEvent::PeerDiscovered { info } = ev
+                    && info.peer_id == node_a.peer_id()
+                {
+                    return Some(info);
+                }
+            }
+            None
+        })
+        .await
+        .unwrap();
+        assert!(b_seen.is_some());
+
+        // InquirePeer to a silent loopback port times out cleanly with no_reply.
+        let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let silent_addr = silent.local_addr().unwrap();
+        let (reply, rx) = oneshot::channel();
+        handle_a
+            .command_tx()
+            .send(NetCommand::InquirePeer {
+                address: silent_addr.ip(),
+                port: silent_addr.port(),
+                reply,
+            })
+            .await
+            .unwrap();
+        let err = tokio::time::timeout(Duration::from_secs(5), rx)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.detail, "no_reply");
+
+        // Node with disco_bind = None reports discovery_unavailable.
+        let dir_c = TestDir::new();
+        let mut cfg_c = dir_c.config();
+        cfg_c.disco_bind = None;
+        let (mut node_c, handle_c, _events_c) = NetNode::start(cfg_c).await.unwrap();
+        let (reply, rx) = oneshot::channel();
+        handle_c
+            .command_tx()
+            .send(NetCommand::RescanPeers { reply })
+            .await
+            .unwrap();
+        assert_eq!(
+            rx.await.unwrap().unwrap_err().detail,
+            "discovery_unavailable"
+        );
+        let (reply, rx) = oneshot::channel();
+        handle_c
+            .command_tx()
+            .send(NetCommand::InquirePeer {
+                address: disco_b.ip(),
+                port: disco_b.port(),
+                reply,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            rx.await.unwrap().unwrap_err().detail,
+            "discovery_unavailable"
+        );
+
+        let _ = handle_b;
+        node_c.shutdown().await.unwrap();
         node_b.shutdown().await.unwrap();
         node_a.shutdown().await.unwrap();
     }

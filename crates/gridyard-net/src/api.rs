@@ -12,7 +12,7 @@
 //! - 全部 `u64` 在跨进程 `DTO`（由 `gridyard-core` 负责）中转为十进制字符串；本模块内部保留原生类型。
 
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -110,6 +110,29 @@ pub enum TransferDecision {
     },
 }
 
+/// 发现线索来源（`DEC-024` Wave 1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoverySource {
+    /// 局域网广播/组播或启动/重扫脉冲收到的 `Hello`。
+    Broadcast,
+    /// 用户显式只输 IP 发起的单播询问 `Hello` 应答。
+    Inquiry,
+    /// 已连接/已知对端在线线索。
+    Presence,
+}
+
+impl DiscoverySource {
+    /// 规范线字符串表示（`"broadcast" | "inquiry" | "presence"`）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Broadcast => "broadcast",
+            Self::Inquiry => "inquiry",
+            Self::Presence => "presence",
+        }
+    }
+}
+
 /// 发现报文得到的对端线索（**未认证宣告**，仅作候选，不触发任何状态变更）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredPeer {
@@ -125,6 +148,8 @@ pub struct DiscoveredPeer {
     pub candidate_addrs: Vec<SocketAddr>,
     /// 观察时刻（Unix 纪元毫秒）。
     pub observed_at_ms: u64,
+    /// 发现来源。
+    pub source: DiscoverySource,
 }
 
 /// 建连目标：显式地址候选（IP 字面量）与可选的 `Tier 2` 中继邀请。
@@ -404,6 +429,20 @@ pub enum NetCommand {
         enabled: bool,
         /// 切换完成回执（避免调用方在 `NodeActor` 应用前就误判完成或回滚失效）。
         reply: oneshot::Sender<()>,
+    },
+    /// 触发一次有界 UDP 双脉冲重扫（`2` 脉冲、`200 ms` 间隔、全局复用 `32 pkt/s` 限速）。
+    RescanPeers {
+        /// 受理回执。
+        reply: oneshot::Sender<Result<(), NetError>>,
+    },
+    /// 仅对私网/回环 IP 字面量发送有界单播 `Hello` 询问（`≤ 2` 包、`3 s` 超时、严禁 DNS/公网）。
+    InquirePeer {
+        /// 目标 IP 字面量（私网/回环/链路本地/ULA）。
+        address: IpAddr,
+        /// 目标 UDP 发现端口（默认 `35100`）。
+        port: u16,
+        /// 询问结果回执。
+        reply: oneshot::Sender<Result<DiscoveredPeer, NetError>>,
     },
     /// 有界停机：停止新接入 → 网络 / 传输任务有界汇合（≤ `2 s`）→ 回执停机报告。
     Shutdown {

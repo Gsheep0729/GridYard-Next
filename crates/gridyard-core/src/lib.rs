@@ -41,8 +41,8 @@ pub mod trust_gate;
 
 pub use config::{CoreConfig, WebPortalSettings};
 pub use dto::{
-    BackupSummaryDto, BackupSummaryPreferencesDto, CoreCommand, CoreEvent, DtoFile, DtoTarget,
-    WebPortalAction,
+    BackupSummaryDto, BackupSummaryPreferencesDto, CoreCommand, CoreEvent, DtoFile, DtoKnownPeer,
+    DtoTarget, MAX_KNOWN_PEERS, MAX_PEER_ALIAS_BYTES, WebPortalAction,
 };
 pub use error::CoreError;
 pub use fanout::{FanoutPlan, FanoutSession, FanoutTarget, Leakage};

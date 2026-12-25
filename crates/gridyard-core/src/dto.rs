@@ -24,6 +24,43 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 
+/// `known_peers_snapshot` 返回的硬上限（`DEC-025`）。
+pub const MAX_KNOWN_PEERS: usize = 500;
+/// `set_peer_alias` 允许的最大 UTF-8 字节数（`DEC-025`）。
+pub const MAX_PEER_ALIAS_BYTES: usize = 64;
+
+/// 已配对设备摘要（`visual_state` 唯一取自 `trust_pins.json`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DtoKnownPeer {
+    /// 对端标识（64 位小写 hex）。
+    pub peer_id: String,
+    /// 对端自称展示名。
+    pub display_name: String,
+    /// 本地用户备注（`≤ 64 B` UTF-8）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    /// 权威信任视觉态：`Trusted` | `Revoked` | `MismatchLocked`。
+    pub visual_state: String,
+    /// 最近地址列表（最多 4 个私网/链路本地/ULA/回环 IP 字面量）。
+    pub last_addrs: Vec<String>,
+    /// 最近端口（`1..=65535`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tcp_port: Option<u16>,
+    /// 最近可见时刻（Unix 纪元毫秒，十进制字符串）。
+    #[serde(
+        with = "gridyard_proto::json_scalar::u64_decimal_opt",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_seen_ms: Option<u64>,
+    /// 最近可达路径层。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tier: Option<String>,
+    /// 在线状态：`online` | `recently_seen` | `unknown`。
+    pub presence: String,
+}
+
 /// 建连目标（`IP` 字面量 + 端口；前端不得提交主机名）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -208,6 +245,22 @@ pub enum CoreCommand {
     },
     /// 导出只读零秘密业务备份摘要（经 `gridyard-storage::HistoryHandle` 读取持久化计数）。
     ExportBackupSummary,
+    /// 触发一次有界 UDP 双脉冲重扫（`2` 脉冲、`200 ms` 间隔）。
+    RescanPeers,
+    /// 只输私网/回环 IP 字面量发起单播询问（严禁公网与 DNS）。
+    InquirePeer {
+        /// 私网/回环 IPv4 或 IPv6 字面量。
+        address: String,
+    },
+    /// 查询已知（已配对/已钉扎）设备快照（上限 `500` 条）。
+    ListKnownPeers,
+    /// 设置或清除已配对设备的本地备注（`≤ 64 B` UTF-8，无控制字符）。
+    SetPeerAlias {
+        /// 对端标识（64 位小写 hex）。
+        peer_id: String,
+        /// 备注文本（`None` 或空串清除为 `NULL`）。
+        alias: Option<String>,
+    },
     /// 四阶段有序停机。
     Shutdown,
 }
@@ -276,6 +329,10 @@ impl CoreCommand {
         "web_portal",
         "set_compat_publish_mode",
         "export_backup_summary",
+        "rescan_peers",
+        "inquire_peer",
+        "list_known_peers",
+        "set_peer_alias",
         "shutdown",
     ];
 
@@ -305,6 +362,10 @@ impl CoreCommand {
             Self::WebPortal { .. } => "web_portal",
             Self::SetCompatPublishMode { .. } => "set_compat_publish_mode",
             Self::ExportBackupSummary => "export_backup_summary",
+            Self::RescanPeers => "rescan_peers",
+            Self::InquirePeer { .. } => "inquire_peer",
+            Self::ListKnownPeers => "list_known_peers",
+            Self::SetPeerAlias { .. } => "set_peer_alias",
             Self::Shutdown => "shutdown",
         }
     }
@@ -337,6 +398,9 @@ pub enum CoreEvent {
         tcp_port: u16,
         /// 观察到的来源地址。
         address: String,
+        /// 可选发现来源：`broadcast` | `inquiry` | `presence`（向后兼容旧夹具可缺省）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
     },
     /// 对端信任视觉态变化：`Untrusted` | `Pending` | `Trusted` | `Revoked` | `MismatchLocked`。
     TrustChanged {
@@ -632,6 +696,34 @@ pub enum CoreEvent {
         #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
         orphan_tasks: u64,
     },
+    /// UDP 发现监听状态（诚实上报是否绑定在默认端口 `35100`）。
+    DiscoveryStateChanged {
+        /// 是否正在监听。
+        listening: bool,
+        /// 是否绑定在默认发现端口 `35100`。
+        port_is_default: bool,
+    },
+    /// 单播询问失败（封闭 4 值枚举，不新增错误码）。
+    InquiryFailed {
+        /// 目标 IP 字面量。
+        address: String,
+        /// 原因：`no_reply` | `invalid_address` | `rate_limited` | `discovery_unavailable`。
+        reason: String,
+    },
+    /// 已知（已配对/已钉扎）设备快照（硬上限 `500`）。
+    KnownPeersSnapshot {
+        /// 设备列表（按 `last_seen_ms DESC, peer_id ASC`）。
+        peers: Vec<DtoKnownPeer>,
+        /// 是否因超过 `500` 上限而截断。
+        truncated: bool,
+    },
+    /// 设备备注已落库更新。
+    PeerAliasUpdated {
+        /// 对端标识（64 位小写 hex）。
+        peer_id: String,
+        /// 规范化后的备注（清除时为 `None`）。
+        alias: Option<String>,
+    },
     /// 需呈现给用户的错误。
     Error {
         /// 规范错误码。
@@ -677,6 +769,10 @@ impl CoreEvent {
         "web_portal_compat_changed",
         "shutting_down",
         "shutdown_finished",
+        "discovery_state_changed",
+        "inquiry_failed",
+        "known_peers_snapshot",
+        "peer_alias_updated",
         "error",
     ];
 
@@ -715,6 +811,10 @@ impl CoreEvent {
             Self::WebPortalCompatChanged { .. } => "web_portal_compat_changed",
             Self::ShuttingDown => "shutting_down",
             Self::ShutdownFinished { .. } => "shutdown_finished",
+            Self::DiscoveryStateChanged { .. } => "discovery_state_changed",
+            Self::InquiryFailed { .. } => "inquiry_failed",
+            Self::KnownPeersSnapshot { .. } => "known_peers_snapshot",
+            Self::PeerAliasUpdated { .. } => "peer_alias_updated",
             Self::Error { .. } => "error",
         }
     }
@@ -766,7 +866,37 @@ impl CoreCommand {
             | Self::StopRelayHost
             | Self::SetCompatPublishMode { .. }
             | Self::ExportBackupSummary
+            | Self::RescanPeers
+            | Self::ListKnownPeers
             | Self::Shutdown => Ok(()),
+            Self::InquirePeer { address } => {
+                let ip = address.parse::<std::net::IpAddr>().map_err(|_| {
+                    CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "inquire address must be a private or loopback IP literal",
+                    )
+                })?;
+                if !is_lan_or_loopback(ip) {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "inquire address must be a private or loopback IP literal",
+                    ));
+                }
+                Ok(())
+            }
+            Self::SetPeerAlias { peer_id, alias } => {
+                validate_peer_id(peer_id)?;
+                if let Some(text) = alias
+                    && (text.chars().any(char::is_control)
+                        || text.trim().len() > MAX_PEER_ALIAS_BYTES)
+                {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "peer alias must be <= 64 UTF-8 bytes without control chars",
+                    ));
+                }
+                Ok(())
+            }
             Self::AcceptTransfer { session_id }
             | Self::RejectTransfer { session_id, .. }
             | Self::CancelTransfer { session_id, .. }
@@ -936,6 +1066,21 @@ fn is_safe_absolute_source(path: &Path) -> bool {
     })
 }
 
+pub(crate) fn is_lan_or_loopback(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => {
+            if v6.is_loopback() {
+                return true;
+            }
+            if let Some(mapped) = v6.to_ipv4() {
+                return mapped.is_loopback() || mapped.is_private() || mapped.is_link_local();
+            }
+            v6.is_unique_local() || (v6.segments()[0] & 0xffc0 == 0xfe80)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -996,11 +1141,22 @@ mod tests {
 
     #[test]
     fn every_variant_has_at_least_one_fixture_sample() {
-        const V1_2_INCREMENTAL: &[&str] = &["set_compat_publish_mode", "export_backup_summary"];
+        const V1_2_INCREMENTAL: &[&str] = &[
+            "set_compat_publish_mode",
+            "export_backup_summary",
+            "rescan_peers",
+            "inquire_peer",
+            "list_known_peers",
+            "set_peer_alias",
+        ];
         const V1_2_EVENT_INCREMENTAL: &[&str] = &[
             "transfer_started",
             "peer_connection_changed",
             "trust_mismatch_detected",
+            "discovery_state_changed",
+            "inquiry_failed",
+            "known_peers_snapshot",
+            "peer_alias_updated",
         ];
         for tag in CoreCommand::TAGS {
             if V1_2_INCREMENTAL.contains(tag) {
@@ -1025,8 +1181,8 @@ mod tests {
             );
         }
         let listed = |tags: &'static [&'static str]| -> usize { tags.len() };
-        assert_eq!(listed(CoreCommand::TAGS), 23);
-        assert_eq!(listed(CoreEvent::TAGS), 32);
+        assert_eq!(listed(CoreCommand::TAGS), 27);
+        assert_eq!(listed(CoreEvent::TAGS), 36);
     }
 
     #[test]

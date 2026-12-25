@@ -49,7 +49,10 @@ pub use corrupt::MAX_CORRUPT_BACKUP_ATTEMPTS;
 pub use error::{
     CorruptReason, HistoryFailure, QuarantineInfo, StorageError, TrustError, TrustRequiredDetail,
 };
-pub use history::{HistoryHandle, HistoryMeta, STORAGE_QUEUE_CAPACITY};
+pub use history::{
+    HistoryHandle, HistoryMeta, MAX_PEER_ALIAS_BYTES, MAX_PEER_LAST_ADDRS, PeerCacheRecord,
+    PeerCacheUpsert, STORAGE_QUEUE_CAPACITY, normalize_peer_alias,
+};
 pub use model::{
     ChatDeliveryState, ChatDirection, ChatFilter, ChatMessage, ChatPathTier, DEFAULT_LIST_LIMIT,
     HistoryStats, ItemState, MAX_CHAT_BODY_BYTES, MAX_DISPLAY_NAME_BYTES, MAX_FILE_NAME_BYTES,
@@ -59,8 +62,9 @@ pub use model::{
 pub use open::HistoryStatus;
 pub use prefs::{
     Appearance, DEFAULT_RESUME_QUOTA_BYTES, DEFAULT_RESUME_TTL_HOURS, DEFAULT_WEB_PORTAL_PORT,
-    MAX_DEVICE_NAME_BYTES, MAX_RECEIVE_DIR_BYTES, MAX_RESUME_TTL_HOURS, MIN_WEB_PORTAL_PORT,
-    MaterialMode, Motion, NotificationPrivacy, PreferenceKey, PreferenceValue, RetentionPathPolicy,
+    MAX_DEVICE_NAME_BYTES, MAX_RECEIVE_DIR_BYTES, MAX_RESUME_TTL_HOURS, MIN_LISTEN_PORT,
+    MIN_WEB_PORTAL_PORT, MaterialMode, Motion, NotificationPrivacy, PreferenceKey, PreferenceValue,
+    RetentionPathPolicy,
 };
 pub use schema::{
     LATEST_SCHEMA_VERSION, MIGRATIONS, PragmaSnapshot, SPEC_BUSY_TIMEOUT_MS, SPEC_FOREIGN_KEYS,

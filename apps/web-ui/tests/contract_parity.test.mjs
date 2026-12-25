@@ -311,6 +311,81 @@ describe("core_dtos.v1_2_ext.json <-> Zod v4 DEC-023 parity", () => {
   });
 });
 
+describe("core_dtos.v1_3_wave1.json <-> Zod v4 Wave 1 parity", () => {
+  const wave1Path = resolve(
+    repoRoot,
+    "crates/gridyard-core/tests/fixtures/core_dtos.v1_3_wave1.json",
+  );
+
+  it("accepts every valid command/event vector and rejects every invalid vector from core_dtos.v1_3_wave1.json", () => {
+    assert.ok(existsSync(wave1Path), `missing Wave 1 fixture ${wave1Path}`);
+    const wave1 = JSON.parse(readFileSync(wave1Path, "utf8"));
+    assert.equal(wave1.schema, "gridyard.core_dto.v1_3_wave1");
+    assert.ok(Array.isArray(wave1.commands) && wave1.commands.length >= 4);
+    assert.ok(Array.isArray(wave1.events) && wave1.events.length >= 8);
+    assert.ok(Array.isArray(wave1.invalid) && wave1.invalid.length >= 8);
+
+    for (const vec of wave1.commands) {
+      const parsed = schemas.coreCommandSchema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        true,
+        `v1.3 command vector "${vec.name}" rejected: ${parsed.success ? "" : JSON.stringify(parsed.error.issues)}`,
+      );
+    }
+    for (const vec of wave1.events) {
+      const parsed = schemas.coreEventSchema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        true,
+        `v1.3 event vector "${vec.name}" rejected: ${parsed.success ? "" : JSON.stringify(parsed.error.issues)}`,
+      );
+    }
+    for (const vec of wave1.invalid) {
+      const schema = vec.kind === "command" ? schemas.coreCommandSchema : schemas.coreEventSchema;
+      const parsed = schema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        false,
+        `v1.3 invalid vector "${vec.name}" (${vec.stage}) must be rejected`,
+      );
+    }
+  });
+
+  it("validates hostEnvSchema lan_candidates four-tier extension", () => {
+    const base = {
+      platform: "linux",
+      dmabuf_disabled: true,
+      default_material: "solid",
+      tray_available: true,
+      receive_dir: "/tmp/recv",
+      compat_publish_mode: false,
+      device_name: "LAB",
+      app_version: "0.1.0",
+    };
+    assert.equal(schemas.hostEnvSchema.safeParse(base).success, true);
+    assert.equal(
+      schemas.hostEnvSchema.safeParse({
+        ...base,
+        lan_candidates: [
+          { address: "192.168.10.8", interface_name: "wlp2s0", kind: "recommended" },
+          { address: "10.0.0.5", interface_name: "enp3s0", kind: "secondary" },
+          { address: "172.17.0.1", interface_name: "docker0", kind: "virtual" },
+          { address: "fe80::abcd", interface_name: "wlp2s0", kind: "link_local" },
+        ],
+      }).success,
+      true,
+    );
+    assert.equal(
+      schemas.hostEnvSchema.safeParse({
+        ...base,
+        lan_candidates: [{ address: "192.168.10.8", interface_name: "eth0", kind: "unknown_kind" }],
+      }).success,
+      false,
+    );
+  });
+});
+
 describe("error_codes.v1.json <-> error_catalog.ts bidirectional parity", () => {
   it("contains exactly the 53 canonical frozen codes with matching layer/visibility/handling", () => {
     const fxCodes = errorCodesFx.codes.map((c) => c.code);
