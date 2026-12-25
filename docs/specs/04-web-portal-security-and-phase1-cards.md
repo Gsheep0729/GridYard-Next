@@ -1,7 +1,7 @@
 # 04 — Web 门户安全、前端/IPC 边界与 Phase 1 分级派单卡（Web Portal, Frontend & Work Packages）
 
-- **文档状态**：**`FROZEN (v1.1, 2026-12-20)`** —— `gridyard-web-portal` 的安全契约、`apps/web-ui` 与 `apps/desktop-tauri` 的前端/IPC 边界，以及 Phase 1 各工作包的阶段归属与开工门禁（v1.1 闭合 `F2` 上传中止与会话时限口径）。
-- **依据来源**：`AGENTS.md` §2.1、§2.4、§2.5、§3；`docs/decisions/DECISION-REGISTER.md` v2.1（`DEC-002`/`003`/`006`/`009`/`014`/`015`/`016`/`017`/`019`/`021`/`022`、`OPEN-02`/`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.4（§2.1、§4 模块 3 与 5–9）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D20`–`D26`）；`docs/design/03-screens-and-security-ux-spec.md` §5、§7；`docs/phase0/phase0-verification-and-survey.md` v1.3 §2.4–2.5；升格对象 `docs/handoffs/spec-drafts/04-web-portal-security-and-phase1-cards.draft.md`；`P0-M3a`/`M9`/`M10` 实测收据。
+- **文档状态**：**`FROZEN (v1.2, 2026-12-25)`** —— `gridyard-web-portal` 的安全契约、`apps/web-ui` 与 `apps/desktop-tauri` 的前端/IPC 边界，以及 Phase 1 各工作包的阶段归属与开工门禁（v1.2 合入 `DEC-024`–`DEC-027` Wave 1 增量：明文 HTTP 禁生码、增量 DTO、`connect_card.ts`、MIT 离线 QR、`tauri-plugin-dialog` 约束与 `B17` 边界）。
+- **依据来源**：`AGENTS.md` §2.1、§2.4、§2.5、§3；`docs/decisions/DECISION-REGISTER.md` v2.3（`DEC-002`/`003`/`006`/`009`/`014`/`015`/`016`/`017`/`019`/`021`/`022`/`024`–`027`、`OPEN-02`/`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.4（§2.1、§4 模块 3 与 5–9）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D20`–`D26`）；`docs/design/03-screens-and-security-ux-spec.md` §5、§7；`docs/phase0/phase0-verification-and-survey.md` v1.3 §2.4–2.5；升格对象 `docs/handoffs/spec-drafts/04-web-portal-security-and-phase1-cards.draft.md`；`P0-M3a`/`M9`/`M10` 实测收据。
 - **变更控制**：安全参数、路由矩阵、前端栈与派单阶段归属的变更，必须先在 `DECISION-REGISTER.md` 登记并取得用户确认。
 - **关联规格**：门户错误码见 `02` §2.2；`secrets.json` 与 `fs-atomic` 调用契约见 `03`。
 
@@ -67,6 +67,7 @@
 - **不可绕过的红字 `alertdialog`**：点击开关时开关保持关闭并弹窗；点遮罩不关闭也不确认；初始焦点强制落在 `保持 HTTPS 安全模式`；`Esc` 等同保持 HTTPS；危险按钮禁绑默认 `Enter`；实底 `--gy-surface-solid`（禁毛玻璃）。红字披露三条风险：非 Secure Context（`crypto.subtle` 不可用）、明文局域网传输无加密、存在 MITM 与窃听风险。未勾选风险复选框前，`确认开启明文 HTTP` 保持 `disabled`。
 - **限时与警示（`DEC-006` 修订）**：单次开启最长 `COMPAT_HTTP_MAX_MS = 600_000`（10 min）自动关闭；关闭时 `2 s` 内有界停监听并拒绝新明文连接；开启期间桌面与手机端顶部常驻不可自动消失的红/琥珀警示条，附 `立即关闭并切回 HTTPS`。
 - **禁沿用 PIN**：HTTP 档使用独立的一次性 PIN 与独立令牌域，不得沿用 HTTPS 档当前 PIN/Token；到点或手动关闭即作废 HTTP 档全部 PIN/令牌。HTTP 兼容档开启状态不落库（`03` §3.4）。
+- **明文 HTTP 兼容档严禁生成二维码（`DEC-026` B10）**：明文 HTTP 兼容档只能手动输入地址，严禁生成二维码；`apps/web-ui/shared/qr.ts` 的 `encodePortalQrSvg(url)` 强制校验 `https://` 前缀，遇 `http://` 直接抛错拒绝。
 
 ### 1.6 `M3A-HTTP-TE-CL-001` 修复契约
 
@@ -100,6 +101,9 @@
 - **`Zod` ⇄ `serde`（`B2-D25`）**：各自手写，以 `docs/specs/` 冻结的 JSON 样例向量为共用夹具做双向契约测试；消息类型超过 40 再评估 `ts-rs`。
 - **设计 Token**：`shared/tokens.generated.ts` 走**源码树相对路径**导入，`tokens.css` 构建期拼接，`sync_design_tokens.py --check` 入 CI 门禁，禁止手工副本。
 - **其余**：`@tanstack/react-virtual` 可选（先分页 200 条）；UI 放松 hover `color`/`background-color` 过渡；Linux 禁 DMABUF 默认强制 `solid`；60 s 锁以 `lockedUntil` 为准。
+- **Wave 1 增量 DTO 边界（`DEC-024`/`DEC-025`，`core_dtos.v1.json` 零修改、零新错误码）**：增量命令 `rescan_peers`、`inquire_peer { address }`、`list_known_peers`、`set_peer_alias { peer_id, alias }`；增量事件 `discovery_state_changed`、`inquiry_failed`、`known_peers_snapshot`（硬上限 `500`，`visual_state` 唯一取自 `trust_pins.json`，`presence` 封闭 3 值 `"online" | "recently_seen" | "unknown"`）、`peer_alias_updated`；增量可选字段 `peer_discovered.source` 与 `HostEnvDto.lan_candidates`（物理网卡四档排序，见 `01` 附录 A.4）。
+- **连接名片与离线 QR 边界（`DEC-024` B5 / `DEC-026` B10）**：`apps/web-ui/shared/connect_card.ts` 实现 `encodeCard` / `decodeCard`（字节布局见 `01` 附录 A，经 Zod 严格校验映射为既有 `DtoTarget`）；`apps/web-ui/shared/vendor/qrcodegen.ts` 静态 vendor 上游 `nayuki/QR-Code-generator v1.8.0`（`MIT`，零 npm 运行时依赖、零外链、禁从零手写 Reed-Solomon）；薄封装 `apps/web-ui/shared/qr.ts` 导出 `encodeQrSvg(text, { ecc = "M", quietZone = 4 })`（单 `<svg><path fill="currentColor"/></svg>`，零内联 `style`）与 `encodePortalQrSvg(url)`（强校验 `https://` 前缀，遇 `http://` 抛错）。
+- **宿主原生选择器边界（`DEC-027` B6）**：仅在独立桌面壳 `apps/desktop-tauri/src-tauri` 通过 `tauri-plugin-dialog = "2"` 以纯 Rust 侧封装 `pick_files` / `pick_directory`；零新增 npm 包、`capabilities/default.json` 维持零放宽（严禁开放 `dialog:*`）；仅返回本地路径字符串（字节不经 JS/IPC，返回路径须过前后端双层校验）。
 
 ## 3. Phase 1 分级派单卡（`WP-01`–`WP-09`，按 `DEC-017` 重排）
 
@@ -112,8 +116,8 @@
 | `WP-05` | `crates/gridyard-web-portal` | `Phase 1-α`（Linux） | `T-011` | `#![forbid(unsafe_code)]` | `WP-02` + `WP-03` | `axum` + `rcgen` + `rustls`、分级指纹、PIN/令牌/会话时限、路由矩阵、`M3A-HTTP-TE-CL-001`、流式上传、`/compat` |
 | `WP-06` | `crates/gridyard-core` | `Phase 1-α` | `T-011` | `#![forbid(unsafe_code)]` | `WP-01`–`WP-05` | Tokio Actor 组合根、12 选 10 隔离调度、`TaskTracker` 四阶段停机、脱敏 Event 快照、SAS 配对流程 |
 | `WP-07` | `crates/gridyard-server` | `Phase 1.5` | 后续卡（视 `P0-A`） | `#![forbid(unsafe_code)]` | `WP-01` + `WP-04` | 无头 `TCP 443` + 可选 `WSS 443` 校内协调服、分区目录、双角色票据、零落盘密文透传 |
-| `WP-08` | `apps/web-ui` | `Phase 1-β` | 后续卡 | TS `strict` + 禁 `any` | `WP-06` DTO + npm 离线缓存 | 桌面 `React 19 + zod v4` 与门户零框架页面、迁入 UI 实验室组件与设计 Token、6 视图、四重 IME 守卫、错误码查表器 |
-| `WP-09` | `apps/desktop-tauri` | `Phase 1-β`（Linux + Windows 先 GA） | 后续卡 | Tauri 2 宿主 | `WP-06` + `WP-08` + `P0-B2` | Win WebView2 / Linux WebKitGTK + `linux-ksni`、拖拽、托盘、红字 HTTP 弹窗、安装包；macOS 归 `1.x` |
+| `WP-08` | `apps/web-ui` | `Phase 1-β` | 后续卡 | TS `strict` + 禁 `any` | `WP-06` DTO + npm 离线缓存 | 桌面 `React 19 + zod v4` 与门户零框架页面、迁入 UI 实验室组件与设计 Token、6 视图、四重 IME 守卫、错误码查表器、`connect_card.ts` 与离线 QR（`shared/vendor/qrcodegen.ts` + `shared/qr.ts`） |
+| `WP-09` | `apps/desktop-tauri` | `Phase 1-β`（Linux + Windows 先 GA） | 后续卡 | Tauri 2 宿主 | `WP-06` + `WP-08` + `P0-B2` | Win WebView2 / Linux WebKitGTK + `linux-ksni`、拖拽、托盘、红字 HTTP 弹窗、安装包；仅在本独立 workspace 引入 `tauri-plugin-dialog = "2"`（Rust 侧封装 `pick_files`/`pick_directory`，零新增 npm 包、`capabilities/default.json` 零放宽，施工前闭环 `target/phase0/cargo-home` 离线缓存 + `cargo-deny` + SBOM）；macOS 归 `1.x` |
 
 - 核壳彻底解耦：`crates/gridyard-*` **严禁**依赖 `tauri`/`wry`/GUI crate；每张卡单一写入者独占目录；`tests/e2e-oracle/` 对所有实现卡只读禁改。
 - `WP-05` 在 `Phase 1-α` 交付服务端契约与流式端点，以 HTTP/WS 层断言验证；手机门户前端页面随 `WP-08` 落地（§5）。
@@ -156,3 +160,4 @@ flowchart LR
 | 桌面宿主 `Pivot` Electron 逃生阈值核验 | `Phase 1-β` 实机 | `OPEN-02` 三条硬阈值任一命中即 `Pivot` |
 | iOS Safari HTTPS 指纹与 PIN 核验 | GA | `P0-B4 iosSafari` 真机报告（或按 `Blocked` 文档化闭环） |
 | 门户默认端口、Tier 端口与回退端口范围一并锁定 | GA | 参数锁定门禁（随 `OPEN-03`） |
+| `B17`（门户「桌面 → 手机」下载） | 独立后续 DEC（本轮不做） | 须独立登记 DEC、修订 `04` §1.4/§5，并完成独立下载路由、按文件作用域令牌、流式响应、体积上限与红队安全评审（`DEC-026` §3 ④） |

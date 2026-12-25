@@ -1,7 +1,7 @@
 # 01 — 协议 v2 线编码、两级代次与四阶段确认（Proto v2 Wire & ACK）
 
-- **文档状态**：**`FROZEN (v1.1, 2026-12-20)`** —— `gridyard-proto`（`T-010`）、`gridyard-net` / `gridyard-core`（`T-011`）与 `gridyard-server`（`Phase 1.5`）的唯一协议基准，亦是 `tests/e2e-oracle/README.md` 独立黑盒验收的对齐基准（v1.1 闭合 `DEC-022`、`F1`/`F3`/`F4`、`M1`/`M3`/`M7`/`M8`/`M10`）。
-- **依据来源**：`AGENTS.md` §2.1–2.3；`docs/decisions/DECISION-REGISTER.md` v2.1（`DEC-004`/`005`/`016`/`017`/`018`/`019`/`022`、`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.4（§1.2、§3.3、§4 模块 2–4、§5）；`docs/handoffs/batch2-decision-sheet.md` §8 终局签收（`B2-D01`–`D10`）；升格对象 `docs/handoffs/spec-drafts/01-proto-v2-wire-and-ack.draft.md`；`P0-M1`/`M3b`/`M4`/`M5`/`M7`/`M8` 实测收据。
+- **文档状态**：**`FROZEN (v1.2, 2026-12-25)`** —— `gridyard-proto`（`T-010`）、`gridyard-net` / `gridyard-core`（`T-011`）与 `gridyard-server`（`Phase 1.5`）的唯一协议基准，亦是 `tests/e2e-oracle/README.md` 独立黑盒验收的对齐基准（v1.2 合入 `DEC-024` Wave 1 增量：`DEFAULT_DISCO_PORT = 35100`、B1/B2 有界发现与单播询问、附录 A `GY1-` 连接名片与物理网卡 IP 四档排序）。
+- **依据来源**：`AGENTS.md` §2.1–2.3；`docs/decisions/DECISION-REGISTER.md` v2.3（`DEC-004`/`005`/`016`/`017`/`018`/`019`/`022`/`024`、`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.4（§1.2、§3.3、§4 模块 2–4、§5）；`docs/handoffs/batch2-decision-sheet.md` §8 终局签收（`B2-D01`–`D10`）；升格对象 `docs/handoffs/spec-drafts/01-proto-v2-wire-and-ack.draft.md`；`P0-M1`/`M3b`/`M4`/`M5`/`M7`/`M8` 实测收据。
 - **变更控制**：本文件任何线字段、码位、常量或状态转移的变更，必须先在 `DECISION-REGISTER.md` 登记并取得用户确认，再修订本文件并递增版本；执行代理严禁擅自变更。
 - **收据迁移声明**：`m4`（`18 B` 帧头 / `14 B` 流头）、`m8`（`256 KiB` 帧）、`m3b`（`1,000,000 B` 块）的既有收据基于已被终稿推翻的布局，**不直接迁移**；本文只沿用其语义结论，字节级行为以 §13 金标准向量与重跑 Oracle 为准。
 
@@ -282,11 +282,17 @@ stateDiagram-v2
   - 路径判定：本端连通引擎给出的层级与 `SessionOpen.path_tier` 任一为中继（`Tier2PeerRelay`/`Tier3ServerRelay`）即按中继处理。
   - **策略开关**：`SessionOpen.chat_relay_policy` 与 `SessionAccept.chat_relay_policy`（取值 `Forbid` | `Allow`，**默认 `Forbid`**）。生效策略仅在双方均为 `Allow` 时为 `Allow`，否则 `Forbid`。α/β 构建恒发 `Forbid`，收到 `Allow` 按 `Forbid` 处理并记脱敏日志。`gridyard-proto` 状态机以构造参数接收生效策略，仅当策略为 `Allow` 且路径为中继时放行 `Chat` 流。
   - GA 前按 `DEC-016` 修订切换为每会话独立开关（默认关闭，开启后常驻“经中继”徽章）。
+- **`DEFAULT_DISCO_PORT = 35100`（`DEC-024` Wave 1 / `OPEN-03` 初值）**：桌面端启用 `disco_bind = 0.0.0.0:35100`（对齐 §13 `Hello` 金标准样例端口 `35100`，位于非特权区 `1024..=49151` 且避开门户 `8443`；支持 `GY_DISCO_PORT` 开发调试覆盖，GA 随 `P0-A` 校准锁定）。绑定失败时沿用临时端口 `0` 回退策略，并通过 `discovery_state_changed { listening, port_is_default }` 诚实上报。
+- **`B1` 有界重扫与 `B2` 只输 IP 单播询问规则（`DEC-024` Wave 1）**：
+  - `rescan_peers` 触发固定 `2` 脉冲、间隔 `DISCOVERY_PULSE_INTERVAL = 200 ms`、UI 冷却 `10 s`，全局受 `MAX_DISCOVERY_RESPONSES_PER_SECOND = 32 pkt/s` 与 `MAX_DISCO_TARGETS = 8` 约束；
+  - `inquire_peer { address }` 仅接受私网/回环 IPv4/IPv6 字面量（`is_lan_or_loopback`），严禁公网 IP、主机名与 DNS 解析（非法入参同步返回既有 `ProtocolViolation`）；默认目标端口 `DEFAULT_DISCO_PORT = 35100`，单播既有 `Hello`（`is_reply = false`），单次 `≤ 2` 包（间隔 `200 ms`）、等待窗口 `DISCOVERY_RECV_TIMEOUT = 3 s`、UI 冷却 `5 s`；
+  - 应答须通过 `peer_id == BLAKE3(pubkey)` 一致性校验后产出 `peer_discovered`（向后兼容可选字段 `source: "broadcast" | "inquiry" | "presence"`）；超时或失败产出 `inquiry_failed { address, reason }`（封闭 4 值 `"no_reply" | "invalid_address" | "rate_limited" | "discovery_unavailable"`，零新错误码）。
 
 ## 13. 共享 JSON 契约夹具与金标准向量
 
 - **目录**：`crates/gridyard-proto/tests/fixtures/`（由 `T-010` W3-Proto 落地；实现与 Oracle 共用，Rust 集成测试逐向量断言）。
 - **通用结构**：每个文件为 `{ "schemaVersion": 1, "frozen": "FROZEN (v1.1, 2026-12-20)", "vectors": [ { "name": string, "input": object, "expect": object } ] }`；负向向量以 `expect.error` 给出 `02` 中的规范错误码字符串。
+- **Wave 1 增量夹具口径（`DEC-024`–`DEC-027`）**：既有 `crates/gridyard-proto/tests/fixtures/*.v1.json` 与 `crates/gridyard-core/tests/fixtures/core_dtos.v1.json` 保持零修改；Wave 1 新增命令/事件、可选 `peer_discovered.source` 与 `GY1-` 连接名片编解码向量一律采用增量夹具或独立单测校验。
 
 | 文件名 | 覆盖 | `input` / `expect` 要点 |
 | :--- | :--- | :--- |
@@ -335,3 +341,42 @@ stateDiagram-v2
 | `RelayTicket` MAC 规范串、密钥分发与 `RelayInvite` 传递通道；`.part.meta` 内部编码格式（路径与 `replace_owned_state_file` 不变量已冻结于 `03`） | `T-011`（`gridyard-net` 实现细则，`M7`） | `T-010` 验收合并；线字段补遗须先登记 `DECISION-REGISTER` |
 | `chat_relay_policy = Allow` 生效与常驻“经中继”徽章 | GA | `DEC-016` 修订要求的每会话开关就绪并过 Oracle |
 | `mDNS` 发现（`mdns-sd`） | `Phase 2` | `mdns-sd` 离线缓存与许可审查 |
+
+## 附录 A：`GY1-` 连接名片二进制布局、Crockford Base32 与跨平台物理网卡 IP 排序（`DEC-024` Wave 1）
+
+### A.1 文本编码与解码
+
+- 文本格式：`GY1-` + 大写 Crockford Base32（字母表 `0123456789ABCDEFGHJKMNPQRSTVWXYZ`，无 `=` 填充；含前缀共 `78..=230` 字符，落入 QR Alphanumeric 模式，可装入 QR Version 5–9 EC-M）。
+- 解码规则：剥离 `GY1-` 前缀后忽略空白与 `-`、大小写不敏感、映射 `I`/`L` → `1` 与 `O` → `0`，拒绝非零尾填充比特。
+
+### A.2 二进制布局（总长 `46..=141 B`，大端序）
+
+| 序号 | 字段 | 长度 | 编码 / 约束 |
+| :---: | :--- | :--- | :--- |
+| 1 | `version` | `1 B` | `u8`，固定 `0x01` |
+| 2 | `peer_id` | `32 B` | 原始 32 字节（非 ASCII hex） |
+| 3 | `tcp_port` | `2 B` | `u16` BE，`1..=65535` |
+| 4 | `addr_count` | `1 B` | `u8`，`1..=4` |
+| 5 | `addrs[i]` | `addr_count × (5 \| 17) B` | `family 1 B`（`0x04` = IPv4 + `4 B`；`0x06` = IPv6 + `16 B`）；私网/链路本地/ULA，禁公网/回环/未指定，去重且按物理网卡优先级排序 |
+| 6 | `name_len` | `1 B` | `u8`，`0..=32` |
+| 7 | `device_name` | `name_len B` | 有效 UTF-8，禁控制字符 |
+| 8 | `crc32` | `4 B` | `u32` BE，IEEE 802.3（`0xEDB88320`）覆盖字段 1–7；仅防手抄错，不具防篡改能力 |
+
+### A.3 消费边界与预览口径
+
+- `apps/web-ui/shared/connect_card.ts` 的 `decodeCard` 经 Zod 严格校验后映射为既有 `DtoTarget` 进入 `start_pairing`；
+- 名片预览默认展示设备名（自称）、地址与默认折叠下拉栏（`展开核对完整设备指纹（64 位）`），点击展开完整 4×4 栅格（前 16 与后 16 高亮）零截断；严禁以截断串充当身份，严禁写“安全/已验证”；
+- 若该 `peer_id` 已配对，仅更新展示用最近地址，不触碰 `trust_pins.json`。
+
+### A.4 跨平台物理网卡 IP 四档排序（`host.rs`，零新依赖）
+
+- **识别源**：
+  - Linux：优先 `ip -o addr show up scope global`（回退 `hostname -I`）+ `ip route show default`（或 `/proc/net/route`）+ `/sys/class/net/<if>/device` 与虚拟前缀表；
+  - Windows：按 `ipconfig` 适配器段落头与非空默认网关；
+  - macOS：按 `ifconfig` 接口块（`en*` vs `lo*`/`utun*`/`awdl*`/`bridge*`/`vmnet*`/`vboxnet*` 等）+ `route -n get default`。
+- **四档确定性排序**：
+  1. `recommended`（默认路由物理网卡 RFC1918/ULA，置顶）；
+  2. `secondary`（其余物理网卡 RFC1918/ULA）；
+  3. `virtual` / `link_local`（Docker `172.17.0.0/16`/WSL/VMware/VirtualBox 与 `169.254.0.0/16`/`fe80::/10`，降权默认折叠）；
+  4. **过滤禁入**：公网 IP 严禁进入；`100.64.0.0/10`（Tailscale/CGNAT）与 `198.18.0.0/15`（TUN 代理）排除于 `announced_addrs` 与名片之外；回环不作跨机分享/名片首选。
+- `HostEnvDto.lan_candidates` 保留既有 `GY_LAN_ADDRS` 环境变量覆盖。
