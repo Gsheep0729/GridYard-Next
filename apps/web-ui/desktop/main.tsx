@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// React 19 desktop entry point mounting the GridYard-Next shell:
-// topbar, sidebar, global persistent warnings, native drag/drop guard, 6 views,
-// toast queue, HttpCompatAlertDialog (04 §1.5), SasPairingDialog, MismatchRevokeDialog.
+// React 19 desktop entry point mounting the 5-entry 56px left icon rail shell,
+// Wave 1 backend wiring (list_known_peers, rescan_peers, inquire_peer, set_peer_alias, B6 pickers),
+// offline on-demand send probing, unpaired drop staging, global critical banners,
+// ToastStack, MyDeviceSheet, HttpCompatAlertDialog, SasPairingDialog, and MismatchRevokeDialog.
 
 import { StrictMode, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { JSX, KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -35,18 +36,17 @@ import {
   formatErrorCopy,
   getPeerDisplayName,
   parseMsString,
+  peerToDtoTarget,
   reduceDesktopState,
 } from "./state.js";
-import type { DesktopViewId } from "./state.js";
-import {
-  BackupView,
-  ChatView,
-  PeersView,
-  PortalView,
-  SettingsView,
-  TransfersView,
-} from "./views.js";
-import type { ViewActions } from "./views.js";
+import type { DesktopViewId, PeerEntry } from "./state.js";
+import { MyDeviceSheet } from "./timeline/MyDeviceSheet.js";
+import { ConversationsView } from "./views/ConversationsView.js";
+import { FanoutQueueView } from "./views/FanoutQueueView.js";
+import { FilesView } from "./views/FilesView.js";
+import { PhonePortalView } from "./views/PhonePortalView.js";
+import { SettingsView } from "./views/SettingsView.js";
+import type { ViewActions } from "./views/types.js";
 
 interface NavItemDef {
   readonly id: DesktopViewId;
@@ -55,13 +55,15 @@ interface NavItemDef {
 }
 
 const NAV_ITEMS: readonly NavItemDef[] = [
-  { id: "peers", label: "发现与信任", icon: "radar" },
-  { id: "transfers", label: "传输与群发", icon: "queue" },
-  { id: "chat", label: "直连聊天", icon: "chat" },
-  { id: "portal", label: "局域网门户", icon: "globe" },
-  { id: "backup", label: "备份与偏好", icon: "backup" },
-  { id: "settings", label: "设置与诊断", icon: "settings" },
+  { id: "conversations", label: "会话", icon: "chat" },
+  { id: "fanout", label: "群发与队列", icon: "queue" },
+  { id: "files", label: "文件管理", icon: "folder" },
+  { id: "portal", label: "手机传文件", icon: "phone" },
+  { id: "settings", label: "设置", icon: "settings" },
 ];
+
+const OFFLINE_PROBE_TIMEOUT_MS = 2500;
+const RESCAN_COOLDOWN_MS = 10_000;
 
 function DesktopApp(): JSX.Element {
   const [state, dispatch] = useReducer(
@@ -69,9 +71,21 @@ function DesktopApp(): JSX.Element {
     !isTauriRuntime(),
     createInitialDesktopState,
   );
-  const [navOpen, setNavOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const dragDepthRef = useRef(0);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const probeTimersRef = useRef(new Map<string, number>());
+
+  useEffect(() => {
+    const timers = probeTimersRef.current;
+    return () => {
+      for (const id of timers.values()) {
+        window.clearTimeout(id);
+      }
+      timers.clear();
+    };
+  }, []);
 
   // Sync root attributes with tokens.css contract.
   useEffect(() => {
@@ -89,7 +103,89 @@ function DesktopApp(): JSX.Element {
     }
   }, [state.materialMode, state.themePreference, state.reducedMotionPreference]);
 
-  // Initial host snapshot + IPC event subscription.
+  const runCommand = useCallback(
+    async (cmd: CoreCommand, okToast?: string): Promise<boolean> => {
+      try {
+        await sendCommand(cmd);
+        if (okToast !== undefined) {
+          dispatch({
+            type: "PUSH_TOAST",
+            id: `cmd-ok-${cmd.type}`,
+            message: okToast,
+            tone: "success",
+          });
+        }
+        if (cmd.type === "web_portal") {
+          const snap = await getPortalSnapshot();
+          dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot: snap });
+        }
+        return true;
+      } catch (err) {
+        const msg =
+          err instanceof Error && err.message === "PREVIEW_MODE_READ_ONLY"
+            ? "当前为浏览器只读预览，未连接本地服务"
+            : formatErrorCopy(err instanceof Error ? err.message : "CommandFailed");
+        dispatch({
+          type: "PUSH_TOAST",
+          id: `cmd-err-${cmd.type}`,
+          message: msg,
+          tone: "warning",
+        });
+        return false;
+      }
+    },
+    [],
+  );
+
+  const stageOrSendFilesToPeer = useCallback(
+    async (peer: PeerEntry, paths: readonly string[]): Promise<void> => {
+      if (paths.length === 0) return;
+      const cur = stateRef.current;
+      if (peer.trustState === "MismatchLocked" || cur.trustStoreState === "corrupt_or_unreadable") {
+        dispatch({
+          type: "PUSH_TOAST",
+          id: "drop-blocked",
+          message: "当前设备状态已暂停收发，请先处理身份不一致或配对记录异常",
+          tone: "danger",
+        });
+        return;
+      }
+      if (peer.trustState === "Trusted") {
+        await runCommand(
+          { type: "send_files", target: peerToDtoTarget(peer), sources: [...paths] },
+          `已向 ${getPeerDisplayName(cur, peer.peerId)} 发起发送`,
+        );
+        return;
+      }
+      // Unpaired drop staging: hold files until pairing succeeds, then auto-send.
+      dispatch({ type: "SET_PENDING_UNPAIRED_SEND", pending: { peerId: peer.peerId, paths: [...paths] } });
+      dispatch({
+        type: "PUSH_TOAST",
+        id: "drop-stage-pair",
+        message: `已暂存 ${paths.length} 个文件，完成配对后将立即发送`,
+        tone: "info",
+      });
+      if (peer.addresses.length > 0 && peer.tcpPort > 0) {
+        await runCommand({ type: "start_pairing", target: peerToDtoTarget(peer) });
+      }
+    },
+    [runCommand],
+  );
+
+  // Auto-dispatch staged files once pairing completes for that peer.
+  useEffect(() => {
+    const pending = state.pendingUnpairedSend;
+    if (pending === null) return;
+    const peer = state.peers[pending.peerId];
+    if (peer === undefined || peer.trustState !== "Trusted") return;
+    dispatch({ type: "SET_PENDING_UNPAIRED_SEND", pending: null });
+    void runCommand(
+      { type: "send_files", target: peerToDtoTarget(peer), sources: [...pending.paths] },
+      `配对完成，正在发送暂存的 ${pending.paths.length} 个文件`,
+    );
+  }, [state.pendingUnpairedSend, state.peers, runCommand]);
+
+  // Initial host snapshot + IPC event subscription + known peers bootstrap.
   useEffect(() => {
     let active = true;
     const unlisteners: Array<() => void> = [];
@@ -101,15 +197,11 @@ function DesktopApp(): JSX.Element {
           getHostEnv(),
           getPortalSnapshot(),
         ]);
-        if (!active) {
-          return;
-        }
+        if (!active) return;
         dispatch({ type: "SET_HOST_ENV", env, isPreview: preview });
         dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot });
       } catch {
-        if (!active) {
-          return;
-        }
+        if (!active) return;
         dispatch({
           type: "PUSH_TOAST",
           id: "ipc-init-fail",
@@ -123,6 +215,19 @@ function DesktopApp(): JSX.Element {
           const unsubCore = await subscribeEvents(
             (event) => {
               dispatch({ type: "CORE_EVENT", event });
+              if (event.type === "started") {
+                void sendCommand({ type: "list_known_peers" }).catch(() => {});
+              }
+              if (
+                event.type === "peer_connection_changed" &&
+                event.connected
+              ) {
+                const timer = probeTimersRef.current.get(event.peer_id);
+                if (timer !== undefined) {
+                  window.clearTimeout(timer);
+                  probeTimersRef.current.delete(event.peer_id);
+                }
+              }
               if (
                 event.type === "web_portal_started" ||
                 event.type === "web_portal_certificate_changed" ||
@@ -150,13 +255,23 @@ function DesktopApp(): JSX.Element {
           );
           unlisteners.push(unsubCore);
 
+          void sendCommand({ type: "list_known_peers" }).catch(() => {});
+
           const unsubDrop = await subscribeNativeFileDrop((paths) => {
+            const cur = stateRef.current;
+            if (cur.activeView === "conversations" && cur.selectedPeerForChat !== null) {
+              const targetPeer = cur.peers[cur.selectedPeerForChat];
+              if (targetPeer !== undefined) {
+                void stageOrSendFilesToPeer(targetPeer, paths);
+                return;
+              }
+            }
             dispatch({ type: "ADD_PENDING_SOURCES", paths });
-            dispatch({ type: "SET_VIEW", view: "transfers" });
+            dispatch({ type: "SET_VIEW", view: "fanout" });
             dispatch({
               type: "PUSH_TOAST",
               id: "native-drop",
-              message: `已添加 ${paths.length} 个原生路径到待发清单`,
+              message: `已添加 ${paths.length} 项文件到群发待发列表`,
               tone: "info",
             });
           });
@@ -166,7 +281,7 @@ function DesktopApp(): JSX.Element {
             dispatch({
               type: "PUSH_TOAST",
               id: "ipc-sub-fail",
-              message: "订阅后端事件通道失败",
+              message: "订阅本地事件通道失败",
               tone: "warning",
             });
           }
@@ -182,7 +297,7 @@ function DesktopApp(): JSX.Element {
         unsub();
       }
     };
-  }, []);
+  }, [stageOrSendFilesToPeer]);
 
   // Periodic wall-clock tick for PIN lockout countdown, HTTP compat timer, and toast TTL pruning.
   useEffect(() => {
@@ -217,14 +332,11 @@ function DesktopApp(): JSX.Element {
       ev.stopPropagation();
       dragDepthRef.current = 0;
       setDragging(false);
-      // Do NOT read ev.dataTransfer.files bytes into JS; wait for Tauri native-file-drop event.
     };
     const onKeyDown = (ev: KeyboardEvent): void => {
-      if (ev.key === "Escape") {
-        if (dragDepthRef.current > 0 || dragging) {
-          dragDepthRef.current = 0;
-          setDragging(false);
-        }
+      if (ev.key === "Escape" && (dragDepthRef.current > 0 || dragging)) {
+        dragDepthRef.current = 0;
+        setDragging(false);
       }
     };
 
@@ -242,38 +354,70 @@ function DesktopApp(): JSX.Element {
     };
   }, [dragging]);
 
-  const runCommand = useCallback(
-    async (cmd: CoreCommand, okToast?: string): Promise<boolean> => {
-      try {
-        await sendCommand(cmd);
-        if (okToast !== undefined) {
-          dispatch({
-            type: "PUSH_TOAST",
-            id: `cmd-ok-${cmd.type}`,
-            message: okToast,
-            tone: "success",
-          });
-        }
-        if (cmd.type === "web_portal") {
-          const snap = await getPortalSnapshot();
-          dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot: snap });
-        }
-        return true;
-      } catch (err) {
-        const msg =
-          err instanceof Error && err.message === "PREVIEW_MODE_READ_ONLY"
-            ? "预览模式未连接 Tauri 后端，命令已忽略（只读预览）"
-            : formatErrorCopy(err instanceof Error ? err.message : "CommandFailed");
+  const sendChatWithOnDemandProbe = useCallback(
+    async (peer: PeerEntry, body: string): Promise<void> => {
+      const correlationId = `cid-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const isOfflineOrUnknown = peer.tier === null || peer.tier === 4;
+      dispatch({
+        type: "ADD_LOCAL_CHAT_SENDING",
+        peerId: peer.peerId,
+        body,
+        tier: peer.tier,
+        correlationId,
+      });
+
+      if (isOfflineOrUnknown) {
         dispatch({
-          type: "PUSH_TOAST",
-          id: `cmd-err-${cmd.type}`,
-          message: msg,
-          tone: "warning",
+          type: "START_OFFLINE_SEND_PROBE",
+          peerId: peer.peerId,
+          kind: "chat",
+          body,
         });
-        return false;
+        const prevTimer = probeTimersRef.current.get(peer.peerId);
+        if (prevTimer !== undefined) {
+          window.clearTimeout(prevTimer);
+        }
+        const timerId = window.setTimeout(() => {
+          probeTimersRef.current.delete(peer.peerId);
+          const latestPeer = stateRef.current.peers[peer.peerId];
+          if (latestPeer === undefined || latestPeer.tier === null || latestPeer.tier === 4) {
+            dispatch({
+              type: "MARK_OFFLINE_SEND_FAILED",
+              peerId: peer.peerId,
+              statusNote: "未发送（对方不在线）",
+            });
+          }
+        }, OFFLINE_PROBE_TIMEOUT_MS);
+        probeTimersRef.current.set(peer.peerId, timerId);
+
+        if (peer.addresses.length > 0 && peer.tcpPort > 0) {
+          void sendCommand({ type: "probe", target: peerToDtoTarget(peer) }).catch(() => {});
+        }
+      }
+
+      if (peer.addresses.length === 0 || peer.tcpPort <= 0) {
+        return;
+      }
+      const ok = await runCommand({
+        type: "send_chat",
+        target: peerToDtoTarget(peer),
+        body,
+        correlation_id: correlationId,
+      });
+      if (!ok && isOfflineOrUnknown) {
+        const timer = probeTimersRef.current.get(peer.peerId);
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          probeTimersRef.current.delete(peer.peerId);
+        }
+        dispatch({
+          type: "MARK_OFFLINE_SEND_FAILED",
+          peerId: peer.peerId,
+          statusNote: "未发送（对方不在线）",
+        });
       }
     },
-    [],
+    [runCommand],
   );
 
   const pickFilesAndQueue = useCallback(async (): Promise<void> => {
@@ -291,12 +435,29 @@ function DesktopApp(): JSX.Element {
         type: "PUSH_TOAST",
         id: "pick-files-guide",
         message: state.isPreview
-          ? "预览模式无法打开原生文件对话框"
-          : "当前 Linux 桌面构建未内置系统文件对话框，请直接将文件或目录拖入本窗口添加。",
+          ? "预览模式无法打开文件选择框，请拖入文件或连接桌面端"
+          : "未选择文件；也可以直接拖入窗口添加",
         tone: "info",
       });
     }
   }, [state.isPreview]);
+
+  const pickFilesForPeer = useCallback(
+    async (peer: PeerEntry): Promise<void> => {
+      const paths = await pickFiles();
+      if (paths.length > 0) {
+        await stageOrSendFilesToPeer(peer, paths);
+      } else if (state.isPreview) {
+        dispatch({
+          type: "PUSH_TOAST",
+          id: "pick-peer-files-preview",
+          message: "预览模式无法打开文件选择框",
+          tone: "info",
+        });
+      }
+    },
+    [stageOrSendFilesToPeer, state.isPreview],
+  );
 
   const pickReceiveDir = useCallback(async (): Promise<void> => {
     const dir = await pickDirectory();
@@ -310,8 +471,8 @@ function DesktopApp(): JSX.Element {
         type: "PUSH_TOAST",
         id: "pick-dir-guide",
         message: state.isPreview
-          ? "预览模式无法打开原生目录对话框，请在设置页手动填写绝对路径。"
-          : "当前 Linux 桌面构建未内置系统目录对话框，请在「设置与诊断」输入框手动填写接收目录绝对路径后点「保存」。",
+          ? "预览模式无法打开文件夹选择框，可在设置中手动填写绝对路径"
+          : "未更换目录；也可以在设置中填写绝对路径后保存",
         tone: "info",
       });
     }
@@ -325,17 +486,15 @@ function DesktopApp(): JSX.Element {
         type: "PUSH_TOAST",
         id: "compat-pub-toggle",
         message: enabled
-          ? "已开启兼容发布模式（非原子可见，崩溃遗留须人工核查）"
-          : "已恢复默认原子无覆盖发布模式",
+          ? "已开启兼容保存方式（崩溃遗留半成品须人工核查）"
+          : "已恢复防覆盖原子保存",
         tone: enabled ? "warning" : "success",
       });
     } catch {
       dispatch({
         type: "PUSH_TOAST",
         id: "compat-pub-err",
-        message: state.isPreview
-          ? "预览模式只读，无法切换兼容发布模式"
-          : "切换兼容发布模式失败",
+        message: state.isPreview ? "预览模式只读，无法切换" : "切换保存方式失败",
         tone: "warning",
       });
     }
@@ -348,20 +507,28 @@ function DesktopApp(): JSX.Element {
       dispatch({
         type: "PUSH_TOAST",
         id: "backup-ok",
-        message: "已导出脱敏备份摘要（零私钥）",
+        message: "已导出脱敏摘要（不含私钥与配对记录）",
         tone: "success",
       });
     } catch {
       dispatch({
         type: "PUSH_TOAST",
         id: "backup-err",
-        message: state.isPreview
-          ? "预览模式未连接后端，无法导出备份摘要"
-          : "导出备份摘要失败",
+        message: state.isPreview ? "预览模式无法导出摘要" : "导出摘要失败",
         tone: "warning",
       });
     }
   }, [state.isPreview]);
+
+  const rescanPeers = useCallback(async (): Promise<void> => {
+    const now = Date.now();
+    const last = stateRef.current.lastRescanAtMs;
+    if (last !== null && now - last < RESCAN_COOLDOWN_MS) {
+      return;
+    }
+    dispatch({ type: "MARK_RESCAN_TRIGGERED", atMs: now });
+    await runCommand({ type: "rescan_peers" }, "已重新扫描局域网");
+  }, [runCommand]);
 
   const copyText = useCallback(async (text: string, label: string): Promise<void> => {
     try {
@@ -380,10 +547,14 @@ function DesktopApp(): JSX.Element {
   const actions: ViewActions = {
     runCommand,
     pickFilesAndQueue,
+    pickFilesForPeer,
     pickReceiveDir,
     toggleCompatPublishMode,
     runExportBackup,
     copyText,
+    sendChatWithOnDemandProbe,
+    stageOrSendFilesToPeer,
+    rescanPeers,
     dispatch,
   };
 
@@ -392,16 +563,16 @@ function DesktopApp(): JSX.Element {
   ): void => {
     dispatch({ type: "SET_HTTP_COMPAT_DIALOG", open: false });
     void runCommand(
-      {
-        type: "web_portal",
-        action: { enable_compat_http: { confirmation } },
-      },
+      { type: "web_portal", action: { enable_compat_http: { confirmation } } },
       "已临时开启明文 HTTP 兼容模式（10 分钟后自动关闭）",
     );
   };
 
   const pendingOfferCount = state.transferOrder.filter(
     (id) => state.transfers[id]?.phase === "Offering",
+  ).length;
+  const mismatchCount = state.peerOrder.filter(
+    (id) => state.peers[id]?.trustState === "MismatchLocked",
   ).length;
 
   const compatExpires = parseMsString(state.portal.compat_expires_at_ms);
@@ -410,6 +581,7 @@ function DesktopApp(): JSX.Element {
       ? Math.max(0, compatExpires - state.nowMs)
       : 0;
   const modalOpen =
+    state.myDeviceSheetOpen ||
     state.httpCompatDialogOpen ||
     state.pairingModal !== null ||
     state.mismatchRevokePeerId !== null;
@@ -422,77 +594,35 @@ function DesktopApp(): JSX.Element {
       state.persistentError.code === "TrustMismatchPersistFailed" ||
       state.persistentError.code === "StoreCorruptOrUnreadable");
 
+  const nextTheme = state.themePreference === "dark" ? "light" : "dark";
+
   return (
-    <div className="gy-app">
-      {/* Topbar (Floating Chrome) */}
-      <header className="gy-topbar" aria-label="顶部状态栏" aria-hidden={modalOpen} inert={modalOpen}>
-        <div className="gy-topbar-left">
-          <button
-            type="button"
-            className="gy-btn gy-btn-ghost gy-menu-toggle"
-            aria-label="切换导航栏"
-            aria-expanded={navOpen}
-            onClick={() => setNavOpen((prev) => !prev)}
-          >
-            <Icon name="menu" size={18} />
-          </button>
-          <span className="gy-brand">
-            <Icon name="brand" size={20} className="gy-brand-icon" />
-            <span>GridYard-Next</span>
-          </span>
-        </div>
-
-        <div className="gy-topbar-pills">
-          <span className="gy-badge gy-badge-neutral">
-            纯内网 · 零公网依赖
-          </span>
-          <span className="gy-badge gy-badge-neutral">
-            {state.materialMode === "solid"
-              ? "实色"
-              : state.materialMode === "balanced"
-                ? "均衡"
-                : "毛玻璃"}
-          </span>
-          {state.hostEnv.dmabuf_disabled && (
-            <span className="gy-badge gy-badge-warning">DMABUF 已禁用</span>
-          )}
-          <button
-            type="button"
-            className="gy-btn gy-btn-ghost gy-btn-sm"
-            aria-label="切换浅色与深色外观"
-            onClick={() =>
-              dispatch({
-                type: "SET_THEME",
-                theme: state.themePreference === "dark" ? "light" : "dark",
-              })
-            }
-          >
-            <Icon name={state.themePreference === "dark" ? "sun" : "moon"} size={15} />
-          </button>
-        </div>
-      </header>
-
-      {/* Global Persistent Banners across ALL views */}
+    <div className="gy-app-shell">
       <div className="gy-global-banners" aria-hidden={modalOpen} inert={modalOpen}>
         {state.persistentError !== null && (
           <div className="gy-banner gy-banner-danger" role="alert" aria-live="assertive">
             <span className="gy-banner-content">
               <Icon name="shield-alert" size={16} />
-              <span>
-                <strong>{state.persistentError.code}</strong>：{state.persistentError.detail}
-              </span>
+              <span>{state.persistentError.detail}</span>
             </span>
-            {state.persistentError.code === "TrustPinsCorrupted" ||
-            state.persistentError.code === "TrustMismatchPersistFailed" ||
-            state.persistentError.code === "StoreCorruptOrUnreadable" ? (
+            {persistentIsTrustError && (
               <button
                 type="button"
                 className="gy-btn gy-btn-danger gy-btn-sm"
-                onClick={() => void runCommand({ type: "repair_trust_store" }, "已发起备份并修复信任库")}
+                onClick={() => void runCommand({ type: "repair_trust_store" }, "已发起备份并重建配对记录")}
               >
-                备份并修复
+                备份并重建配对记录
               </button>
-            ) : null}
+            )}
+            {state.persistentError.code === "DiskPublishUnsupportedFs" && (
+              <button
+                type="button"
+                className="gy-btn gy-btn-sm"
+                onClick={() => void pickReceiveDir()}
+              >
+                换一个接收文件夹
+              </button>
+            )}
           </div>
         )}
 
@@ -501,11 +631,11 @@ function DesktopApp(): JSX.Element {
             <span className="gy-banner-content">
               <Icon name="alert" size={16} />
               <span>
-                <strong>当前处于明文 HTTP 兼容模式</strong>（无加密、不防篡改、非 Secure Context）· 剩余{" "}
-                <strong className="gy-tabular">
+                当前为明文 HTTP 兼容模式（无加密），剩余{" "}
+                <strong className="gy-mono gy-tabular">
                   {formatCountdownMs(compatRemainingMs)}
-                </strong>
-                自动关闭
+                </strong>{" "}
+                后自动关闭
               </span>
             </span>
             <button
@@ -527,16 +657,14 @@ function DesktopApp(): JSX.Element {
           <div className="gy-banner gy-banner-danger" role="alert">
             <span className="gy-banner-content">
               <Icon name="shield-alert" size={16} />
-              <span>
-                信任库损坏或不可读（StoreCorruptOrUnreadable），已 fail-closed 停用一切自动信任与传输。
-              </span>
+              <span>配对记录读不出来，已暂停自动连接与互传，历史仍可查看。</span>
             </span>
             <button
               type="button"
               className="gy-btn gy-btn-danger gy-btn-sm"
-              onClick={() => void runCommand({ type: "repair_trust_store" }, "已发起备份并修复信任库")}
+              onClick={() => void runCommand({ type: "repair_trust_store" }, "已发起备份并重建配对记录")}
             >
-              备份并修复
+              备份并重建配对记录
             </button>
           </div>
         )}
@@ -545,127 +673,133 @@ function DesktopApp(): JSX.Element {
           <div className="gy-banner gy-banner-info" role="status">
             <span className="gy-banner-content">
               <Icon name="info" size={16} />
-              <span>
-                当前为浏览器只读预览模式（未连接 Tauri 后端 IPC），不会伪造实时传输或已配对设备。
-              </span>
+              <span>当前为浏览器只读预览模式，未连接本地桌面服务。</span>
             </span>
           </div>
         )}
       </div>
 
-      {/* Sidebar (Floating Chrome) */}
-      <nav
-        className={`gy-sidebar ${navOpen ? "" : "gy-sidebar-collapsed"}`}
-        aria-label="主导航"
-        aria-hidden={modalOpen}
-        inert={modalOpen}
-      >
-        <div className="gy-nav-list" role="tablist" aria-orientation="vertical">
-          {NAV_ITEMS.map((item) => {
-            const selected = state.activeView === item.id;
-            const badge =
-              item.id === "transfers"
-                ? pendingOfferCount
-                : item.id === "chat"
-                  ? state.unreadChatCount
-                  : 0;
-            return (
-              <button
-                id={`gy-tab-${item.id}`}
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                aria-controls={`gy-panel-${item.id}`}
-                tabIndex={selected ? 0 : -1}
-                className="gy-nav-item"
-                onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>) => {
-                  if (
-                    event.key !== "ArrowDown" &&
-                    event.key !== "ArrowUp" &&
-                    event.key !== "ArrowRight" &&
-                    event.key !== "ArrowLeft" &&
-                    event.key !== "Home" &&
-                    event.key !== "End"
-                  ) {
-                    return;
-                  }
-                  event.preventDefault();
-                  const currentIndex = NAV_ITEMS.findIndex((navItem) => navItem.id === item.id);
-                  const nextIndex =
-                    event.key === "Home"
-                      ? 0
-                      : event.key === "End"
-                        ? NAV_ITEMS.length - 1
-                        : event.key === "ArrowDown" || event.key === "ArrowRight"
-                          ? (currentIndex + 1) % NAV_ITEMS.length
-                          : (currentIndex - 1 + NAV_ITEMS.length) % NAV_ITEMS.length;
-                  const nextItem = NAV_ITEMS[nextIndex];
-                  if (nextItem !== undefined) {
-                    dispatch({ type: "SET_VIEW", view: nextItem.id });
-                    document.getElementById(`gy-tab-${nextItem.id}`)?.focus();
-                  }
-                }}
-                onClick={() => {
-                  dispatch({ type: "SET_VIEW", view: item.id });
-                  setNavOpen(false);
-                }}
-              >
-                <span className="gy-nav-item-main">
-                  <Icon name={item.icon} size={16} />
-                  <span>{item.label}</span>
-                </span>
-                {badge > 0 && <span className="gy-nav-badge">{badge}</span>}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      <div className="gy-workspace" aria-hidden={modalOpen} inert={modalOpen}>
+        <nav className="gy-nav-rail" aria-label="主导航">
+          <div className="gy-nav-brand" title="GridYard-Next">
+            <Icon name="brand" size={24} />
+          </div>
 
-      {/* Main Workspace */}
-      <main id="gy-main" className="gy-main" tabIndex={-1}>
-        <div
-          id={`gy-panel-${state.activeView}`}
-          className="gy-main-inner"
-          role="tabpanel"
-          aria-labelledby={`gy-tab-${state.activeView}`}
-          aria-hidden={modalOpen}
-          inert={modalOpen}
-        >
-          {state.activeView === "peers" && (
-            <PeersView state={state} actions={actions} />
-          )}
-          {state.activeView === "transfers" && (
-            <TransfersView state={state} actions={actions} />
-          )}
-          {state.activeView === "chat" && (
-            <ChatView state={state} actions={actions} />
-          )}
-          {state.activeView === "portal" && (
-            <PortalView state={state} actions={actions} />
-          )}
-          {state.activeView === "backup" && (
-            <BackupView state={state} actions={actions} />
-          )}
-          {state.activeView === "settings" && (
-            <SettingsView state={state} actions={actions} />
-          )}
-        </div>
-      </main>
+          <div className="gy-nav-group" role="tablist" aria-orientation="vertical">
+            {NAV_ITEMS.map((item) => {
+              const selected = state.activeView === item.id;
+              const badge =
+                item.id === "conversations"
+                  ? mismatchCount + state.unreadChatCount
+                  : item.id === "fanout"
+                    ? pendingOfferCount
+                    : 0;
+              return (
+                <button
+                  id={`gy-tab-${item.id}`}
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-label={item.label}
+                  title={item.label}
+                  aria-selected={selected}
+                  aria-controls={`gy-panel-${item.id}`}
+                  tabIndex={selected ? 0 : -1}
+                  className={`gy-nav-btn ${selected ? "active" : ""}`}
+                  onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>) => {
+                    if (
+                      event.key !== "ArrowDown" &&
+                      event.key !== "ArrowUp" &&
+                      event.key !== "Home" &&
+                      event.key !== "End"
+                    ) {
+                      return;
+                    }
+                    event.preventDefault();
+                    const idx = NAV_ITEMS.findIndex((n) => n.id === item.id);
+                    const nextIdx =
+                      event.key === "Home"
+                        ? 0
+                        : event.key === "End"
+                          ? NAV_ITEMS.length - 1
+                          : event.key === "ArrowDown"
+                            ? (idx + 1) % NAV_ITEMS.length
+                            : (idx - 1 + NAV_ITEMS.length) % NAV_ITEMS.length;
+                    const nextItem = NAV_ITEMS[nextIdx];
+                    if (nextItem !== undefined) {
+                      dispatch({ type: "SET_VIEW", view: nextItem.id });
+                      document.getElementById(`gy-tab-${nextItem.id}`)?.focus();
+                    }
+                  }}
+                  onClick={() => dispatch({ type: "SET_VIEW", view: item.id })}
+                >
+                  <Icon name={item.icon} size={20} />
+                  {badge > 0 && (
+                    <span className={`gy-nav-badge ${mismatchCount > 0 && item.id === "conversations" ? "danger" : "info"}`}>
+                      {badge > 99 ? "99+" : String(badge)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
-      {/* Global Drag Overlay (native-file-drop paths only) */}
+          <div className="gy-nav-spacer" />
+
+          <button
+            type="button"
+            className="gy-nav-btn"
+            aria-label={nextTheme === "dark" ? "切换为深色外观" : "切换为浅色外观"}
+            title={nextTheme === "dark" ? "切换为深色外观" : "切换为浅色外观"}
+            onClick={() => dispatch({ type: "SET_THEME", theme: nextTheme })}
+          >
+            <Icon name={state.themePreference === "dark" ? "sun" : "moon"} size={20} />
+          </button>
+        </nav>
+
+        <main id="gy-main" className="gy-view-root" tabIndex={-1}>
+          <div
+            id={`gy-panel-${state.activeView}`}
+            className="gy-view-panel"
+            role="tabpanel"
+            aria-labelledby={`gy-tab-${state.activeView}`}
+          >
+            {state.activeView === "conversations" && (
+              <ConversationsView state={state} actions={actions} />
+            )}
+            {state.activeView === "fanout" && (
+              <FanoutQueueView state={state} actions={actions} />
+            )}
+            {state.activeView === "files" && (
+              <FilesView state={state} actions={actions} />
+            )}
+            {state.activeView === "portal" && (
+              <PhonePortalView state={state} actions={actions} />
+            )}
+            {state.activeView === "settings" && (
+              <SettingsView state={state} actions={actions} />
+            )}
+          </div>
+        </main>
+      </div>
+
       <div
         className={`gy-drop-overlay ${dragging ? "gy-drop-overlay-active" : ""}`}
         aria-hidden={!dragging}
       >
-        <Icon name="upload" size={32} />
-        <strong>松开以交由后端接收原生路径</strong>
-        <span className="gy-muted-text">
-          只读复制发送，大文件字节流绝不经过 JS/IPC 内存。
-        </span>
+        <Icon name="upload" size={24} />
+        <strong>松开以添加文件</strong>
+        <span className="gy-muted-text">当前在已配对或未配对会话内会直接发起或进入配对确认。</span>
       </div>
 
-      {/* Non-bypassable HTTP Compat AlertDialog (04 §1.5) */}
+      {state.myDeviceSheetOpen && (
+        <MyDeviceSheet
+          state={state}
+          actions={actions}
+          onClose={() => dispatch({ type: "SET_MY_DEVICE_SHEET", open: false })}
+        />
+      )}
+
       <HttpCompatAlertDialog
         open={state.httpCompatDialogOpen}
         httpsUrls={state.portal.urls}
@@ -673,29 +807,36 @@ function DesktopApp(): JSX.Element {
         onConfirmEnable={handleConfirmEnableHttpCompat}
       />
 
-      {/* SAS Pairing Dialog */}
       {state.pairingModal !== null && (
         <SasPairingDialog
           peerId={state.pairingModal.peerId}
           deviceName={getPeerDisplayName(state, state.pairingModal.peerId)}
           code={state.pairingModal.code}
+          pendingFilesCount={
+            state.pendingUnpairedSend?.peerId === state.pairingModal.peerId
+              ? state.pendingUnpairedSend.paths.length
+              : 0
+          }
+          onCopyFingerprint={(hex) => void copyText(hex, "已复制完整设备指纹")}
           onConfirm={(peerId) =>
-            void runCommand({ type: "confirm_pairing", peer_id: peerId }, "已确认配对校验码")
+            void runCommand({ type: "confirm_pairing", peer_id: peerId }, "已确认配对码")
           }
           onMismatch={(peerId) =>
             void runCommand(
               { type: "report_pairing_mismatch", peer_id: peerId },
-              "已报告不匹配并锁定设备",
+              "已报告不一致并暂停设备",
             )
           }
           onCancel={(peerId) => {
             dispatch({ type: "SET_PAIRING_MODAL", modal: null });
+            if (state.pendingUnpairedSend?.peerId === peerId) {
+              dispatch({ type: "SET_PENDING_UNPAIRED_SEND", pending: null });
+            }
             void runCommand({ type: "cancel_pairing", peer_id: peerId }, "已取消配对");
           }}
         />
       )}
 
-      {/* MismatchLocked -> Revoked Secondary Confirmation Dialog */}
       {state.mismatchRevokePeerId !== null && (() => {
         const mismatchPeer = state.peers[state.mismatchRevokePeerId];
         return (
@@ -710,14 +851,13 @@ function DesktopApp(): JSX.Element {
               dispatch({ type: "SET_MISMATCH_REVOKE_PEER", peerId: null });
               void runCommand(
                 { type: "revoke_trust", peer_id: peerId },
-                "已解除锁定并转为 Revoked（须重新核验配对）",
+                "已解除锁定并清除旧配对记录，请重新配对",
               );
             }}
           />
         );
       })()}
 
-      {/* Bounded Toast Queue */}
       <ToastStack
         items={state.toasts.items}
         suppressed={highRiskAlertDialogOpen}

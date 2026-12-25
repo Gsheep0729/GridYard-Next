@@ -27,16 +27,16 @@ import {
   switchToastView,
 } from "../shared/toast_queue.js";
 import type { ToastQueueState } from "../shared/toast_queue.js";
+import { canSelectFanoutPeer } from "../shared/trust_state_view.js";
 import type { TrustBackendState } from "../shared/trust_state_view.js";
 
 import { DISCONNECTED_PORTAL_SNAPSHOT, PREVIEW_HOST_ENV } from "./bridge.js";
 
 export type DesktopViewId =
-  | "peers"
-  | "transfers"
-  | "chat"
+  | "conversations"
+  | "fanout"
+  | "files"
   | "portal"
-  | "backup"
   | "settings";
 
 export const MAX_FANOUT_RECIPIENTS = 10;
@@ -118,6 +118,48 @@ export interface ChatMessageEntry {
   readonly status: "sending" | "sent" | "delivered" | "duplicate" | "failed" | "received";
   readonly errorCode: string | null;
   readonly correlationId?: string | null;
+  readonly statusNote?: string | null;
+}
+
+export interface SystemTimelineEvent {
+  readonly id: string;
+  readonly peerId: string;
+  readonly timestampMs: number;
+  readonly text: string;
+  readonly tone: "neutral" | "warning" | "danger";
+}
+
+export interface SessionSavedFileRecord {
+  readonly id: string;
+  readonly fileName: string;
+  readonly finalPath: string;
+  readonly sizeBytes: string;
+  readonly sourceKind: "peer" | "portal";
+  readonly sourcePeerId: string | null;
+  readonly sourceName: string;
+  readonly savedAtMs: number;
+  readonly isDirectory: boolean;
+}
+
+export interface InquiryPreviewState {
+  readonly peerId: string;
+  readonly deviceName: string;
+  readonly addresses: readonly string[];
+  readonly tcpPort: number;
+  readonly source: "inquiry" | "card";
+}
+
+export interface PendingUnpairedSend {
+  readonly peerId: string;
+  readonly paths: readonly string[];
+}
+
+export interface OfflineSendProbeState {
+  readonly kind: "chat" | "files";
+  readonly body?: string;
+  readonly paths?: readonly string[];
+  readonly startedAtMs: number;
+  readonly timedOut: boolean;
 }
 
 export interface RelayInviteNotice {
@@ -197,13 +239,22 @@ export interface DesktopState {
   readonly discoveryPortIsDefault: boolean | null;
   readonly knownPeersTruncated: boolean;
   readonly lastInquiryFailure: { readonly address: string; readonly reason: InquiryFailReason } | null;
+  readonly conversationsTab: "known" | "nearby";
+  readonly inspectorOpen: boolean;
+  readonly myDeviceSheetOpen: boolean;
+  readonly lastRescanAtMs: number | null;
+  readonly pendingUnpairedSend: PendingUnpairedSend | null;
+  readonly offlineSendProbeByPeer: Readonly<Record<string, OfflineSendProbeState>>;
+  readonly inquiryPreview: InquiryPreviewState | null;
+  readonly systemEventsByPeer: Readonly<Record<string, readonly SystemTimelineEvent[]>>;
+  readonly sessionSavedFiles: readonly SessionSavedFileRecord[];
   readonly nowMs: number;
 }
 
 export function createInitialDesktopState(isPreview: boolean): DesktopState {
   const nowMs = Date.now();
   return {
-    activeView: "peers",
+    activeView: "conversations",
     hostEnv: PREVIEW_HOST_ENV,
     isPreview,
     materialMode: "solid",
@@ -241,12 +292,21 @@ export function createInitialDesktopState(isPreview: boolean): DesktopState {
     shutdownMetrics: null,
     lastError: null,
     persistentError: null,
-    toasts: createToastQueue("peers"),
+    toasts: createToastQueue("conversations"),
     unreadChatCount: 0,
     discoveryListening: null,
     discoveryPortIsDefault: null,
     knownPeersTruncated: false,
     lastInquiryFailure: null,
+    conversationsTab: "known",
+    inspectorOpen: false,
+    myDeviceSheetOpen: false,
+    lastRescanAtMs: null,
+    pendingUnpairedSend: null,
+    offlineSendProbeByPeer: {},
+    inquiryPreview: null,
+    systemEventsByPeer: {},
+    sessionSavedFiles: [],
     nowMs,
   };
 }
@@ -285,6 +345,23 @@ export type DesktopAction =
   | { readonly type: "PUSH_TOAST"; readonly id: string; readonly message: string; readonly tone?: "info" | "success" | "warning" | "danger" }
   | { readonly type: "DISMISS_TOAST"; readonly id: string }
   | { readonly type: "TICK_CLOCK"; readonly nowMs: number }
+  | { readonly type: "SET_CONVERSATIONS_TAB"; readonly tab: "known" | "nearby" }
+  | { readonly type: "SET_INSPECTOR_OPEN"; readonly open: boolean }
+  | { readonly type: "SET_MY_DEVICE_SHEET"; readonly open: boolean }
+  | { readonly type: "MARK_RESCAN_TRIGGERED"; readonly atMs: number }
+  | { readonly type: "SET_INQUIRY_PREVIEW"; readonly preview: InquiryPreviewState | null }
+  | { readonly type: "SET_PENDING_UNPAIRED_SEND"; readonly pending: PendingUnpairedSend | null }
+  | {
+      readonly type: "START_OFFLINE_SEND_PROBE";
+      readonly peerId: string;
+      readonly kind: "chat" | "files";
+      readonly body?: string;
+      readonly paths?: readonly string[];
+    }
+  | { readonly type: "MARK_OFFLINE_SEND_FAILED"; readonly peerId: string; readonly statusNote?: string }
+  | { readonly type: "CLEAR_OFFLINE_SEND_PROBE"; readonly peerId: string }
+  | { readonly type: "ADD_LOCAL_CHAT_FAILED"; readonly peerId: string; readonly body: string; readonly statusNote: string }
+  | { readonly type: "REMOVE_SESSION_SAVED_FILE"; readonly id: string }
   | { readonly type: "CORE_EVENT"; readonly event: CoreEvent };
 
 export function connTierEnumToNumber(
@@ -315,9 +392,9 @@ export function peerToDtoTarget(peer: PeerEntry): DtoTarget {
 export function formatErrorCopy(code: string): string {
   const entry = resolveErrorCatalogEntry(code);
   if (entry !== undefined) {
-    return `${entry.zhMessage}（${code}）`;
+    return entry.zhMessage;
   }
-  return `操作未完成，错误码：${code}`;
+  return "操作未完成，请稍后重试或复制排查信息。";
 }
 
 export function parseMsString(value: string | null | undefined): number | null {
@@ -337,7 +414,59 @@ export function getPeerDisplayName(state: DesktopState, peerId: string | null): 
     return "未知设备";
   }
   const found = state.peers[peerId];
-  return found !== undefined ? found.deviceName : `${peerId.slice(0, 8)}…${peerId.slice(-6)}`;
+  if (found === undefined) {
+    return "未命名设备";
+  }
+  const alias = found.alias?.trim() ?? "";
+  if (alias.length > 0) {
+    return alias;
+  }
+  return found.deviceName.trim().length > 0 ? found.deviceName : "未命名设备";
+}
+
+export function getPeerDisplayLabel(
+  peer: PeerEntry,
+  allPeers: Readonly<Record<string, PeerEntry>>,
+): string {
+  const alias = peer.alias?.trim() ?? "";
+  const baseName = alias.length > 0 ? alias : peer.deviceName.trim() || "未命名设备";
+  const hasDuplicate = Object.values(allPeers).some((other) => {
+    if (other.peerId === peer.peerId) {
+      return false;
+    }
+    const otherAlias = other.alias?.trim() ?? "";
+    const otherName = otherAlias.length > 0 ? otherAlias : other.deviceName.trim() || "未命名设备";
+    return otherName === baseName;
+  });
+  if (hasDuplicate && peer.addresses.length > 0 && peer.addresses[0] !== undefined) {
+    return `${baseName}（${peer.addresses[0]}）`;
+  }
+  return baseName;
+}
+
+function appendSystemEvent(
+  map: Readonly<Record<string, readonly SystemTimelineEvent[]>>,
+  peerId: string,
+  event: SystemTimelineEvent,
+): Readonly<Record<string, readonly SystemTimelineEvent[]>> {
+  const existing = map[peerId] ?? [];
+  if (existing.some((item) => item.id === event.id)) {
+    return map;
+  }
+  return {
+    ...map,
+    [peerId]: [...existing, event],
+  };
+}
+
+function joinReceivePath(baseDir: string | null, fileName: string): string {
+  if (baseDir === null || baseDir.trim().length === 0) {
+    return fileName;
+  }
+  const trimmed = baseDir.trim();
+  const sep = trimmed.includes("\\") ? "\\" : "/";
+  const normalized = trimmed.endsWith("/") || trimmed.endsWith("\\") ? trimmed.slice(0, -1) : trimmed;
+  return `${normalized}${sep}${fileName}`;
 }
 
 function assertNever(x: never): never {
@@ -468,7 +597,7 @@ function countPendingOutgoingMessages(
 function makeDefaultPeer(peerId: string, nowMs: number): PeerEntry {
   return {
     peerId,
-    deviceName: `设备 ${peerId.slice(0, 6)}`,
+    deviceName: "未命名设备",
     addresses: [],
     tcpPort: 0,
     trustState: "Untrusted",
@@ -521,10 +650,22 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           discoverySource: event.source ?? base.discoverySource ?? null,
         };
       });
+      const isInquiryCandidate =
+        event.source === "inquiry" || state.inquiryPreview?.peerId === event.peer_id;
+      const nextPreview: InquiryPreviewState | null =
+        isInquiryCandidate && (state.peers[event.peer_id]?.trustState ?? "Untrusted") !== "Trusted"
+          ? {
+              peerId: event.peer_id,
+              deviceName: event.device_name || "未命名设备",
+              addresses: [event.address],
+              tcpPort: event.tcp_port,
+              source: state.inquiryPreview?.peerId === event.peer_id ? state.inquiryPreview.source : "inquiry",
+            }
+          : state.inquiryPreview;
       return {
         ...state,
         ...updated,
-        selectedPeerForChat: state.selectedPeerForChat ?? event.peer_id,
+        inquiryPreview: nextPreview,
       };
     }
 
@@ -544,16 +685,35 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       const shouldClosePairing =
         event.visual_state !== "Pending" && state.pairingModal?.peerId === event.peer_id;
       const shouldToastDanger = event.visual_state === "MismatchLocked";
+      let nextSystemEvents = state.systemEventsByPeer;
+      if (event.visual_state === "Revoked") {
+        nextSystemEvents = appendSystemEvent(nextSystemEvents, event.peer_id, {
+          id: `sys-revoked-${event.peer_id}-${nowMs}`,
+          peerId: event.peer_id,
+          timestampMs: nowMs,
+          text: "已解除配对",
+          tone: "warning",
+        });
+      } else if (event.visual_state === "MismatchLocked") {
+        nextSystemEvents = appendSystemEvent(nextSystemEvents, event.peer_id, {
+          id: `sys-mismatch-${event.peer_id}-${nowMs}`,
+          peerId: event.peer_id,
+          timestampMs: nowMs,
+          text: "身份不一致，已暂停互传",
+          tone: "danger",
+        });
+      }
       return {
         ...state,
         ...updated,
+        systemEventsByPeer: nextSystemEvents,
         pairingModal: shouldClosePairing ? null : state.pairingModal,
         toasts: shouldToastDanger
           ? pushToast(
               state.toasts,
               {
                 id: `mismatch-${event.peer_id}`,
-                message: "对方指纹与已钉扎记录不符，已进入锁定状态",
+                message: "对方身份与上次配对不一致，已暂停互传",
                 tone: "danger",
               },
               nowMs,
@@ -584,9 +744,17 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
             timestampMs: nowMs,
           }
         : null;
+      const nextSystemEvents = appendSystemEvent(state.systemEventsByPeer, event.peer_id, {
+        id: `sys-mismatch-det-${event.peer_id}-${event.received_fingerprint.slice(0, 8)}`,
+        peerId: event.peer_id,
+        timestampMs: nowMs,
+        text: "对方身份与上次配对不一致，已断开并暂停互传",
+        tone: "danger",
+      });
       return {
         ...state,
         ...updated,
+        systemEventsByPeer: nextSystemEvents,
         pairingModal: shouldClosePairing ? null : state.pairingModal,
         trustStoreState: event.persist_failed ? "corrupt_or_unreadable" : state.trustStoreState,
         lastError: persistNotice ?? state.lastError,
@@ -596,8 +764,8 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           {
             id: `mismatch-${event.peer_id}`,
             message: event.persist_failed
-              ? "对方指纹与已钉扎记录不符，且锁定持久化失败（TrustMismatchPersistFailed）"
-              : "对方指纹与已钉扎记录不符，已进入锁定状态",
+              ? "对方身份不一致，且锁定记录未能保存，请先检查本地存储"
+              : "对方身份与上次配对不一致，已暂停互传",
             tone: "danger",
           },
           nowMs,
@@ -615,12 +783,30 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         return {
           ...base,
           tier: nextTier,
+          presence: event.connected ? "online" : base.presence,
           lastSeenMs: nowMs,
         };
       });
+      let nextProbes = state.offlineSendProbeByPeer;
+      if (event.connected && Object.hasOwn(nextProbes, event.peer_id)) {
+        const { [event.peer_id]: _cleared, ...rest } = nextProbes;
+        nextProbes = rest;
+      }
+      const nextSystemEvents =
+        event.connected && (nextTier === 2 || nextTier === 3)
+          ? appendSystemEvent(state.systemEventsByPeer, event.peer_id, {
+              id: `sys-relay-${event.peer_id}-${nextTier}`,
+              peerId: event.peer_id,
+              timestampMs: nowMs,
+              text: "当前经中继连接，仅支持传文件",
+              tone: "warning",
+            })
+          : state.systemEventsByPeer;
       return {
         ...state,
         ...updated,
+        offlineSendProbeByPeer: nextProbes,
+        systemEventsByPeer: nextSystemEvents,
       };
     }
 
@@ -652,14 +838,25 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           mismatchPersistFailed: false,
         };
       });
+      const nextSystemEvents = appendSystemEvent(state.systemEventsByPeer, event.peer_id, {
+        id: `sys-paired-${event.peer_id}`,
+        peerId: event.peer_id,
+        timestampMs: nowMs,
+        text: "已配对，可以开始互传文件",
+        tone: "neutral",
+      });
       return {
         ...state,
         ...updated,
+        selectedPeerForChat: state.selectedPeerForChat ?? event.peer_id,
+        inquiryPreview:
+          state.inquiryPreview?.peerId === event.peer_id ? null : state.inquiryPreview,
+        systemEventsByPeer: nextSystemEvents,
         pairingModal:
           state.pairingModal?.peerId === event.peer_id ? null : state.pairingModal,
         toasts: pushToast(
           state.toasts,
-          { id: `pair-ok-${event.peer_id}`, message: "配对完成，设备已设为已信任", tone: "success" },
+          { id: `pair-ok-${event.peer_id}`, message: "配对完成，可以开始互传文件", tone: "success" },
           nowMs,
         ),
       };
@@ -865,8 +1062,34 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       );
       const savedTotal = nextFiles.filter((f) => f.savedFinalName !== null).length;
       const incompleteTotal = Math.max(0, existing.totalFiles - savedTotal);
+      let nextSavedFiles = state.sessionSavedFiles;
+      if (existing.direction === "recv" || existing.direction === "web_recv") {
+        const fileId = `${event.session_id}:${event.file_index}`;
+        if (!nextSavedFiles.some((f) => f.id === fileId)) {
+          const matchedFile = existing.files.find((f) => f.index === event.file_index);
+          const dirBase = state.receiveDirOverride ?? state.hostEnv.receive_dir;
+          nextSavedFiles = [
+            {
+              id: fileId,
+              fileName: event.final_name,
+              finalPath: joinReceivePath(dirBase, event.final_name),
+              sizeBytes: matchedFile?.size ?? "0",
+              sourceKind: existing.direction === "web_recv" ? "portal" : "peer",
+              sourcePeerId: existing.peerId,
+              sourceName:
+                existing.direction === "web_recv"
+                  ? "手机传文件"
+                  : getPeerDisplayName(state, existing.peerId),
+              savedAtMs: nowMs,
+              isDirectory: existing.isDirectory,
+            },
+            ...nextSavedFiles,
+          ];
+        }
+      }
       return {
         ...state,
+        sessionSavedFiles: nextSavedFiles,
         transfers: {
           ...state.transfers,
           [event.session_id]: {
@@ -977,7 +1200,7 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         errorCode: null,
       };
       const isViewingThisPeer =
-        state.activeView === "chat" && state.selectedPeerForChat === event.peer_id;
+        state.activeView === "conversations" && state.selectedPeerForChat === event.peer_id;
       return {
         ...state,
         chatMessagesByPeer: {
@@ -1126,7 +1349,7 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           state.toasts,
           {
             id: `diag-${event.report.sampledAtUtc}`,
-            message: `已完成 R3 诊断（路径 ${tierMeta.shortCode}，事实与未知已分离）`,
+            message: `已完成连接排查（${tierMeta.label}，事实与未知已分列）`,
             tone: "info",
           },
           nowMs,
@@ -1218,20 +1441,40 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         ),
       };
 
-    case "web_portal_upload_completed":
+    case "web_portal_upload_completed": {
+      const fileId = `portal:${event.sha256_hex}:${event.file_name}`;
+      const dirBase = state.receiveDirOverride ?? state.hostEnv.receive_dir;
+      const nextSavedFiles = state.sessionSavedFiles.some((f) => f.id === fileId)
+        ? state.sessionSavedFiles
+        : [
+            {
+              id: fileId,
+              fileName: event.file_name,
+              finalPath: joinReceivePath(dirBase, event.file_name),
+              sizeBytes: event.bytes,
+              sourceKind: "portal" as const,
+              sourcePeerId: null,
+              sourceName: "手机传文件",
+              savedAtMs: nowMs,
+              isDirectory: false,
+            },
+            ...state.sessionSavedFiles,
+          ];
       return {
         ...state,
-        portalLastUploadNotice: `已完成接收 ${event.file_name}（SHA-256 已校验）`,
+        sessionSavedFiles: nextSavedFiles,
+        portalLastUploadNotice: `已完成接收 ${event.file_name}`,
         toasts: pushToast(
           state.toasts,
           {
             id: `portal-up-${event.sha256_hex.slice(0, 8)}`,
-            message: `Web 门户已保存文件：${event.file_name}`,
+            message: `手机传文件已保存：${event.file_name}`,
             tone: "success",
           },
           nowMs,
         ),
       };
+    }
 
     case "web_portal_upload_aborted":
       return {
@@ -1394,7 +1637,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         ...state,
         activeView: action.view,
         toasts: switchToastView(state.toasts, action.view),
-        unreadChatCount: action.view === "chat" ? 0 : state.unreadChatCount,
+        unreadChatCount: action.view === "conversations" ? 0 : state.unreadChatCount,
       };
     }
 
@@ -1447,7 +1690,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
       return {
         ...state,
         selectedPeerForChat: action.peerId,
-        unreadChatCount: state.activeView === "chat" ? 0 : state.unreadChatCount,
+        unreadChatCount: state.activeView === "conversations" ? 0 : state.unreadChatCount,
       };
 
     case "SET_CHAT_DRAFT":
@@ -1507,6 +1750,13 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
           fanoutSelectedPeerIds: state.fanoutSelectedPeerIds.filter((id) => id !== action.peerId),
         };
       }
+      const targetPeer = state.peers[action.peerId];
+      if (
+        targetPeer === undefined ||
+        !canSelectFanoutPeer(targetPeer.trustState, state.trustStoreState === "healthy")
+      ) {
+        return state;
+      }
       if (state.fanoutSelectedPeerIds.length >= MAX_FANOUT_RECIPIENTS) {
         return {
           ...state,
@@ -1530,7 +1780,15 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
     case "SELECT_FIRST_TEN_FANOUT":
       return {
         ...state,
-        fanoutSelectedPeerIds: state.peerOrder.slice(0, MAX_FANOUT_RECIPIENTS),
+        fanoutSelectedPeerIds: state.peerOrder
+          .filter((id) => {
+            const p = state.peers[id];
+            return (
+              p !== undefined &&
+              canSelectFanoutPeer(p.trustState, state.trustStoreState === "healthy")
+            );
+          })
+          .slice(0, MAX_FANOUT_RECIPIENTS),
       };
 
     case "CLEAR_FANOUT":
@@ -1643,6 +1901,143 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         ...state,
         nowMs: action.nowMs,
         toasts: pruneExpiredToasts(state.toasts, action.nowMs),
+      };
+
+    case "SET_CONVERSATIONS_TAB":
+      return { ...state, conversationsTab: action.tab };
+
+    case "SET_INSPECTOR_OPEN":
+      return { ...state, inspectorOpen: action.open };
+
+    case "SET_MY_DEVICE_SHEET":
+      return { ...state, myDeviceSheetOpen: action.open };
+
+    case "MARK_RESCAN_TRIGGERED":
+      return { ...state, lastRescanAtMs: action.atMs };
+
+    case "SET_INQUIRY_PREVIEW":
+      return { ...state, inquiryPreview: action.preview };
+
+    case "SET_PENDING_UNPAIRED_SEND":
+      return { ...state, pendingUnpairedSend: action.pending };
+
+    case "START_OFFLINE_SEND_PROBE":
+      return {
+        ...state,
+        offlineSendProbeByPeer: {
+          ...state.offlineSendProbeByPeer,
+          [action.peerId]: {
+            kind: action.kind,
+            body: action.body,
+            paths: action.paths,
+            startedAtMs: state.nowMs,
+            timedOut: false,
+          },
+        },
+      };
+
+    case "MARK_OFFLINE_SEND_FAILED": {
+      const probe = state.offlineSendProbeByPeer[action.peerId];
+      if (probe === undefined) {
+        return state;
+      }
+      const nextNote = action.statusNote ?? "未发送（对方不在线）";
+      let nextChatByPeer = state.chatMessagesByPeer;
+      let nextDrafts = state.chatDraftsByPeer;
+      let nextLastPending = state.lastPendingChatMsgByPeer;
+      if (probe.kind === "chat") {
+        const list = state.chatMessagesByPeer[action.peerId] ?? [];
+        let targetIdx = -1;
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          const item = list[i];
+          if (
+            item !== undefined &&
+            item.direction === "out" &&
+            item.status === "sending" &&
+            (probe.body === undefined || item.body === probe.body)
+          ) {
+            targetIdx = i;
+            break;
+          }
+        }
+        if (targetIdx >= 0) {
+          const target = list[targetIdx];
+          if (target !== undefined) {
+            const updatedList = list.map((m, i) =>
+              i === targetIdx ? { ...m, status: "failed" as const, statusNote: nextNote } : m,
+            );
+            nextChatByPeer = { ...nextChatByPeer, [action.peerId]: updatedList };
+            nextLastPending = updateLastPendingAfterConsume(
+              nextLastPending,
+              action.peerId,
+              target.msgId,
+              updatedList,
+            );
+          }
+        }
+        const curDraft = state.chatDraftsByPeer[action.peerId] ?? "";
+        if (curDraft.length === 0 && probe.body !== undefined) {
+          nextDrafts = { ...nextDrafts, [action.peerId]: probe.body };
+        }
+      }
+      return {
+        ...state,
+        chatMessagesByPeer: nextChatByPeer,
+        chatDraftsByPeer: nextDrafts,
+        lastPendingChatMsgByPeer: nextLastPending,
+        offlineSendProbeByPeer: {
+          ...state.offlineSendProbeByPeer,
+          [action.peerId]: { ...probe, timedOut: true },
+        },
+        toasts: pushToast(
+          state.toasts,
+          { id: `offline-fail-${action.peerId}`, message: nextNote, tone: "warning" },
+          state.nowMs,
+        ),
+      };
+    }
+
+    case "CLEAR_OFFLINE_SEND_PROBE": {
+      if (!Object.hasOwn(state.offlineSendProbeByPeer, action.peerId)) {
+        return state;
+      }
+      const { [action.peerId]: _removed, ...rest } = state.offlineSendProbeByPeer;
+      return { ...state, offlineSendProbeByPeer: rest };
+    }
+
+    case "ADD_LOCAL_CHAT_FAILED": {
+      nextLocalChatSeq += 1;
+      const msgId = `local-fail-${state.nowMs}-${nextLocalChatSeq}`;
+      const existing = state.chatMessagesByPeer[action.peerId] ?? [];
+      const entry: ChatMessageEntry = {
+        msgId,
+        peerId: action.peerId,
+        direction: "out",
+        body: action.body,
+        utcMs: String(state.nowMs),
+        tier: state.peers[action.peerId]?.tier ?? null,
+        status: "failed",
+        errorCode: null,
+        statusNote: action.statusNote,
+      };
+      return {
+        ...state,
+        chatMessagesByPeer: {
+          ...state.chatMessagesByPeer,
+          [action.peerId]: [...existing, entry],
+        },
+      };
+    }
+
+    case "REMOVE_SESSION_SAVED_FILE":
+      return {
+        ...state,
+        sessionSavedFiles: state.sessionSavedFiles.filter((f) => f.id !== action.id),
+        toasts: pushToast(
+          state.toasts,
+          { id: "remove-file-rec", message: "已移除列表记录（不删除磁盘文件）", tone: "info" },
+          state.nowMs,
+        ),
       };
 
     case "CORE_EVENT":

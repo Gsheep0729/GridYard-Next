@@ -24,7 +24,7 @@ export interface TrustStatePresentation {
 const TRUST_PRESENTATIONS: Readonly<Record<TrustBackendState, TrustStatePresentation>> = {
   Untrusted: {
     state: "Untrusted",
-    badgeLabel: "未信任",
+    badgeLabel: "未配对",
     tone: "neutral",
     requiresOutOfBandConfirm: true,
     canDirectTrust: false,
@@ -35,7 +35,7 @@ const TRUST_PRESENTATIONS: Readonly<Record<TrustBackendState, TrustStatePresenta
   },
   Pending: {
     state: "Pending",
-    badgeLabel: "待确认 · 核对指纹",
+    badgeLabel: "配对中",
     tone: "info",
     requiresOutOfBandConfirm: true,
     canDirectTrust: false,
@@ -46,8 +46,8 @@ const TRUST_PRESENTATIONS: Readonly<Record<TrustBackendState, TrustStatePresenta
   },
   Trusted: {
     state: "Trusted",
-    badgeLabel: "已信任",
-    tone: "success",
+    badgeLabel: "已配对",
+    tone: "neutral",
     requiresOutOfBandConfirm: false,
     canDirectTrust: false,
     canSendFiles: true,
@@ -57,7 +57,7 @@ const TRUST_PRESENTATIONS: Readonly<Record<TrustBackendState, TrustStatePresenta
   },
   Revoked: {
     state: "Revoked",
-    badgeLabel: "已吊销",
+    badgeLabel: "已解除配对",
     tone: "warning",
     requiresOutOfBandConfirm: true,
     canDirectTrust: false,
@@ -68,7 +68,7 @@ const TRUST_PRESENTATIONS: Readonly<Record<TrustBackendState, TrustStatePresenta
   },
   MismatchLocked: {
     state: "MismatchLocked",
-    badgeLabel: "指纹错配 · 已锁定",
+    badgeLabel: "身份不一致，已暂停",
     tone: "danger",
     requiresOutOfBandConfirm: true,
     canDirectTrust: false,
@@ -79,7 +79,7 @@ const TRUST_PRESENTATIONS: Readonly<Record<TrustBackendState, TrustStatePresenta
   },
   StoreCorruptOrUnreadable: {
     state: "StoreCorruptOrUnreadable",
-    badgeLabel: "信任库损坏 · 已锁定",
+    badgeLabel: "配对记录读不出来",
     tone: "danger",
     requiresOutOfBandConfirm: true,
     canDirectTrust: false,
@@ -103,19 +103,19 @@ export function canTransitionToTrusted(
       return {
         allowed: false,
         nextState: "MismatchLocked",
-        reason: "指纹错配锁定态严禁直通 Trusted，须先经带外核验解除并吊销（Revoked）后重新配对。",
+        reason: "身份不一致已暂停，不可直接恢复已配对状态，须先解除锁定并重新配对。",
       };
     case "Revoked":
       return {
         allowed: false,
         nextState: "Revoked",
-        reason: "已吊销态严禁直通 Trusted，须先进入 Pending 并重新核验完整 64 位指纹。",
+        reason: "已解除配对状态不可直接恢复，须重新发起配对并核对设备指纹。",
       };
     case "StoreCorruptOrUnreadable":
       return {
         allowed: false,
         nextState: "StoreCorruptOrUnreadable",
-        reason: "信任库损坏或不可读，fail-closed 禁止写入信任记录，须先修复存储。",
+        reason: "配对记录读不出来，已暂停写入新记录，请先备份并重建配对记录。",
       };
     case "Untrusted":
     case "Pending":
@@ -123,19 +123,19 @@ export function canTransitionToTrusted(
         return {
           allowed: true,
           nextState: "Trusted",
-          reason: "已完成完整 64 位指纹带外核验并显式确认，允许转入 Trusted。",
+          reason: "已完成配对码与设备指纹核对并显式确认，允许设为已配对。",
         };
       }
       return {
         allowed: false,
         nextState: current,
-        reason: "须先完成完整 64 位指纹带外核验并显式勾选确认。",
+        reason: "请先完成配对码与设备指纹核对并勾选确认。",
       };
     case "Trusted":
       return {
         allowed: true,
         nextState: "Trusted",
-        reason: "当前已处于 Trusted 态（仍禁止免确认自动接收）。",
+        reason: "当前已配对（仍须逐次确认接收文件）。",
       };
   }
 }

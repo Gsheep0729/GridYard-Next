@@ -95,9 +95,9 @@
 - [x] Toast 压在模态框之上（已修复：`tokens.json`/`tokens.css` `--gy-z-toast: 250 < --gy-z-modal: 300`，且 `alertdialog` 打开时 `ToastStack` 只排队不渲染；G7 守卫）。
 - [x] 指纹差异组追加 `" [≠]"` 破坏 4×4 等宽对齐（已修复：`components.tsx` `FingerprintGrid`/`MismatchRevokeDialog` 仅留 4 位 hex，差异经 class 与 `aria-label` 表达；G9 守卫）。
 - [x] 群发复选框不检查配对/锁定态（已修复：`views.tsx` 接入 `canSelectFanoutPeer` 并显示禁用文字原因与跳转按钮；G11 守卫）。
-- [ ] 顶栏常驻默认态胶囊与 ` · ` 拼词（`main.tsx:445,455`）。
-- [ ] 错误横幅与表单直接渲染内部枚举/字段/决策号（`views.tsx`、`main.tsx:529`）。
-- [ ] `gy-card` 内再套 `gy-card-muted` 卡片套娃（`views.tsx:1811,1887`）。
-- [ ] 缓存显示离线就锁死发送按钮（须按需直连探测 2～3s 后再报失败）。
-- [ ] 把虚拟网卡 IP（Docker/WSL/VMware/TUN/Tailscale）排在推荐物理 IP 前面。
-- [ ] 从零手写 QR Reed-Solomon 纠错算法，或为明文 HTTP 兼容档生成二维码。
+- [x] 顶栏常驻默认态胶囊与 ` · ` 拼词（已修复：`main.tsx` 淘汰旧顶栏默认态胶囊，改左侧 56px 5 入口导航轨；桌面端/shared G2=0）。
+- [x] 错误横幅与表单直接渲染内部枚举/字段/决策号（已修复：清理 `main.tsx`/`components.tsx`/`views/*`/`shared/{error_catalog,trust_state_view,conn_tier_badge}.ts`，桌面端/shared G1=0）。
+- [x] `gy-card` 内再套 `gy-card-muted` 卡片套娃（已修复：5 视图与检查器全改 `.gy-flat-panel` + `1px` 分割线与背景明度差，零套娃卡片）。
+- [x] 缓存显示离线就锁死发送按钮（已修复：`ConversationTimelinePane.tsx` + `main.tsx` 保持发送按钮可点，点发按需触发探测、2.5s 未连上诚实标「未发送（对方不在线）」并保留草稿）。
+- [x] 把虚拟网卡 IP（Docker/WSL/VMware/TUN/Tailscale）排在推荐物理 IP 前面（已修复：`partitionLanCandidates` 与 `MyDeviceSheet` 置顶 `recommended` 物理 IP，虚拟/链路本地地址默认折叠）。
+- [x] 从零手写 QR Reed-Solomon 纠错算法，或为明文 HTTP 兼容档生成二维码（已修复：全端复用 vendored MIT `qrcodegen.ts` 与 `shared/qr.ts`；`PhonePortalView` 明文 HTTP 兼容档严禁生成二维码）。
