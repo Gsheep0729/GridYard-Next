@@ -1,18 +1,18 @@
 # GridYard-Next 仓库实时状态仪表盘（STATUS）
 
 - **最后更新**：2026-12-25
-- **当前阶段**：`执行单 #3（T-018 Wave 1 正式 DEC-024..027 登记、docs/specs/ v1.2、THIRD_PARTY_NOTICES.md v1.5、B10 qrcodegen.ts 与 B6 tauri-plugin-dialog 2.9.0 离线缓存前置）已完成待总控验收；随后准备派发执行单 #4`
-- **活跃单写入者**：`feat/t018-wave1-governance-specs-and-deps` 待总控验收合入（[Wave 1 一键审批包](design/dec-drafts/WAVE1-APPROVAL-PACK.md) 已签批落地，跨平台切机请读 [T-017 任务卡](tasks/active/T-017-cross-platform-bringup-and-ui-polish.md) 与 [多平台切机交接单](handoffs/2026-12-25-cross-platform-switch-handoff.md)）
+- **当前阶段**：`执行单 #3（T-018 Wave 1 正式 DEC-024..027 登记、docs/specs/ v1.2、THIRD_PARTY_NOTICES.md v1.5、B10 qrcodegen.ts 与 B6 tauri-plugin-dialog 2.9.0 离线缓存前置）已验收合入 main，且 AGENTS.md v1.7 D5-2 阅读钩子已启用；准备派发执行单 #4（T-019 Wave 1 后端 MVP 闭环）`
+- **活跃单写入者**：执行单 #4 待派发（`feat/t019-wave1-mvp-backend-and-contracts`；[Wave 1 一键审批包](design/dec-drafts/WAVE1-APPROVAL-PACK.md) 已落地，跨平台切机请读 [T-017 任务卡](tasks/active/T-017-cross-platform-bringup-and-ui-polish.md) 与 [多平台切机交接单](handoffs/2026-12-25-cross-platform-switch-handoff.md)）
 - **当前活跃任务卡**：[T-017-cross-platform-bringup-and-ui-polish.md](tasks/active/T-017-cross-platform-bringup-and-ui-polish.md)（轨道 A：Win/macOS 实机与 CI 收口；轨道 B 按决策 §6.0 收窄为无争议快修——F9/F10/F13/F11/G1，IA 重构与后端补齐待 Wave 1 获批后另签新卡）
 - **桌面宿主选择**：`Tauri 2`（`OPEN-02` 量化 Pivot 阈值已锁定；Linux 默认 `WEBKIT_DISABLE_DMABUF_RENDERER=1` + `solid` 材质；Linux+Win 先 GA，macOS 1.x 跟进）
 - **Web 门户决策**：`DEC-019`（默认 HTTPS + 持久化私钥 + 分级指纹 `16+16`/未核验诚实标注 + `256-bit` Token + `15m`/`12h` 上限；HTTP 兼容档限 `10 min` 禁沿用 PIN；iOS 优先引导未核验 HTTPS）
 
 ## 1. 当前有效授权与锁定边界
 
-1. **当前有效授权**：`T-016` 已合入 `main @ 6002382`，Phase 0 文档套件与签批后的 [Wave 1 一键审批包](design/dec-drafts/WAVE1-APPROVAL-PACK.md) 已入 `main @ 286095b`（含 `BackupDocument.peer_aliases` 随 Wave 1 同步启用）；**执行单 #2（`T-017` 轨道 B 零 DEC 纯前端底座：F9/F10/F13/F11/B8/G1–G14/`icons_data.ts`，`54/54` 全绿）已验收合入 `main`**；当前准备派发 **执行单 #3**（`T-018` Wave 1 正式 `DEC-024..027` 登记、`docs/specs/` v1.2、`THIRD_PARTY_NOTICES.md` v1.5、B10 `qrcodegen.ts` 与 B6 `tauri-plugin-dialog` 离线缓存前置）。
+1. **当前有效授权**：`T-016` 已合入 `main @ 6002382`，Phase 0 文档套件与签批后的 [Wave 1 一键审批包](design/dec-drafts/WAVE1-APPROVAL-PACK.md) 已入 `main @ 286095b`，执行单 #2（`T-017` 轨道 B `54/54` 全绿）已合入 `main @ ba8e0fd`；**执行单 #3（`T-018` Wave 1 治理升格 + B10/B6 前置，`59/59`、`cargo-deny licenses ok`）已验收合入 `main`，且 `AGENTS.md` v1.7 D5-2 阅读钩子已启用**；当前准备派发 **执行单 #4**（`T-019` Wave 1 后端 MVP 闭环：B1/B2/B3/B5/B6/B13 + 增量 DTO/Zod）。
 2. **全局进展摘要**：`P0-SETUP`（18/18）、`P0-B5`（10/10 原型）、11 个 Linux 微原型、**根核心 7 crate（`571/571` 去重、零警告、`cargo-deny licenses ok`）**、**`apps/web-ui` + 内嵌门户（`41/41`、3 GiB `+0.80 MiB`）**、**`apps/desktop-tauri`（`13/13`、零警告 `.deb` `6.98 MB`、`ldd 127/0`、含 7 图标/SBOM/Notice、`AT-SPI` 实窗通过）**、**`gridyard-server`（`4.42 MB`、220 MiB `+0.16 MiB` 零落盘）**、**三端 CI/Release 矩阵**与主流文档体系均就绪；剩余外部 GA 门禁为 `P0-A`、`P0-B1` 余项、`P0-B4` iOS、`P0-M2/B2` Win（`macOS` 归 `1.x`，`T3` 客户端接线与 `Phase 2` 待后续）。
 3. **里程碑交接索引**：[P0-SETUP Pass](handoffs/2026-12-13-phase0-setup-pass.md) · [P0-M2 Linux Pass/三端 Blocked](handoffs/2026-12-13-phase0-m2-linux-pass-three-platform-blocked.md) · [P0-M1 补登记](handoffs/2026-12-14-phase0-m3a-preflight-notrun-m1-receipt.md) · [P0-M3a/M3b Pass & B5/B1/B4 Blocked](handoffs/2026-12-14-phase0-m3a-m3b-b5-b1-b4-receipt.md) · [P0-B5/B1 准备与优化收口](handoffs/2026-12-15-phase0-b5-b1-receipt.md) · [P0-B4/B5 验收与优化收口](handoffs/2026-12-17-phase0-b4-b5-b1-receipt.md) · [跨平台与 P0-A 续跑验收](handoffs/2026-12-18-phase0-overnight-crossplatform-receipt.md) · [T-001](handoffs/T-001-handoff.md) · [T-002](handoffs/T-002-handoff.md) · [T-003](handoffs/T-003-handoff.md) · [T-004](handoffs/T-004-handoff.md) · [T-005](handoffs/T-005-handoff.md) · [T-006](handoffs/T-006-handoff.md) · [T-007](handoffs/T-007-handoff.md) · [T-008](handoffs/T-008-handoff.md) · [T-009（Wave 1 & 2a 归档）](handoffs/T-009-handoff.md) · **[Batch 2 终局签收单](handoffs/batch2-decision-sheet.md)** · [Phase 1 离线启动盘点](handoffs/phase1-kickoff-audit.md) · [现场实机速查卡](handoffs/operator-field-test-checklist.md) · [统一 UI/动效规范](design/README.md) · [UI 深化清单](design/04-ui-polish-backlog.md) · [Batch 2 预就绪简报](handoffs/batch2-pre-readiness-brief.md) · **[T-010（Phase 1-α 启动卡，已合入 main）](handoffs/T-010-handoff.md)** · **[T-011（Phase 1-α 收官卡，已验收合入 main）](handoffs/T-011-handoff.md)** · **[T-012（全栈 5 波次主干收官，已验收合入 main）](handoffs/T-012-handoff.md)** · **[T-013（Linux 端到端真闭环与抛光，已验收合入 main）](handoffs/T-013-handoff.md)** · **[T-014（全栈审计/压测/品牌图标/合规 `.deb`，已验收合入 main）](handoffs/T-014-handoff.md)** · **[T-015（`DEC-023`/一键打包/实窗 E2E/主流文档，已验收合入 main）](handoffs/T-015-handoff.md)** · **[T-016（跨平台打包/CI 矩阵/预修，已验收合入 main）](handoffs/T-016-handoff.md)** · **[多平台切机交接单（2026-12-25）](handoffs/2026-12-25-cross-platform-switch-handoff.md)** · **[UI 体验重构决策准备交接单（2026-12-25）](handoffs/2026-12-25-design-reform-decision-prep-handoff.md)** · [体验重塑决策（含附录 C）](design/GRIDYARD_NEXT_REFORM_DECISION.md) · [PRODUCT.md](design/PRODUCT.md) · [DESIGN.md](design/DESIGN.md) · [DESLOP_REVIEW.md](design/DESLOP_REVIEW.md) · **[终版原型](design/prototypes/prototype-final.html)** · **[Wave 1 一键审批包](design/dec-drafts/WAVE1-APPROVAL-PACK.md)** · **[T-017 轨道 B 纯前端底座（执行单 #2）](handoffs/T-017-webui-foundation-handoff.md)** · **[T-018 Wave 1 治理升格与前置准备（执行单 #3）](handoffs/T-018-wave1-governance-handoff.md)**。
-4. **治理与仓库卫生（`DEC-012` / `DEC-013` / `DEC-015` / `DEC-017`–`027`）**：`AGENTS.md` v1.6、[DECISION-REGISTER.md](decisions/DECISION-REGISTER.md) v2.3、[ADR-001](adr/ADR-001-architecture.md) v1.5、[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) v1.5 与任务卡体系已同步；Phase 1 以 CI 日志为主收据。
+4. **治理与仓库卫生（`DEC-012` / `DEC-013` / `DEC-015` / `DEC-017`–`027`）**：`AGENTS.md` v1.7、[DECISION-REGISTER.md](decisions/DECISION-REGISTER.md) v2.3、[ADR-001](adr/ADR-001-architecture.md) v1.5、[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) v1.5 与任务卡体系已同步；Phase 1 以 CI 日志为主收据。
 5. **待解锁 / 保护边界**：`docs/specs/`（`FROZEN v1.2, 2026-12-25`）、`crates/`（7 crate 含 `gridyard-server` MVP，零 GUI / 零 `MPL-2.0`）、`apps/{web-ui,desktop-tauri}/`（Linux 已落盘，桌面壳独立 workspace）、`tests/e2e-oracle/`（v1.4，仅独立验收代理维护）。
 
 ## 2. Phase 0 门禁进度看板
@@ -36,10 +36,10 @@
 
 | 文档 | 版本 | SHA-256（提交前核对值） |
 | :--- | :--- | :--- |
-| [AGENTS.md](../AGENTS.md) | v1.6 | `5b2df536d80afc2a81d93f675493219c0528d8498b4ec579e0f93d643d14bbd7` |
+| [AGENTS.md](../AGENTS.md) | v1.7 | `6edaa43529fe5d1b296e14b7a6f751788dff0d57bdd0131172e6802ab4d88e90` |
 | [docs/adr/ADR-001-architecture.md](adr/ADR-001-architecture.md) | v1.5 | `e43cf5336e2a34cb0a15b481df43eb23977726b123bbc402b66063bd3423f9cd` |
 
-> 其余 4 份基线（`phase0-verification-and-survey.md` v1.3、`B1-B6-closure-matrix.md` v1.2、`tests/e2e-oracle/README.md` v1.4、`THIRD_PARTY_NOTICES.md` v1.3）SHA-256 统一由 [P0-SETUP.py](phase0/workspace/checks/P0-SETUP.py) `BASELINES` 机器校验，本表不再重复镜像。
+> 其余 4 份基线（`phase0-verification-and-survey.md` v1.3、`B1-B6-closure-matrix.md` v1.2、`tests/e2e-oracle/README.md` v1.4、`THIRD_PARTY_NOTICES.md` v1.5）SHA-256 统一由 [P0-SETUP.py](phase0/workspace/checks/P0-SETUP.py) `BASELINES` 机器校验，本表不再重复镜像。
 
 ## 4. 会话交接与更新规则
 
