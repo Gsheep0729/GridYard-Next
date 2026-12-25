@@ -213,6 +213,44 @@ export async function pickDirectory(): Promise<string | null> {
   }
 }
 
+export async function sendPortalLifecycleCommand(running: boolean): Promise<void> {
+  const enabled = z.boolean().parse(running);
+  if (!isTauriRuntime()) {
+    throw new Error("PREVIEW_MODE_READ_ONLY");
+  }
+  await invokeTauri("core_command", {
+    command: { type: "web_portal", action: enabled ? "start" : "stop" },
+  });
+}
+
+export async function openReceiveDir(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  try {
+    await invokeTauri("open_receive_dir");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function revealSavedItem(finalPath: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  const parsed = safeAbsolutePathSchema.safeParse(finalPath);
+  if (!parsed.success) {
+    return false;
+  }
+  try {
+    await invokeTauri("reveal_saved_item", { path: parsed.data });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function subscribeEvents(
   onEvent: (ev: CoreEvent) => void,
   onInvalidPayload?: (reason: string) => void,

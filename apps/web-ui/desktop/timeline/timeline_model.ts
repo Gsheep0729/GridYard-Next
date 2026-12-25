@@ -2,6 +2,7 @@
 // Pure timeline merging, file categorization, time bucketing, and local GY1- card helpers.
 
 import { encodeCard } from "../../shared/connect_card.js";
+import { formatBytes } from "../../shared/format.js";
 import type { LanCandidate } from "../../shared/schemas.js";
 import type { DesktopIconName } from "../icons.js";
 import type {
@@ -202,4 +203,49 @@ export function formatTimeShort(timestampMs: number): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
   return `${hh}:${mm}`;
+}
+
+export function sanitizeHostDisplayName(raw: string): string {
+  return raw.replace(/\s*·\s*/g, " / ").replace(/\s{2,}/g, " ").trim();
+}
+
+export interface TransferRateInfo {
+  readonly percentText: string;
+  readonly speedText: string | null;
+  readonly etaText: string | null;
+}
+
+export function computeTransferRate(rec: TransferRecord, nowMs: number): TransferRateInfo {
+  const percent = Math.max(0, Math.min(100, Math.round(rec.progressRatio * 100)));
+  const done = BigInt(rec.bytesDoneTotal ?? "0");
+  const elapsedMs = nowMs - rec.transferStartedAtMs;
+  if (done <= 0n || elapsedMs < 300) {
+    return { percentText: `${percent}%`, speedText: null, etaText: null };
+  }
+  const bytesPerMs = Number(done) / elapsedMs;
+  const speedBps = BigInt(Math.max(1, Math.round(bytesPerMs * 1000)));
+  const total = BigInt(rec.totalBytes);
+  const remain = total > done ? total - done : 0n;
+  const etaSec = Math.ceil(Number(remain) / Math.max(1, bytesPerMs * 1000));
+  const etaText =
+    etaSec < 60
+      ? `预计还需 ${etaSec} 秒`
+      : `预计还需 ${Math.ceil(etaSec / 60)} 分钟`;
+  return {
+    percentText: `${percent}%`,
+    speedText: `${formatBytes(speedBps)}/s`,
+    etaText,
+  };
+}
+
+export function humanizeDiagnosticFact(outcome: string): string {
+  if (/握手|直连/.test(outcome)) return "连接正常（已打通）";
+  if (/UDP|响应/.test(outcome)) return "网络应答正常";
+  return outcome.replace(/NAT/g, "跨网段地址转换");
+}
+
+export function humanizeDiagnosticUnknown(item: string): string {
+  return item
+    .replace(/NAT/g, "不同网络之间的地址转换方式")
+    .replace(/未实测/g, "暂未测到结果");
 }

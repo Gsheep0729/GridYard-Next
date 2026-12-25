@@ -108,7 +108,7 @@ export function ConversationTimelinePane({
             disabled={isLocked || isCorrupt}
             onClick={() => void actions.pickFilesForPeer(peer)}
           >
-            <Icon name="paperclip" size={14} />
+            <Icon name="upload" size={14} />
             <span>发文件</span>
           </button>
           <button

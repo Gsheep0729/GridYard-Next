@@ -15,7 +15,11 @@ import type { DesktopState, PeerEntry } from "../state.js";
 import { ConversationTimelinePane } from "../timeline/ConversationTimelinePane.js";
 import { DeviceInspector } from "../timeline/DeviceInspector.js";
 import { InquiryPreviewCard } from "../timeline/InquiryPreviewCard.js";
-import { buildLocalConnectCard, partitionLanCandidates } from "../timeline/timeline_model.js";
+import {
+  buildLocalConnectCard,
+  partitionLanCandidates,
+  sanitizeHostDisplayName,
+} from "../timeline/timeline_model.js";
 import type { ViewActions } from "./types.js";
 
 const RESCAN_COOLDOWN_MS = 10_000;
@@ -133,7 +137,7 @@ export function ConversationsView({
         <input
           id={inputId}
           className="gy-input gy-input-grow"
-          placeholder="输入对方 IP 或粘贴 GY1- 名片"
+          placeholder="输入对方 IP 或粘贴连接名片"
           value={addrInput}
           onChange={(ev) => setAddrInput(ev.target.value)}
           onKeyDown={(ev: KeyboardEvent<HTMLInputElement>) => {
@@ -143,7 +147,7 @@ export function ConversationsView({
             }
           }}
         />
-        <button type="button" className="gy-btn gy-btn-sm" onClick={handleLookupInput}>
+        <button type="button" className="gy-btn" onClick={handleLookupInput}>
           询问
         </button>
       </div>
@@ -232,7 +236,7 @@ export function ConversationsView({
           onClick={() => actions.dispatch({ type: "SET_MY_DEVICE_SHEET", open: true })}
         >
           <div className="gy-me-row-info">
-            <div className="gy-me-row-name">{state.hostEnv.device_name}</div>
+            <div className="gy-me-row-name">{sanitizeHostDisplayName(state.hostEnv.device_name)}</div>
             <div className="gy-me-row-ip gy-mono gy-tabular">
               {parts.recommended?.address ?? "我的设备与名片"}
             </div>

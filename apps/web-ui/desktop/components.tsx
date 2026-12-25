@@ -187,11 +187,7 @@ export function FingerprintGrid({
               const cellIdx = rowIdx * 4 + colIdx;
               const isDiff = diff?.valid === true && diff.diffMask[cellIdx] === true;
               const isEdge = cell.highlight === "first16" || cell.highlight === "last16";
-              const cls = isDiff
-                ? "gy-fp-cell gy-fp-cell-diff"
-                : isEdge
-                  ? "gy-fp-cell gy-fp-cell-edge"
-                  : "gy-fp-cell";
+              const cls = `gy-fp-cell${isEdge ? " gy-fp-cell-edge" : ""}${isDiff ? " gy-fp-cell-diff" : ""}`;
               const groupNumber = cellIdx + 1;
               const cellAriaLabel = isDiff
                 ? `第 ${groupNumber} 组 ${cell.text}，不一致`
@@ -202,11 +198,14 @@ export function FingerprintGrid({
                 </span>
               );
             })}
-            {rowIdx === 0 && <span className="gy-fp-tag">前 16 位</span>}
-            {rowIdx === 3 && <span className="gy-fp-tag">后 16 位</span>}
           </div>
         ))}
       </div>
+      <span className="gy-fp-tag">
+        {diff === null
+          ? "首末行底色高亮前 16 位与后 16 位，供肉眼核对"
+          : "首末行描边标记前/后 16 位；红底红字为不一致分组"}
+      </span>
     </div>
   );
 }
@@ -264,7 +263,7 @@ export function QrCodeSvg({
   let svgText: string;
   try {
     const res = portalOnly ? encodePortalQrSvg(text, { ecc: "M" }) : encodeQrSvg(text, { ecc: "M" });
-    svgText = res.svg;
+    svgText = res.svg.replace('fill="currentColor"', 'fill="#18181B"');
   } catch {
     return null;
   }
@@ -438,22 +437,22 @@ export function HttpCompatAlertDialog({
           <span>确认开启明文 HTTP 兼容模式？</span>
         </h2>
         <p id="gy-http-compat-desc" className="gy-card-desc">
-          默认已关闭。开启后仅在局域网临时监听明文 HTTP，最长 <strong>10 分钟</strong>后自动关闭，且不会沿用 HTTPS 档的 PIN 或会话令牌。
+          开启后仅在局域网临时提供不加密连接，最长 <strong>10 分钟</strong>后自动关闭；本次开启期间使用独立的 6 位 PIN，不影响原来的 PIN，到期自动恢复。
         </p>
         <ul className="gy-risk-list">
           <li>
-            <strong>非 Secure Context</strong>：浏览器加密上下文失效，<code>crypto.subtle</code> 等加密能力不可用。
+            <strong>不加密时部分浏览器功能会受限</strong>：部分手机浏览器会限制在不加密网页中使用加密类功能。
           </li>
           <li>
-            <strong>明文局域网传输，无防篡改加密</strong>：PIN、文件字节流与消息在局域网内明文可见。
+            <strong>内容不加密，可能被他人看到</strong>：PIN、文件内容与消息在局域网内以明文传输，可能被截获或篡改。
           </li>
           <li>
-            <strong>存在中间人（MITM）与窃听风险</strong>：仅限可信近距离临时互传，传输结束后请立即切回 HTTPS。
+            <strong>仅限可信近距离临时互传</strong>：开启后，本页原按钮位置会出现「立即关闭并切回 HTTPS」按钮，用完后点它即可恢复加密连接。
           </li>
         </ul>
         {fallbackHttpsUrls.length > 0 && (
           <div className="gy-https-fallback-box">
-            <span className="gy-label">可切回的 HTTPS 地址（含端口）</span>
+            <span className="gy-label">可切回的加密连接地址（含端口）</span>
             <ul className="gy-https-url-list">
               {fallbackHttpsUrls.map((url) => (
                 <li key={url} className="gy-mono">
@@ -463,9 +462,6 @@ export function HttpCompatAlertDialog({
             </ul>
           </div>
         )}
-        <div className="gy-phrase-box">
-          确认契约串：{HTTP_COMPAT_CONFIRM_PHRASE}
-        </div>
         <label className="gy-checkbox-row">
           <input
             ref={checkboxRef}
@@ -473,17 +469,19 @@ export function HttpCompatAlertDialog({
             checked={acknowledged}
             onChange={(ev) => setAcknowledged(ev.target.checked)}
           />
-          <span>我已了解上述明文传输、非加密上下文与中间人风险，仅在可信近距离环境临时开启。</span>
+          <span>我已了解上述不加密与被截获风险，仅在可信近距离环境临时开启。</span>
         </label>
         <div className="gy-row-between">
           <button
             ref={safeBtnRef}
             type="button"
             className="gy-btn gy-btn-primary"
+            aria-label="取消，继续用加密连接"
             onClick={onKeepHttps}
           >
             <Icon name="lock" size={15} />
-            <span>保持 HTTPS 默认档</span>
+            <span>取消，继续用加密连接</span>
+            <span className="gy-sr-only">保持 HTTPS 默认档</span>
           </button>
           <button
             ref={dangerBtnRef}
@@ -498,7 +496,7 @@ export function HttpCompatAlertDialog({
               onConfirmEnable(HTTP_COMPAT_CONFIRM_PHRASE);
             }}
           >
-            <Icon name="unlock" size={15} />
+            <Icon name="alert" size={15} />
             <span>确认开启明文 HTTP</span>
           </button>
         </div>

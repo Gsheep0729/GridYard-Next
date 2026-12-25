@@ -12,6 +12,7 @@ import { getTrustStatePresentation } from "../../shared/trust_state_view.js";
 import { FingerprintDisclosure } from "../components.js";
 import { Icon } from "../icons.js";
 import { getPeerDisplayName, peerToDtoTarget } from "../state.js";
+import { humanizeDiagnosticFact, humanizeDiagnosticUnknown } from "./timeline_model.js";
 import type { DesktopState, PeerEntry } from "../state.js";
 import type { ViewActions } from "../views/types.js";
 
@@ -129,7 +130,7 @@ export function DeviceInspector({
 
         <section className="gy-inspector-section">
           <label className="gy-label" htmlFor="gy-inspector-alias">
-            备注名（优先于对方自报名）
+            备注名（留空时显示对方设备名）
           </label>
           <div className="gy-row">
             <input
@@ -179,28 +180,28 @@ export function DeviceInspector({
             </button>
           </div>
           {state.diagnosticReport === null ? (
-            <span className="gy-muted-text">尚未运行排查；停止时只列已观测事实，不猜原因。</span>
+            <span className="gy-muted-text">尚未运行排查；只列出实际测到的结果，不猜原因。</span>
           ) : (
             <div className="gy-stack-sm">
-              <div className="gy-label">已观测事实（{state.diagnosticReport.observedFacts.length}）</div>
+              <div className="gy-label">测到的连接情况（{state.diagnosticReport.observedFacts.length}）</div>
               {state.diagnosticReport.observedFacts.length === 0 ? (
                 <span className="gy-muted-text">无</span>
               ) : (
                 <ul className="gy-plain-list">
                   {state.diagnosticReport.observedFacts.slice(0, 4).map((fact, idx) => (
                     <li key={idx} className="gy-mono gy-tabular">
-                      {fact.outcome}（{Math.round(fact.elapsedMs)}ms）
+                      {humanizeDiagnosticFact(fact.outcome)}（{Math.round(fact.elapsedMs)}ms）
                     </li>
                   ))}
                 </ul>
               )}
-              <div className="gy-label">无法判断（{state.diagnosticReport.unknownItems.length}）</div>
+              <div className="gy-label">暂时测不出来的部分（{state.diagnosticReport.unknownItems.length}）</div>
               {state.diagnosticReport.unknownItems.length === 0 ? (
                 <span className="gy-muted-text">无</span>
               ) : (
                 <ul className="gy-plain-list">
                   {state.diagnosticReport.unknownItems.slice(0, 4).map((u, idx) => (
-                    <li key={idx}>{u}</li>
+                    <li key={idx}>{humanizeDiagnosticUnknown(u)}</li>
                   ))}
                 </ul>
               )}

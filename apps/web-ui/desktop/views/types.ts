@@ -9,6 +9,9 @@ export interface ViewActions {
   readonly pickFilesAndQueue: () => Promise<void>;
   readonly pickFilesForPeer: (peer: PeerEntry) => Promise<void>;
   readonly pickReceiveDir: () => Promise<void>;
+  readonly setPortalRunning: (running: boolean) => Promise<boolean>;
+  readonly openReceiveDir: () => Promise<void>;
+  readonly revealSavedItem: (finalPath: string) => Promise<void>;
   readonly toggleCompatPublishMode: (enabled: boolean) => Promise<void>;
   readonly runExportBackup: () => Promise<void>;
   readonly copyText: (text: string, label: string) => Promise<void>;
