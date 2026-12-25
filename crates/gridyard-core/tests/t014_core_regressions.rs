@@ -11,14 +11,22 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gridyard_core::{CoreCommand, CoreConfig, CoreEvent, CoreRuntime, DtoTarget};
+#[cfg(unix)]
 use gridyard_net::api::{NetEvent, TransferUpdate};
 use gridyard_net::config::{EngineParams, ListenConfig};
+#[cfg(unix)]
 use gridyard_proto::control::ChatMsg;
+#[cfg(unix)]
 use gridyard_proto::error_code::ErrorCode;
+#[cfg(unix)]
 use gridyard_proto::json_scalar::SessionId;
+#[cfg(unix)]
 use gridyard_proto::state_machine::{EntryCounts, TransferState};
+#[cfg(unix)]
 use gridyard_web_portal::PortalEvent;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
+#[cfg(unix)]
+use tokio::sync::oneshot;
 
 struct TempDir(PathBuf);
 

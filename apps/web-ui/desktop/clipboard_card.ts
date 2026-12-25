@@ -5,8 +5,9 @@
 import { decodeCard } from "../shared/connect_card.js";
 import type { DecodedConnectCard } from "../shared/connect_card.js";
 
+export const MAX_CLIPBOARD_CARD_CHARS = 512;
+
 export interface ClipboardCardCandidate {
-  readonly rawText: string;
   readonly normalizedKey: string;
   readonly decoded: DecodedConnectCard;
 }
@@ -16,6 +17,11 @@ export interface ClipboardCardOptions {
   readonly dismissedKeys: ReadonlySet<string>;
 }
 
+export type ClipboardProbeResult =
+  | { readonly status: "match"; readonly candidate: ClipboardCardCandidate }
+  | { readonly status: "empty_or_other" }
+  | { readonly status: "unavailable" };
+
 export function normalizeClipboardCardKey(rawText: string): string {
   return rawText.trim().replace(/[\s-]+/g, "").toUpperCase();
 }
@@ -24,7 +30,7 @@ export function detectClipboardConnectCard(
   rawText: string | null | undefined,
   options: ClipboardCardOptions,
 ): ClipboardCardCandidate | null {
-  if (typeof rawText !== "string") {
+  if (typeof rawText !== "string" || rawText.length > MAX_CLIPBOARD_CARD_CHARS) {
     return null;
   }
   const trimmed = rawText.trim();
@@ -47,20 +53,33 @@ export function detectClipboardConnectCard(
   ) {
     return null;
   }
-  return { rawText: trimmed, normalizedKey, decoded };
+  return { normalizedKey, decoded };
+}
+
+export async function probeClipboardConnectCard(
+  readText: (() => Promise<string>) | undefined,
+  options: ClipboardCardOptions,
+): Promise<ClipboardProbeResult> {
+  if (typeof readText !== "function") {
+    return { status: "unavailable" };
+  }
+  let text: string;
+  try {
+    text = await readText();
+  } catch {
+    return { status: "unavailable" };
+  }
+  const candidate = detectClipboardConnectCard(text, options);
+  if (candidate !== null) {
+    return { status: "match", candidate };
+  }
+  return { status: "empty_or_other" };
 }
 
 export async function readClipboardConnectCard(
   readText: (() => Promise<string>) | undefined,
   options: ClipboardCardOptions,
 ): Promise<ClipboardCardCandidate | null> {
-  if (typeof readText !== "function") {
-    return null;
-  }
-  try {
-    const text = await readText();
-    return detectClipboardConnectCard(text, options);
-  } catch {
-    return null;
-  }
+  const result = await probeClipboardConnectCard(readText, options);
+  return result.status === "match" ? result.candidate : null;
 }

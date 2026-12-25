@@ -488,7 +488,7 @@ async fn wait_for_stream_kind(tap: &OutboundTap, peer: &Hex64, kind: StreamKind)
 async fn enqueue_history_write(
     future: impl Future<Output = Result<(), gridyard_storage::StorageError>>,
 ) {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     let first_poll =
         std::future::poll_fn(|context| Poll::Ready(future.as_mut().poll(context))).await;
     if let Poll::Ready(result) = first_poll {

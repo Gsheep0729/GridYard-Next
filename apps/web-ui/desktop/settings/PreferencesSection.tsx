@@ -10,7 +10,12 @@ import type { PreferenceKey } from "../../shared/schemas.js";
 import type { DesktopState } from "../state.js";
 import { partitionLanCandidates, sanitizeHostDisplayName } from "../timeline/timeline_model.js";
 import type { ViewActions } from "../views/types.js";
-import { bytesToQuotaInput, quotaInputToBytes } from "./quota_format.js";
+import {
+  QUOTA_UNALIGNED_HINT,
+  bytesToQuotaInput,
+  isQuotaInputUnaligned,
+  quotaInputToBytes,
+} from "./quota_format.js";
 import type { QuotaUnit } from "./quota_format.js";
 
 export function PreferencesSection({
@@ -60,6 +65,7 @@ export function PreferencesSection({
   }, [prefs.resume_ttl_hours]);
 
   const parts = partitionLanCandidates(state.hostEnv.lan_candidates);
+  const quotaUnaligned = isQuotaInputUnaligned(prefs.resume_quota_bytes);
 
   const savePref = async (key: PreferenceKey, value: unknown, okToast: string): Promise<void> => {
     setFieldError(null);
@@ -246,6 +252,9 @@ export function PreferencesSection({
                 <option value="MiB">MiB</option>
               </select>
             </div>
+            {quotaUnaligned && (
+              <span className="gy-muted-text" role="note">{QUOTA_UNALIGNED_HINT}</span>
+            )}
           </div>
           <div className="gy-field">
             <label className="gy-label" htmlFor="gy-pref-ttl">续传保留小时（1–8760）</label>

@@ -12,16 +12,22 @@
     reason = "集成测试代码"
 )]
 
+#[cfg(target_os = "linux")]
 mod common;
 
+#[cfg(target_os = "linux")]
 use std::fs::{self, OpenOptions};
+#[cfg(target_os = "linux")]
 use std::io::Write;
 
+#[cfg(target_os = "linux")]
 use gridyard_fs_atomic::{CompatJournal, PublishError};
 
+#[cfg(target_os = "linux")]
 use common::TempDir;
 
 /// 进程 RSS 高水位（KiB）。
+#[cfg(target_os = "linux")]
 fn peak_rss_kib() -> Option<u64> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
     status.lines().find_map(|line| {

@@ -481,7 +481,7 @@ fn simplify_windows_verbatim_path(path: &str) -> String {
         );
         if valid_unc
             && 2usize.saturating_add(rest.len()) <= 248
-            && !rest.split(['\\', '/']).any(|seg| seg == "..")
+            && !rest.split(['\\', '/']).any(|seg| seg == "." || seg == "..")
         {
             return format!(r"\\{rest}");
         }
@@ -565,14 +565,34 @@ mod tests {
 
     #[test]
     fn sanitize_picked_path_accepts_clean_absolute_and_rejects_traversal() {
-        assert_eq!(
-            sanitize_picked_path(Path::new("/tmp/sample.txt")).as_deref(),
-            Some("/tmp/sample.txt")
-        );
-        assert_eq!(sanitize_picked_path(Path::new("relative/sample.txt")), None);
-        assert_eq!(sanitize_picked_path(Path::new("/tmp/../etc/passwd")), None);
-        assert_eq!(sanitize_picked_path(Path::new("/tmp/./a")), None);
-        assert_eq!(sanitize_picked_path(Path::new("/tmp/bad\0name")), None);
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                sanitize_picked_path(Path::new("/tmp/sample.txt")).as_deref(),
+                Some("/tmp/sample.txt")
+            );
+            assert_eq!(sanitize_picked_path(Path::new("relative/sample.txt")), None);
+            assert_eq!(sanitize_picked_path(Path::new("/tmp/../etc/passwd")), None);
+            assert_eq!(sanitize_picked_path(Path::new("/tmp/./a")), None);
+            assert_eq!(sanitize_picked_path(Path::new("/tmp/bad\0name")), None);
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                sanitize_picked_path(Path::new(r"C:\Temp\sample.txt")).as_deref(),
+                Some(r"C:\Temp\sample.txt")
+            );
+            assert_eq!(
+                sanitize_picked_path(Path::new(r"relative\sample.txt")),
+                None
+            );
+            assert_eq!(
+                sanitize_picked_path(Path::new(r"C:\Temp\..\secret.txt")),
+                None
+            );
+            assert_eq!(sanitize_picked_path(Path::new(r"C:\Temp\.\a")), None);
+            assert_eq!(sanitize_picked_path(Path::new("C:\\Temp\\bad\0name")), None);
+        }
     }
 
     #[test]
@@ -652,6 +672,9 @@ mod tests {
             r"\\?\UNC\\share",
             r"\\?\UNC\.\share\file",
             r"\\?\UNC\server\..\file",
+            r"\\?\UNC\server\share\.",
+            r"\\?\UNC\server\share\.\dir",
+            r"\\?\UNC\server\share\sub\.\file",
             r"\\?\UNC\server\share\..\secret",
             "\\\\?\\UNC\\server\\share\\bad\0name",
         ] {

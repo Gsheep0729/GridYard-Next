@@ -858,7 +858,7 @@ mod tests {
             .expect("publisher signals");
 
         // now_or_never 确实轮询吊销的取锁请求，不依赖 sleep 或调度概率。
-        let mut revoke = Box::pin(watch.synchronize());
+        let mut revoke = std::pin::pin!(watch.synchronize());
         let blocked = match revoke.as_mut().now_or_never() {
             Some(update) => {
                 // 回归失败路径：若发布闸门被过早释放，则先完成吊销，再允许真实发布继续。

@@ -251,8 +251,12 @@ impl Drop for OwnedMutex {
 /// `CreateMutexW(NULL, TRUE, "Local\GridYard-Next.SingleInstance")`；`ERROR_ALREADY_EXISTS`
 /// 即另一个实例在运行（关闭刚取得的重复句柄并返回 `AnotherInstanceRunning`）。
 pub(crate) fn acquire_lock(app_data_dir: &Path) -> Result<SingleInstanceLock, LockError> {
-    // 互斥量按名字而非路径区分；`app_data_dir` 仅用于保持与其他平台一致的调用形态。
-    let _ = app_data_dir;
+    let meta = std::fs::metadata(app_data_dir).map_err(LockError::Io)?;
+    if !meta.is_dir() {
+        return Err(LockError::Io(io::Error::other(
+            "app_data_dir is not a directory",
+        )));
+    }
     let name = wide(Path::new(MUTEX_NAME)).map_err(LockError::Io)?;
     // SAFETY: `name` 是存活到调用结束、以 NUL 结尾的 UTF-16 缓冲；安全属性传空表示默认描述符且
     // 不可继承；`bInitialOwner = TRUE` 让调用线程取得所有权；函数只返回句柄，不写 Rust 内存。

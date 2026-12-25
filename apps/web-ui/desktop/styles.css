@@ -745,6 +745,12 @@ body {
   text-decoration: underline;
 }
 
+.gy-btn-link:disabled {
+  color: var(--gy-text-secondary);
+  text-decoration: none;
+  cursor: not-allowed;
+}
+
 .gy-btn-primary:disabled:hover {
   background: var(--gy-btn-primary-bg);
 }
