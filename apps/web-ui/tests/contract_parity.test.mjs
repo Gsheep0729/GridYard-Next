@@ -50,6 +50,83 @@ const errorCodesFx = JSON.parse(
   readFileSync(resolve(repoRoot, "crates/gridyard-proto/tests/fixtures/error_codes.v1.json"), "utf8"),
 );
 
+describe("T-027 v1.4 cross-language parity and desktop-only item locators", () => {
+  const vectors = JSON.parse(
+    readFileSync(resolve(repoRoot, "crates/gridyard-core/tests/fixtures/core_dtos.v1_4_t027.json"), "utf8"),
+  );
+  const command = schemas.coreCommandSchema;
+  const event = schemas.coreEventSchema;
+
+  it("round-trips new vectors and matches the complete Rust tag registry", () => {
+    assert.equal(vectors.schema, "gridyard.core_dto.v1_4_t027");
+    assert.equal(vectors.u64Encoding, "decimal-string");
+    const rust = readFileSync(resolve(repoRoot, "crates/gridyard-core/src/dto.rs"), "utf8");
+    const registries = [...rust.matchAll(/pub const TAGS:[^=]+=\s*&\[([^\]]*)\]/g)];
+    assert.equal(registries.length, 2);
+    for (const [i, schema, size, examples] of [[0, command, 37, vectors.commands], [1, event, 46, vectors.events]]) {
+      const tags = schema.options.map((s) => s.shape.type.value).sort();
+      assert.equal(tags.length, size);
+      assert.deepEqual(tags, [...registries[i][1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]).sort());
+      assert.ok(examples.length >= 4);
+      for (const vec of examples) assert.deepEqual(schema.parse(vec.json), vec.json, vec.name);
+    }
+    assert.ok(vectors.invalid.length >= 10);
+    for (const vec of vectors.invalid) {
+      const schema = vec.kind === "command" ? command : event;
+      assert.equal(schema.safeParse(vec.json).success, false, vec.name);
+    }
+  });
+
+  it("rejects stale shapes, ambiguous recipients, unknown codes and inconsistent results", () => {
+    const peer_id = "a".repeat(64);
+    const batch_id = "1".repeat(32);
+    for (const session_id of [undefined, null, 1, "0", "01", "+1", "18446744073709551616"]) {
+      assert.equal(event.safeParse({ type: "relay_chat_policy_changed", peer_id, session_id, state: "allowed" }).success, false);
+      assert.equal(command.safeParse({ type: "set_relay_chat_policy", peer_id, session_id, allow: true }).success, false);
+    }
+    const target = { peer_id, addresses: [], tcp_port: 35200 };
+    assert.ok(command.safeParse({ type: "send_chat", target, body: "你好" }).success);
+    for (const type of ["probe", "start_pairing"]) assert.equal(command.safeParse({ type, target }).success, false);
+    const start = { type: "broadcast_files", targets: [target], batch_id, sources: ["/tmp/讲义.pdf"] };
+    const tooMany = Array.from({ length: 11 }, (_, i) => ({ ...target, peer_id: String(i).padStart(64, "0") }));
+    for (const patch of [{ targets: [target, target] }, { targets: tooMany }, { batch_id: null }, { batch_id: "" }]) {
+      assert.equal(command.safeParse({ ...start, ...patch }).success, false);
+    }
+    const row = { peer_id, started: false, code: "TrustRequired", session_id: null };
+    const report = { type: "broadcast_start_report", batch_id, results: [row] };
+    for (const results of [[], [row, row], [{ ...row, session_id: undefined }], [{ ...row, code: null }],
+      [{ ...row, started: true, code: null, session_id: "0".repeat(32) }], [{ ...row, path: "/tmp/item" }]]) {
+      assert.equal(event.safeParse({ ...report, results }).success, false);
+    }
+    for (const { code } of errorCodesFx.codes) {
+      assert.ok(event.safeParse({ ...report, results: [{ ...row, code }] }).success, code);
+    }
+  });
+
+  it("accepts only record keys and one verified path returned by the host", () => {
+    const locator = { session_id: "a".repeat(32), item_index: 0xffff_ffff };
+    for (const schema of [schemas.resolveSavedItemForForwardArgsSchema, schemas.copySavedItemPathArgsSchema]) {
+      assert.deepEqual(schema.parse(locator), locator);
+      for (const patch of [{ path: "/tmp/fake" }, { finalPath: "/tmp/fake" }, { session_id: "Q".repeat(32) },
+        { item_index: -1 }, { item_index: 3.1 }, { item_index: "1" }, { item_index: 0x1_0000_0000 }]) {
+        assert.equal(schema.safeParse({ ...locator, ...patch }).success, false);
+      }
+    }
+    for (const path of ["/tmp/测试.pdf", "C:\\接收\\讲义.pdf", "\\\\?\\C:\\资料\\长文件名",
+      "\\\\machine\\share\\资料.pdf", "\\\\?\\UNC\\server\\share\\file"]) {
+      assert.equal(schemas.savedItemPathSchema.parse(path), path);
+      assert.ok(command.safeParse({ type: "send_files", sources: [path], target: {
+        peer_id: "b".repeat(64), tcp_port: 35200, addresses: ["192.168.0.2"],
+      } }).success);
+    }
+    for (const bad of [null, ["/file"], { path: "/file" }, "file", "/", "/tmp/../bad", "C:\\bad\0path",
+      "//?/GLOBALROOT/device", "C:\\file:other", "C:\\bad*path", "\\\\?\\C:/path", "/tmp/./file",
+      "\\\\?\\GLOBALROOT\\bad", "\\\\?\\UNC\\server\\share\\..\\x", "\\\\.\\device\\test", "\\\\server\\share"]) {
+      assert.equal(schemas.savedItemPathSchema.safeParse(bad).success, false);
+    }
+  });
+});
+
 describe("core_dtos.v1.json <-> Zod v4 bidirectional parity", () => {
   it("accepts every valid command vector from core_dtos.v1.json", () => {
     assert.ok(coreDtos.commands.length >= 20);

@@ -562,10 +562,34 @@ fn parse_macos_ifconfig_addrs(text: &str) -> Vec<IpAddr> {
         .collect()
 }
 
+/// 中文 Windows 的 ipconfig 可使用 CP936，必须在 UTF-8 有损转换前识别「默认网关」。
+#[cfg(any(windows, test))]
+fn decode_ipconfig(stdout: &[u8]) -> String {
+    const GATEWAY: &[u8] = b"\xc4\xac\xc8\xcf\xcd\xf8\xb9\xd8";
+    let mut decoded = String::new();
+    for line in stdout.split_inclusive(|b| *b == b'\n') {
+        if let Some(index) = line
+            .windows(GATEWAY.len())
+            .position(|chunk| chunk == GATEWAY)
+        {
+            decoded.push_str(&String::from_utf8_lossy(&line[..index]));
+            decoded.push_str("默认网关");
+            decoded.push_str(&String::from_utf8_lossy(&line[index + GATEWAY.len()..]));
+        } else {
+            decoded.push_str(&String::from_utf8_lossy(line));
+        }
+    }
+    decoded
+}
+
 fn run_command_stdout(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
     if !output.status.success() {
         return None;
+    }
+    #[cfg(windows)]
+    if program == "ipconfig" {
+        return Some(decode_ipconfig(&output.stdout));
     }
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -747,6 +771,16 @@ mod tests {
                 ("fe80::abcd", "wlp2s0", LanCandidateKind::LinkLocal),
             ]
         );
+    }
+
+    #[test]
+    fn windows_cp936_gateway_is_not_lost_during_decoding() {
+        let sample = b"Ethernet adapter A:\r\n   IPv4: 10.0.0.1\r\nEthernet adapter B:\r\n   IPv4: 10.0.0.2\r\n   \xc4\xac\xc8\xcf\xcd\xf8\xb9\xd8 . : 10.0.0.254\r\n";
+        let text = super::decode_ipconfig(sample);
+        let ranked = sort_and_dedup_candidates(parse_windows_ipconfig_candidates(&text));
+        assert_eq!(ranked[0].address, "10.0.0.2");
+        assert_eq!(ranked[0].kind, LanCandidateKind::Recommended);
+        assert_eq!(super::decode_ipconfig(text.as_bytes()), text);
     }
 
     #[test]

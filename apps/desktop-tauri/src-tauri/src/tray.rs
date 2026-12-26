@@ -76,6 +76,27 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// 从深色图标提取浅色图形：去除暗底和描边，保留抗锯齿与原始透明度。
+#[cfg(any(target_os = "macos", test))]
+fn template_rgba(rgba: &[u8]) -> Vec<u8> {
+    let mut mask = rgba.to_vec();
+    for pixel in mask.as_chunks_mut::<4>().0 {
+        let light = pixel[0].min(pixel[1]).min(pixel[2]);
+        let coverage = u16::from(light.saturating_sub(80).min(170));
+        pixel[3] = (coverage * u16::from(pixel[3]) / 170) as u8;
+        pixel[..3].fill(0);
+    }
+    mask
+}
+
+#[test]
+fn template_removes_background_and_preserves_glyph_alpha() {
+    assert_eq!(
+        template_rgba(&[24, 24, 27, 255, 69, 69, 75, 255, 250, 250, 250, 190, 165, 165, 165, 200]),
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 190, 0, 0, 0, 100]
+    );
+}
+
 /// 尝试创建系统托盘；若宿主不支持或初始化失败则返回 `None`（优雅降级）。
 pub fn setup_tray(
     app: &AppHandle,
@@ -114,7 +135,18 @@ pub fn setup_tray(
             }
         });
     if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.icon_templated(tauri::image::Image::new_owned(
+                template_rgba(icon.rgba()),
+                icon.width(),
+                icon.height(),
+            ));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            builder = builder.icon(icon.clone());
+        }
     }
     let tray_icon = builder.build(app).ok()?;
     Some(TrayHandle {

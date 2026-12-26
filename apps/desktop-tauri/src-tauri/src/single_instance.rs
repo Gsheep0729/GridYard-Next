@@ -30,7 +30,7 @@ const ACCEPT_RETRY_MAX: Duration = Duration::from_millis(250);
 
 /// 生成按当前用户与归一化 `app_data_dir` 隔离的 Windows 命名管道名（纯安全标准库）。
 #[cfg(any(windows, test))]
-fn windows_pipe_name(app_data_dir: &Path) -> String {
+fn windows_pipe_name(directory_hash: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
         for &byte in bytes {
@@ -44,17 +44,10 @@ fn windows_pipe_name(app_data_dir: &Path) -> String {
     let user = std::env::var("USERNAME")
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let normalized_dir = app_data_dir
-        .to_string_lossy()
-        .to_ascii_lowercase()
-        .replace('/', "\\");
-    let trimmed_dir = normalized_dir.trim_end_matches('\\');
     feed(domain.as_bytes());
     feed(b"\0");
     feed(user.as_bytes());
-    feed(b"\0");
-    feed(trimmed_dir.as_bytes());
-    format!("{WINDOWS_PIPE_PREFIX}{hash:016x}")
+    format!("{WINDOWS_PIPE_PREFIX}{hash:016x}-{directory_hash}")
 }
 
 /// 返回当前进程的 effective uid，不依赖额外 crate。
@@ -294,7 +287,8 @@ impl ActivateListener {
     where
         F: Fn() + Send + Sync + 'static,
     {
-        let pipe_name = windows_pipe_name(app_data_dir);
+        let hash = gridyard_storage::windows_instance_hash(app_data_dir).ok()?;
+        let pipe_name = windows_pipe_name(&hash);
         let task_pipe_name = pipe_name.clone();
         let (cancel_tx, mut cancel_rx) = watch::channel(false);
         let task = rt_handle.spawn(async move {
@@ -454,7 +448,10 @@ pub fn notify_existing_instance(app_data_dir: &Path) -> bool {
 #[cfg(windows)]
 pub fn notify_existing_instance(app_data_dir: &Path) -> bool {
     use std::io::Write;
-    let pipe_name = windows_pipe_name(app_data_dir);
+    let Ok(hash) = gridyard_storage::windows_instance_hash(app_data_dir) else {
+        return false;
+    };
+    let pipe_name = windows_pipe_name(&hash);
     let Ok(mut stream) = std::fs::OpenOptions::new().write(true).open(&pipe_name) else {
         return false;
     };
@@ -471,24 +468,44 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!(
-            "gy-desktop-si-{}-{tag}-{nanos}",
-            std::process::id()
-        ));
-        let _ = std::fs::create_dir_all(&dir);
-        dir
+    fn test_dir_name(pid: u32, sequence: u32) -> String {
+        format!("gy-{pid:x}-{sequence:x}")
+    }
+
+    fn temp_dir() -> std::io::Result<PathBuf> {
+        use std::sync::atomic::AtomicU32;
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir();
+        for _ in 0..128 {
+            let name = test_dir_name(std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+            let dir = root.join(name);
+            match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => return Ok(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(std::io::Error::other(
+            "could not reserve a fresh test directory",
+        ))
+    }
+
+    #[test]
+    fn longest_test_socket_fits_darwin_sun_path() {
+        // macOS 临时目录前缀常达 49 B，sun_path 的 104 B 还要预留末尾 NUL。
+        let root = Path::new("/").join("a".repeat(48));
+        assert_eq!(root.as_os_str().len(), 49);
+        let socket = root
+            .join(test_dir_name(u32::MAX, u32::MAX))
+            .join(IPC_SUBDIR)
+            .join(SOCKET_NAME);
+        assert!(socket.as_os_str().len() <= 103);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn ipc_dir_is_0700_socket_is_0600_and_shutdown_cleans_up() {
-        let dir = temp_dir("perm");
+    async fn ipc_dir_is_0700_socket_is_0600_and_shutdown_cleans_up() -> std::io::Result<()> {
+        let dir = temp_dir()?;
         let hits = Arc::new(AtomicUsize::new(0));
         let hits_cb = Arc::clone(&hits);
         let listener =
@@ -528,19 +545,19 @@ mod tests {
             listener.shutdown().await;
             assert!(!sock_path.exists());
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir)
     }
 
     #[test]
-    fn current_user_uid_is_used_for_ownership_checks() {
-        let dir = temp_dir("uid");
+    fn current_user_uid_is_used_for_ownership_checks() -> std::io::Result<()> {
+        let dir = temp_dir()?;
         let meta = std::fs::symlink_metadata(&dir).expect("temp dir metadata");
         let uid = current_effective_uid().expect("effective uid");
         assert_eq!(meta.uid(), uid);
         assert!(is_owned_by_uid(&meta, uid));
         assert!(!is_owned_by_uid(&meta, uid.saturating_add(1)));
         assert!(is_owned_by_current_user(&meta));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir)
     }
 
     #[test]
@@ -565,30 +582,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn symlink_ipc_dir_is_rejected() {
-        let dir = temp_dir("symlink");
+    async fn symlink_ipc_dir_is_rejected() -> std::io::Result<()> {
+        let dir = temp_dir()?;
         let real = dir.join("real");
-        let _ = std::fs::create_dir_all(&real);
-        let _ = std::os::unix::fs::symlink(&real, dir.join(IPC_SUBDIR));
+        std::fs::create_dir(&real)?;
+        std::os::unix::fs::symlink(&real, dir.join(IPC_SUBDIR))?;
         let listener =
             ActivateListener::bind_and_spawn(&dir, &tokio::runtime::Handle::current(), || {});
         assert!(listener.is_none());
         assert!(!notify_existing_instance(&dir));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir)
     }
 }
 
 #[cfg(test)]
 mod pipe_name_tests {
-    use std::path::Path;
-
     use super::{windows_pipe_name, WINDOWS_PIPE_PREFIX};
-
+    use gridyard_storage::windows_directory_hash;
     #[test]
     fn windows_pipe_name_is_deterministic_normalized_and_scoped() {
-        let a = windows_pipe_name(Path::new(r"C:\Users\Alice\AppData\Local\gridyard\"));
-        let b = windows_pipe_name(Path::new("c:/users/alice/appdata/local/gridyard"));
-        let c = windows_pipe_name(Path::new(r"C:\Users\Alice\AppData\Local\gridyard-other"));
+        let hash = windows_directory_hash(r"\\?\C:\Users\Alice\AppData\Local\gridyard\");
+        let a = windows_pipe_name(&hash);
+        let b = windows_pipe_name(&windows_directory_hash(
+            "c:/users/alice/appdata/local/gridyard",
+        ));
+        let c = windows_pipe_name(&windows_directory_hash(
+            r"C:\Users\Alice\AppData\Local\gridyard-other",
+        ));
+        assert!(a.ends_with(&hash));
         assert!(a.starts_with(WINDOWS_PIPE_PREFIX));
         assert_eq!(a, b);
         assert_ne!(a, c);

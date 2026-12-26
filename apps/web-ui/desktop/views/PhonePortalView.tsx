@@ -10,11 +10,10 @@ import { PIN_LOCK_DURATION_MS } from "../../shared/pin_input.js";
 import { isIpLiteral } from "../../shared/schemas.js";
 import { FingerprintGrid, ProgressBar, QrCodeSvg } from "../components.js";
 import { Icon } from "../icons.js";
+import { portalAddresses } from "../portal_addresses.js";
 import { parseMsString } from "../state.js";
 import type { DesktopState } from "../state.js";
 import type { ViewActions } from "./types.js";
-
-const COMPAT_HTTP_MAX_MS = 10 * 60 * 1000;
 
 export function PhonePortalView({
   state,
@@ -40,14 +39,11 @@ export function PhonePortalView({
   const lockRemainingMs = lockedUntil !== null ? Math.max(0, lockedUntil - nowMs) : 0;
   const isLocked = lockRemainingMs > 0;
 
-  const compatExpires = parseMsString(portal.compat_expires_at_ms);
-  const compatRemainingMs =
-    portal.compat_enabled && compatExpires !== null
-      ? Math.max(0, compatExpires - nowMs)
-      : 0;
-
-  const primaryHttpsUrl =
-    portal.urls.find((u) => u.trim().toLowerCase().startsWith("https://")) ?? null;
+  // A local deadline can hide a stale PIN but cannot confirm HTTP shutdown.
+  const compat = portal.compat_enabled;
+  const { https, active, pin } = portalAddresses(portal, nowMs);
+  const primaryHttpsUrl = https[0] ?? null;
+  const expired = compat && Number(portal.compat_expires_at_ms) <= nowMs && portal.compat_expires_at_ms !== null;
 
   const handleChangePort = (): void => {
     const portNum = Number(portInput.trim());
@@ -100,14 +96,18 @@ export function PhonePortalView({
           <div>
             <h1 className="gy-view-title">手机传文件</h1>
             <p className="gy-view-subtitle">
-              手机扫码即可把文件传到这台电脑，所有文件都由这台电脑接收保存。
+              {compat
+                ? active.length > 0 && pin
+                  ? "在手机浏览器中手动输入下方 HTTP 地址，再输入独立 PIN。"
+                  : "明文 HTTP 连接信息暂不可用，请先切回 HTTPS。"
+                : "手机扫码即可把文件传到这台电脑，所有文件都由这台电脑接收保存。"}
             </p>
           </div>
           <div className="gy-portal-header-actions">
             {portal.running ? (
               <button
                 type="button"
-                className="gy-btn gy-btn-primary"
+                className={compat ? "gy-btn" : "gy-btn gy-btn-primary"}
                 disabled={state.portalBusy}
                 onClick={() => void actions.setPortalRunning(false)}
               >
@@ -125,20 +125,22 @@ export function PhonePortalView({
                 <span>开启手机传文件</span>
               </button>
             )}
-            <button
-              type="button"
-              className="gy-btn gy-btn-sm"
-              disabled={state.portalBusy || !portal.running || isLocked}
-              onClick={() =>
-                void actions.runCommand(
-                  { type: "web_portal", action: "rotate_pin" },
-                  "已更换 6 位 PIN",
-                )
-              }
-            >
-              <Icon name="refresh" size={14} />
-              <span>更换 6 位 PIN</span>
-            </button>
+            {!compat && (
+              <button
+                type="button"
+                className="gy-btn gy-btn-sm"
+                disabled={state.portalBusy || !portal.running || isLocked}
+                onClick={() =>
+                  void actions.runCommand(
+                    { type: "web_portal", action: "rotate_pin" },
+                    "已更换 6 位 PIN",
+                  )
+                }
+              >
+                <Icon name="refresh" size={14} />
+                <span>更换 6 位 PIN</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -151,7 +153,7 @@ export function PhonePortalView({
           </div>
         )}
 
-        {portalPortOverride !== null && !portalDisabledByEnv && (
+        {!compat && portalPortOverride !== null && !portalDisabledByEnv && (
           <div className="gy-notice-bar gy-notice-info" role="status">
             <span>
               当前会话使用环境变量临时覆盖端口{" "}
@@ -161,7 +163,7 @@ export function PhonePortalView({
           </div>
         )}
 
-        {isLocked && (
+        {!compat && isLocked && (
           <div className="gy-notice-bar gy-notice-danger gy-stack-sm" role="alert">
             <div className="gy-row-between">
               <strong className="gy-row">
@@ -179,19 +181,21 @@ export function PhonePortalView({
           </div>
         )}
 
-        <section className="gy-flat-panel" aria-label="连接地址与二维码">
+        <section className="gy-flat-panel" aria-label={compat ? "明文 HTTP 访问地址" : "连接地址与二维码"}>
           <div className="gy-portal-grid">
             <div className="gy-stack">
               <div className="gy-row-between">
                 <span className="gy-label">当前状态</span>
-                <span>{portal.running ? "运行中" : "未启动"}</span>
+                <span>{compat ? "明文 HTTP" : portal.running ? "运行中" : "未启动"}</span>
               </div>
               <div className="gy-stack-sm">
-                <span className="gy-label">访问地址</span>
-                {portal.urls.length === 0 ? (
-                  <span className="gy-muted-text">暂未生成可用局域网地址。</span>
+                <span className="gy-label">{compat ? "手动输入 HTTP 地址" : "访问地址"}</span>
+                {active.length === 0 ? (
+                  <span className="gy-muted-text">
+                    {expired ? "明文访问已到期，正在核对关闭状态。" : "暂未生成可用局域网地址。"}
+                  </span>
                 ) : (
-                  portal.urls.map((url) => (
+                  active.map((url) => (
                     <div className="gy-addr-row" key={url}>
                       <span className="gy-mono gy-tabular">{url}</span>
                       <button
@@ -206,12 +210,17 @@ export function PhonePortalView({
                 )}
               </div>
               <div className="gy-stack-sm">
-                <span className="gy-label">一次性 6 位 PIN</span>
-                <div className="gy-pin-display gy-mono gy-tabular">
-                  {portal.current_pin ?? "------"}
-                </div>
+                <span className="gy-label">{compat ? "独立 PIN（一次性 6 位）" : "一次性 6 位 PIN"}</span>
+                <div className="gy-pin-display gy-mono gy-tabular">{pin ?? "------"}</div>
+                {compat && active.length > 0 && (
+                  <span className="gy-muted-text">
+                    {pin ? "若手机提示已锁定，请等手机倒计时结束后使用此处的新 PIN。"
+                      : "暂未获取独立 PIN，请勿输入 HTTPS 的 PIN。"}
+                  </span>
+                )}
                 <span className="gy-muted-text gy-tabular">
-                  累计已授权会话：{state.portalSessionsAuthorized}（15 分钟闲置/12 小时上限）
+                  累计已授权会话：{state.portalSessionsAuthorized}
+                  {compat ? "（关闭明文访问后，明文会话失效）" : "（15 分钟闲置/12 小时上限）"}
                 </span>
                 {state.portalLastUploadNotice !== null && (
                   <span className="gy-muted-text">{state.portalLastUploadNotice}</span>
@@ -219,7 +228,7 @@ export function PhonePortalView({
               </div>
               <div className="gy-row-between gy-wrap">
                 <div className="gy-stack-sm">
-                  <span className="gy-muted-text">断开全部会话：让已连上的手机退出，之后仍可重新扫码；关闭手机传文件：彻底关掉手机传文件功能。</span>
+                  <span className="gy-muted-text">断开全部会话会让已连接的手机退出。关闭手机传文件会同时停止接收新连接。</span>
                   <button
                     type="button"
                     className="gy-btn gy-btn-danger-outline gy-btn-sm gy-self-start"
@@ -238,9 +247,10 @@ export function PhonePortalView({
             </div>
 
             <div className="gy-qr-center">
-              {portal.compat_enabled ? (
+              {compat ? (
                 <div className="gy-no-qr-box" role="note">
                   <Icon name="alert" size={20} />
+                  <strong className="gy-error-text">PIN 和文件未经加密，可能被截获或篡改。</strong>
                   <span>明文 HTTP 兼容模式禁止生成二维码</span>
                 </div>
               ) : primaryHttpsUrl !== null ? (
@@ -255,130 +265,109 @@ export function PhonePortalView({
               ) : (
                 <div className="gy-no-qr-box">
                   <Icon name="qrcode" size={20} />
-                  <span>启动后生成二维码</span>
+                  <span>{portal.running ? "请检查本机局域网地址。" : "启动后生成二维码"}</span>
                 </div>
               )}
             </div>
           </div>
         </section>
 
-        <section className="gy-flat-panel" aria-label="证书指纹核对">
-          <div className="gy-fp-compact">
-            <FingerprintGrid
-              hex={portal.fingerprint_hex ?? ""}
-              title="手机连接证书指纹（64 位）"
-              onCopy={(val) => void actions.copyText(val, "已复制 64 位完整证书指纹")}
-            />
-          </div>
-        </section>
+        {compat ? (
+          <section className="gy-flat-panel gy-stack-sm" aria-label="切回 HTTPS 后使用">
+            <h2 className="gy-section-title">切回 HTTPS 后使用</h2>
+            {https.length ? https.map((url) => (
+              <span className="gy-muted-text gy-mono gy-tabular" key={url}>{url}</span>
+            )) : <span className="gy-muted-text">暂无可用的 HTTPS 地址，请检查本机局域网连接。</span>}
+          </section>
+        ) : (
+          <>
+            <section className="gy-flat-panel" aria-label="证书指纹核对">
+              <div className="gy-fp-compact">
+                <FingerprintGrid
+                  hex={portal.fingerprint_hex ?? ""}
+                  title="手机连接证书指纹（64 位）"
+                  onCopy={(val) => void actions.copyText(val, "已复制 64 位完整证书指纹")}
+                />
+              </div>
+            </section>
 
-        <section className="gy-flat-panel" aria-label="明文 HTTP 兼容模式">
-          <div className="gy-row-between">
-            <div className="gy-stack-sm">
-              <h2 className="gy-section-title">明文 HTTP 兼容模式（默认关闭）</h2>
-              <span className="gy-muted-text">
-                内容不加密；本次开启期间不使用原 PIN，10 分钟自动关闭后恢复，且不提供二维码。
-              </span>
-            </div>
-            {portal.compat_enabled ? (
-              <button
-                type="button"
-                className="gy-btn gy-btn-danger gy-btn-sm"
-                onClick={() =>
-                  void actions.runCommand(
-                    { type: "web_portal", action: "disable_compat_http" },
-                    "已关闭明文 HTTP 并切回 HTTPS",
-                  )
-                }
-              >
-                立即关闭并切回 HTTPS
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="gy-btn gy-btn-sm"
-                disabled={!portal.running}
-                onClick={() => actions.dispatch({ type: "SET_HTTP_COMPAT_DIALOG", open: true })}
-              >
-                临时开启明文 HTTP
-              </button>
-            )}
-          </div>
-          {portal.compat_enabled && (
-            <div className="gy-stack-sm">
+            <section className="gy-flat-panel" aria-label="明文 HTTP 兼容模式">
               <div className="gy-row-between">
-                <span className="gy-error-text gy-mono gy-tabular">
-                  端口：{portal.compat_port ?? "-"} / 独立 PIN：{portal.compat_pin ?? "------"}
-                </span>
-                <span className="gy-mono gy-tabular">
-                  自动关闭：{formatCountdownMs(compatRemainingMs)}
-                </span>
+                <div className="gy-stack-sm">
+                  <h2 className="gy-section-title">明文 HTTP 兼容模式（默认关闭）</h2>
+                  <span className="gy-muted-text">
+                    内容不加密，需手动输入地址并使用独立 PIN。10 分钟后自动关闭。
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="gy-btn gy-btn-sm"
+                  disabled={!portal.running}
+                  onClick={() => actions.dispatch({ type: "SET_HTTP_COMPAT_DIALOG", open: true })}
+                >
+                  临时开启明文 HTTP
+                </button>
               </div>
-              <ProgressBar
-                ratio={compatRemainingMs / COMPAT_HTTP_MAX_MS}
-                variant="error"
-                label="明文 HTTP 自动关闭倒计时"
-              />
-            </div>
-          )}
-        </section>
+            </section>
 
-        <section className="gy-flat-panel" aria-label="端口与证书调整">
-          <details>
-            <summary className="gy-label gy-disclosure-trigger">端口与证书高级选项</summary>
-            <div className="gy-stack gy-details-body">
-              <div className="gy-row">
-                <div className="gy-field">
-                  <label className="gy-label" htmlFor="gy-portal-port">
-                    监听端口（1024–65535）
-                  </label>
-                  <input
-                    id="gy-portal-port"
-                    inputMode="numeric"
-                    className="gy-input gy-mono"
-                    value={portInput}
-                    onChange={(ev) => setPortInput(ev.target.value)}
-                  />
+            <section className="gy-flat-panel" aria-label="端口与证书调整">
+              <details>
+                <summary className="gy-label gy-disclosure-trigger">端口与证书高级选项</summary>
+                <div className="gy-stack gy-details-body">
+                  <div className="gy-row">
+                    <div className="gy-field">
+                      <label className="gy-label" htmlFor="gy-portal-port">
+                        监听端口（1024–65535）
+                      </label>
+                      <input
+                        id="gy-portal-port"
+                        inputMode="numeric"
+                        className="gy-input gy-mono"
+                        value={portInput}
+                        onChange={(ev) => setPortInput(ev.target.value)}
+                      />
+                    </div>
+                    <button type="button" className="gy-btn gy-btn-sm gy-btn-align-end" onClick={handleChangePort}>
+                      {portal.running ? "切换端口" : "保存端口"}
+                    </button>
+                  </div>
+                  <div className="gy-grid-2">
+                    <div className="gy-field">
+                      <label className="gy-label" htmlFor="gy-cert-ips">
+                        刷新证书 IP（逗号分隔）
+                      </label>
+                      <input
+                        id="gy-cert-ips"
+                        className="gy-input gy-mono"
+                        placeholder="例如 192.168.1.10"
+                        value={lanIpsInput}
+                        onChange={(ev) => setLanIpsInput(ev.target.value)}
+                      />
+                    </div>
+                    <div className="gy-field">
+                      <label className="gy-label" htmlFor="gy-cert-host">
+                        可选局域网主机名
+                      </label>
+                      <input
+                        id="gy-cert-host"
+                        className="gy-input gy-mono"
+                        placeholder="例如 lab-pc.local"
+                        value={hostLocalInput}
+                        onChange={(ev) => setHostLocalInput(ev.target.value)}
+                      />
+                    </div>
+                  </div>
+                  {portalFormError !== null && <span className="gy-error-text">{portalFormError}</span>}
+                  <div>
+                    <button type="button" className="gy-btn gy-btn-sm" onClick={handleRefreshCert}>
+                      刷新证书
+                    </button>
+                  </div>
                 </div>
-                <button type="button" className="gy-btn gy-btn-sm gy-btn-align-end" onClick={handleChangePort}>
-                  {portal.running ? "切换端口" : "保存端口"}
-                </button>
-              </div>
-              <div className="gy-grid-2">
-                <div className="gy-field">
-                  <label className="gy-label" htmlFor="gy-cert-ips">
-                    刷新证书 IP（逗号分隔）
-                  </label>
-                  <input
-                    id="gy-cert-ips"
-                    className="gy-input gy-mono"
-                    placeholder="例如 192.168.1.10"
-                    value={lanIpsInput}
-                    onChange={(ev) => setLanIpsInput(ev.target.value)}
-                  />
-                </div>
-                <div className="gy-field">
-                  <label className="gy-label" htmlFor="gy-cert-host">
-                    可选局域网主机名
-                  </label>
-                  <input
-                    id="gy-cert-host"
-                    className="gy-input gy-mono"
-                    placeholder="例如 lab-pc.local"
-                    value={hostLocalInput}
-                    onChange={(ev) => setHostLocalInput(ev.target.value)}
-                  />
-                </div>
-              </div>
-              {portalFormError !== null && <span className="gy-error-text">{portalFormError}</span>}
-              <div>
-                <button type="button" className="gy-btn gy-btn-sm" onClick={handleRefreshCert}>
-                  刷新证书
-                </button>
-              </div>
-            </div>
-          </details>
-        </section>
+              </details>
+            </section>
+          </>
+        )}
       </div>
     </div>
   );

@@ -374,6 +374,47 @@ pub async fn export_backup_summary(
     })
 }
 
+/// DEC-028a：只传记录键。Core 通过同一 Actor 重查当前根目录、历史和磁盘。
+async fn verified_saved_file(
+    state: &AppState,
+    session_id: &str,
+    item_index: u32,
+) -> Result<String, HostCommandError> {
+    if !is_hex32_lower(session_id) {
+        return Err(host_error(
+            ErrorCode::ProtocolViolation,
+            "invalid session_id",
+        ));
+    }
+    let path = state
+        .core
+        .resolve_saved_file_path(session_id, item_index)
+        .await
+        .map_err(map_core_error)?;
+    sanitize_picked_path(&path)
+        .ok_or_else(|| host_error(ErrorCode::UnsafePath, "invalid file path"))
+}
+
+/// 仅返回这一次明确选择的已收文件，供本机群发待发列表使用。
+#[tauri::command(rename_all = "snake_case")]
+pub async fn resolve_saved_item_for_forward(
+    state: State<'_, AppState>,
+    session_id: String,
+    item_index: u32,
+) -> Result<String, HostCommandError> {
+    verified_saved_file(&state, &session_id, item_index).await
+}
+
+/// 返回一条重新核验的路径供桌面立即复制，不开放文件管理器执行能力。
+#[tauri::command(rename_all = "snake_case")]
+pub async fn copy_saved_item_path(
+    state: State<'_, AppState>,
+    session_id: String,
+    item_index: u32,
+) -> Result<String, HostCommandError> {
+    verified_saved_file(&state, &session_id, item_index).await
+}
+
 /// B16：在系统文件管理器中定位已保存接收文件（只定位不执行；外包 `spawn_blocking`）。
 #[tauri::command(rename_all = "snake_case")]
 pub async fn reveal_saved_item(

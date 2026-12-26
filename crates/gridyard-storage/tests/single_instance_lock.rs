@@ -19,7 +19,8 @@ use common::*;
 use gridyard_storage::{HistoryStatus, Storage, StorageError, TrustState, TrustStatus};
 
 #[tokio::test]
-async fn second_instance_is_rejected_before_any_store_file_is_opened_or_modified() {
+async fn second_instance_is_rejected_before_any_store_file_is_opened_or_modified()
+-> std::io::Result<()> {
     let dir = TempDir::new("lock");
     let (storage, report) = open(dir.path());
     assert!(matches!(
@@ -61,7 +62,9 @@ async fn second_instance_is_rejected_before_any_store_file_is_opened_or_modified
         assert!(!names_before.contains(&"gridyard.lock".to_owned()));
         assert_eq!(
             storage.lock_path(),
-            std::path::Path::new("Local\\GridYard-Next.SingleInstance")
+            std::path::Path::new(&gridyard_fs_atomic::process_lock::windows_mutex_name(
+                storage.app_data_dir()
+            )?)
         );
     }
 
@@ -158,10 +161,12 @@ async fn second_instance_is_rejected_before_any_store_file_is_opened_or_modified
         list_sorted(dir.path()),
         ["compat-publish.journal", "gridyard.db", "trust_pins.json"]
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn missing_directory_is_created_owner_only_and_lock_is_per_directory() {
+async fn missing_directory_is_created_owner_only_and_lock_is_per_directory() -> std::io::Result<()>
+{
     let root = TempDir::new("lock-dirs");
     let first = root.path().join("nested/first");
     let second = root.path().join("nested/second");
@@ -184,13 +189,19 @@ async fn missing_directory_is_created_owner_only_and_lock_is_per_directory() {
     #[cfg(windows)]
     assert_eq!(
         storage.lock_path(),
-        std::path::Path::new("Local\\GridYard-Next.SingleInstance")
+        std::path::Path::new(&gridyard_fs_atomic::process_lock::windows_mutex_name(
+            storage.app_data_dir()
+        )?)
     );
 
-    // 锁按目录隔离（Unix）；Windows 使用当前用户的固定 Local 互斥量，不能并行打开第二个目录。
-    #[cfg(unix)]
+    // 所有平台均按目录隔离，别名仍然互斥。
+    assert!(matches!(
+        Storage::open(&first.join(".")),
+        Err(StorageError::AnotherInstanceRunning)
+    ));
     {
         let (other, _) = open(&second);
+        assert_ne!(storage.lock_path(), other.lock_path());
         other
             .trust()
             .set_pin(owned(PEER_B), owned(KEY_B), TrustState::Pending)
@@ -198,20 +209,8 @@ async fn missing_directory_is_created_owner_only_and_lock_is_per_directory() {
             .unwrap();
         other.shutdown();
     }
-    #[cfg(windows)]
-    assert!(matches!(
-        Storage::open(&second),
-        Err(StorageError::AnotherInstanceRunning)
-    ));
     storage.shutdown();
     drop(storage);
-
-    #[cfg(windows)]
-    {
-        // 释放首个实例后，固定互斥量可再次取得；目录本身仍可正常启动。
-        let (other, _) = open(&second);
-        other.shutdown();
-    }
 
     // 目录路径被文件占用：返回 I/O 类错误而非 panic
     let occupied = root.path().join("occupied");
@@ -219,6 +218,7 @@ async fn missing_directory_is_created_owner_only_and_lock_is_per_directory() {
     let error = Storage::open(&occupied).err().unwrap();
     assert_eq!(error.code(), "IoError");
     assert_eq!(fs::read(&occupied).unwrap(), b"not a directory");
+    Ok(())
 }
 
 /// 子进程取得锁后在 stdout 打印的就绪标记。
@@ -299,4 +299,25 @@ fn a_second_os_process_is_rejected_until_the_first_one_exits() {
     ));
     assert_eq!(report.trust, TrustStatus::Healthy);
     storage.shutdown();
+}
+
+#[test]
+fn windows_hash_scopes_mutex_and_pipe_to_the_same_profile() -> std::io::Result<()> {
+    use gridyard_storage::{windows_directory_hash, windows_instance_hash};
+    for (canonical, alias) in [
+        (r"c:\users\alice\配置", r"\\?\C:\Users\ALICE\配置\"),
+        (r"\\host\share\工作", r"\\?\UNC\Host\SHARE\工作\\"),
+        (r"c:\profile", "C:/PROFILE///"),
+    ] {
+        let hash = windows_directory_hash(canonical);
+        assert_eq!(hash, &sha256_hex(canonical.as_bytes())[..16]);
+        assert_eq!(hash, windows_directory_hash(alias));
+        assert_ne!(hash, windows_directory_hash(&format!("{canonical}-other")));
+    }
+    let root = TempDir::new("mutex-path");
+    let mutex = gridyard_fs_atomic::process_lock::windows_mutex_name(root.path())?;
+    let hash = windows_instance_hash(&root.path().join("."))?;
+    assert_eq!(mutex, format!(r"Local\GridYard-Next.SingleInstance.{hash}"));
+    assert!(windows_instance_hash(&root.path().join("absent")).is_err());
+    Ok(())
 }

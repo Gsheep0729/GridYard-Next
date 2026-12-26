@@ -1,7 +1,8 @@
 # 01 — 协议 v2 线编码、两级代次与四阶段确认（Proto v2 Wire & ACK）
 
-- **文档状态**：**`FROZEN (v1.3, 2026-12-25)`** —— `gridyard-proto`（`T-010`）、`gridyard-net` / `gridyard-core`（`T-011`）与 `gridyard-server`（`Phase 1.5`）的唯一协议基准，亦是 `tests/e2e-oracle/README.md` 独立黑盒验收的对齐基准（v1.3 合入 `DEC-024` B14 存在性询问与 `DEC-026` B9 中继宿主会话级授权/配额/`GYR1-` 整串邀请及 Wave 2 增量夹具口径；§1–§11、`MsgType` 与附录 A 零线协议变更）。
-- **依据来源**：`AGENTS.md` §2.1–2.3；`docs/decisions/DECISION-REGISTER.md` v2.4（`DEC-004`/`005`/`016`/`017`/`018`/`019`/`022`/`024`/`026`、`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.5（§1.2、§3.3、§4 模块 2–4、§5）；`docs/handoffs/batch2-decision-sheet.md` §8 终局签收（`B2-D01`–`D10`）；升格对象 `docs/handoffs/spec-drafts/01-proto-v2-wire-and-ack.draft.md`；`P0-M1`/`M3b`/`M4`/`M5`/`M7`/`M8` 实测收据。
+- **文档状态**：**`FROZEN (v1.4, 2026-12-26)`** —— `gridyard-proto`（`T-010`）、`gridyard-net` / `gridyard-core`（`T-011`）与 `gridyard-server`（`Phase 1.5`）的唯一协议基准，亦是 `tests/e2e-oracle/README.md` 独立黑盒验收的对齐基准（v1.3 合入 `DEC-024` B14 存在性询问与 `DEC-026` B9 中继宿主会话级授权/配额/`GYR1-` 整串邀请及 Wave 2 增量夹具口径；§1–§11、`MsgType` 与附录 A 零线协议变更）。
+- **v1.4 增量**：§12 冻结中继聊天的双端授权，§10/§13 明确本机群发回执与新增夹具。
+- **依据来源**：`AGENTS.md` §2.1–2.3；`docs/decisions/DECISION-REGISTER.md` v2.5（`DEC-004`/`005`/`016`/`017`/`018`/`019`/`022`/`024`/`026`/`028`、`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.5（§1.2、§3.3、§4 模块 2–4、§5）；`docs/handoffs/batch2-decision-sheet.md` §8 终局签收（`B2-D01`–`D10`）；升格对象 `docs/handoffs/spec-drafts/01-proto-v2-wire-and-ack.draft.md`；`P0-M1`/`M3b`/`M4`/`M5`/`M7`/`M8` 实测收据。
 - **变更控制**：本文件任何线字段、码位、常量或状态转移的变更，必须先在 `DECISION-REGISTER.md` 登记并取得用户确认，再修订本文件并递增版本；执行代理严禁擅自变更。
 - **收据迁移声明**：`m4`（`18 B` 帧头 / `14 B` 流头）、`m8`（`256 KiB` 帧）、`m3b`（`1,000,000 B` 块）的既有收据基于已被终稿推翻的布局，**不直接迁移**；本文只沿用其语义结论，字节级行为以 §13 金标准向量与重跑 Oracle 为准。
 
@@ -61,7 +62,7 @@ Kind  : 0x01 Control | 0x02 FileData | 0x03 Chat | 0x04 Probe
   - **R2 `FileData`**：`session_id` 必须非零；`(session_id, generation)` 即不可变 `(session_id, transfer_generation)`，必须对应已获 `TransferRsp(accepted=true)` 的活跃传输会话：该 `session_id` 已终态 → `TerminalSession`；会话未打开、代次为 `0`、小于或大于活跃代次 → `StaleGeneration`。流一经建立，绑定在整个生命周期内不可变。
   - **R3 `Control`/`Chat`/`Probe`**：`session_id` 必须全零（非零 → `ProtocolViolation`）；`generation` 即连接级代次 `conn_gen`，必须等于本连接 `SessionAccept` 生效值：`0` 或小于 → `StaleGeneration`，大于 → `ProtocolViolation`。
   - **R4 流类型 × 帧类型白名单**（违者 → `ProtocolViolation`）：`Control` 承载除 `DataChunk`/`ChatMsg`/`ChatAck`/`DiscoPing`/`DiscoPong` 外的全部控制帧；`FileData` 仅 `DataChunk`；`Chat` 仅 `ChatMsg`/`ChatAck`；`Probe` 仅 `DiscoPing`/`DiscoPong`。
-  - **R5 `DEC-016`**：中继路径（`Tier2PeerRelay`/`Tier3ServerRelay`）收到 `Kind=0x03 Chat` 流头 → `ChatRelayForbidden` 并重置该流（§12）。
+  - **R5 `DEC-016`**：中继路径（`Tier2PeerRelay`/`Tier3ServerRelay`）未双向授权时收到 `Kind=0x03 Chat` 流头 → `ChatRelayForbidden` 并重置该流（§12）。
 - **两级代次分工**（`B2-D04` 终稿细化）：
 
 | 层级 | 名称 | 取值 | 载体 | 单调域与校验 |
@@ -84,7 +85,7 @@ Kind  : 0x01 Control | 0x02 FileData | 0x03 Chat | 0x04 Probe
 | `0x01`–`0x04` 会话与传输 | `0x0101` | `TransferReq` | 控制 | `S→R` | `session_id` `transfer_generation` `manifest_id` `is_directory` `root_name` `empty_dirs[]` `total_files` `total_bytes` `files[]` | 打开或重开传输会话（阶段①）；代次单调 |
 | | `0x0102` | `TransferRsp` | 控制 | `R→S` | `session_id` `transfer_generation` `accepted` 可选 `error_code` `reason`；`resume_offsets[]` | `accepted=false` → `Rejected` |
 | | `0x0103` | `SessionOpen` | 控制 | 发起方→应答方 | `generation` `peer_id` `device_name` `path_tier` `chat_relay_policy` | 绑定 `conn_gen`；承载 `DEC-016` 策略开关（默认 `Forbid`） |
-| | `0x0104` | `SessionAccept` | 控制 | 应答方→发起方 | `generation` `chat_relay_policy` | 回显生效 `conn_gen` |
+| | `0x0104` | `SessionAccept` | 控制 | 握手应答方→发起方，握手后双向 | `generation` `chat_relay_policy` | 回显生效 `conn_gen`，已建立的中继连接上可同步本端意愿（§12） |
 | | `0x0105` | `FileOffer` | 控制 | `S→R` | `session_id` `transfer_generation` `file_index` `rel_path` `size` `blake3_root` `chunk_size` | 单文件条目开始；须与清单一致 |
 | | `0x0106` | `EmptyDirOffer` | 控制 | `S→R` | `session_id` `transfer_generation` `file_index` `rel_path` | 空目录条目；零数据块 |
 | | `0x0107` | `FileEnd` | 控制 | `S→R` | `session_id` `transfer_generation` `file_index` `chunk_count` | 该文件全部数据块已发出 |
@@ -96,7 +97,7 @@ Kind  : 0x01 Control | 0x02 FileData | 0x03 Chat | 0x04 Probe
 | | `0x0401` | `Cancel` | 控制 | 双向 | `session_id` `transfer_generation` 可选 `reason` | → `Cancelled`；`.part` ≤ 500 ms 清理 |
 | | `0x0402` | `Reject` | 控制 | `R→S` | `session_id` `transfer_generation` 可选 `reason` | 受理后用户拒收 → `Rejected` |
 | | `0x0403` | `Error` | 控制 | 双向 | 可选 `session_id` 可选 `transfer_generation` `error_code` 可选 `detail` | 会话级或连接级致命错误 → `Failed` 或断连 |
-| `0x05` 聊天 | `0x0501` | `ChatMsg` | 控制 | 双向（仅 `Chat` 流） | `msg_id` `utc_ms` `content_type` `body` 可选 `reply_to` | `msg_id` 幂等去重；中继路径拒开 |
+| `0x05` 聊天 | `0x0501` | `ChatMsg` | 控制 | 双向（仅 `Chat` 流） | `msg_id` `utc_ms` `content_type` `body` 可选 `reply_to` | `msg_id` 幂等去重。中继路径未获双端授权时拒开（§12） |
 | | `0x0502` | `ChatAck` | 控制 | 接收方→发送方（仅 `Chat` 流） | `msg_id` `status` | 仅表“已送达并落库”，绝不表已读 |
 | `0x06` 协调与中继 | `0x0601` | `Coord` | 控制 | 端点↔校内服 | `op` + 随 `op` 载荷 | 归 `Phase 1.5`（`T3`） |
 | | `0x0602` | `Dcutr` | 控制 | 端点↔端点/辅助节点 | `op` + 随 `op` 载荷 | 归 `Phase 2`（`T1`） |
@@ -114,7 +115,7 @@ Kind  : 0x01 Control | 0x02 FileData | 0x03 Chat | 0x04 Probe
 - **协商规则**：`major = proto_ver >> 8`；`major != 0x02` → `UnsupportedVersion` 并断连；`negotiated_minor = min(本地次版本, 对端次版本)`；`effective_caps = local_caps_bitmask & peer_caps_bitmask`。`Hello` 帧自身与其所在首条 `Control` 流头的 `Ver` 携带发送方自身版本，接收方只校验主版本；协商完成后，所有帧头与流头的 `Ver` 必须等于 `(0x02 << 8) | negotiated_minor`。
 - **宽松解析边界**：`Hello` 是唯一忽略未知字段的控制帧（未知字段不得改变任何语义）；但已定义字段的类型、长度与格式必须合法，且 `pubkey` 必须等于 TLS 握手所得 RPK 公钥，否则 `ProtocolViolation` 并断连。除 `Hello` 外全部控制帧启用 `deny_unknown_fields`，未知字段 → `CodecError`。
 - **前向兼容纪律**：发送方只发送 `negotiated_minor` 已定义的字段；新字段一律 `Option` 且默认不序列化。
-- **`caps_bitmask` 位定义**（未定义位发送 `0`，接收时按 `0` 处理）：`bit0 CAPS_CHUNK_ZSTD`（支持 `Flags.bit0` 压缩块）；`bit1 CAPS_RESUME`（支持 `resume_offsets`）；`bit2 CAPS_RELAY_CHAT`（支持每会话中继聊天开关，α/β 必须发 `0`）；`bit3 CAPS_QUIC`（`Phase 2`，发 `0`）；`bit4 CAPS_SPAKE2`（`Phase 2`，发 `0`）。
+- **`caps_bitmask` 位定义**（未定义位发送 `0`，接收时按 `0` 处理）：`bit0 CAPS_CHUNK_ZSTD`（支持 `Flags.bit0` 压缩块）；`bit1 CAPS_RESUME`（支持 `resume_offsets`）；`bit2 CAPS_RELAY_CHAT`（支持每会话中继聊天开关。旧 α/β 为 `0`，支持方案 A 的连接握手置 `1`，此位不代表授权）；`bit3 CAPS_QUIC`（`Phase 2`，发 `0`）；`bit4 CAPS_SPAKE2`（`Phase 2`，发 `0`）。
 
 ## 6. 控制帧字段契约
 
@@ -123,7 +124,7 @@ Kind  : 0x01 Control | 0x02 FileData | 0x03 Chat | 0x04 Probe
 | 消息 | 字段（类型） | 约束 |
 | :--- | :--- | :--- |
 | `Hello` | `proto_ver`(u16) `peer_id`(hex64) `pubkey`(hex64) `device_name`(string ≤ 64 B) `tcp_port`(u16) `ipv6_addrs`(string[] ≤ 8) `is_reply`(bool) `caps_bitmask`(u32)；可选 `quic_port`(u16，`Phase 2` 前不发) | §5 |
-| `SessionOpen` / `SessionAccept` | `generation`(u64s)；`SessionOpen` 另含 `peer_id`(hex64) `device_name` `path_tier`(`Tier0Direct` \| `Tier1HolePunch` \| `Tier2PeerRelay` \| `Tier3ServerRelay`) `chat_relay_policy`(`Forbid` \| `Allow`) | `generation ≥ 1`；α/β 恒发 `Forbid`（§12） |
+| `SessionOpen` / `SessionAccept` | `generation`(u64s) 和 `chat_relay_policy`(`Forbid` \| `Allow`)，`SessionOpen` 另含 `peer_id`(hex64) `device_name` `path_tier`(`Tier0Direct` \| `Tier1HolePunch` \| `Tier2PeerRelay` \| `Tier3ServerRelay`) | `generation ≥ 1`；握手时恒发 `Forbid`，握手后限同代中继连接显式更新（§12） |
 | `PairReq` / `PairRsp` | `method`(`Sas6` \| `Fingerprint` \| `Spake2Pake`) `peer_id`(hex64) 可选 `spake2_msg` `key_confirm_mac`；应答含 `accepted`(bool) 可选 `reason` `error_code` | 收到 `Spake2Pake` 一律 `accepted=false` |
 | `TransferReq` | `session_id`(hex32) `transfer_generation`(u64s) `manifest_id`(hex64) `is_directory`(bool) `root_name`(string) `empty_dirs`([{`index`(u32), `rel_path`}]) `total_files`(u32) `total_bytes`(u64s) `files`([{`index`(u32), `rel_path`, `size`(u64s), `blake3_root`(hex64), `chunk_size`(u32)}]) | `total_files == files.len()`；条目 `index` 全会话唯一；`rel_path` 为相对归一化路径、无 `..`、无绝对路径、无平台保留名 |
 | `TransferRsp` | `session_id` `transfer_generation` `accepted`(bool) 可选 `error_code` `reason`；`resume_offsets`([{`file_index`(u32), `verified_uncompressed_offset`(u64s)}]) | `accepted=false` 时 `error_code` 必填 |
@@ -254,6 +255,8 @@ stateDiagram-v2
 - **部分失败保留（严禁整批回滚）**：多文件传输中某文件盘满、校验失败、路径非法或被取消时，已完成发布的先前文件保持 `saved`，仅删除当前失败文件的 `.part` 与 `.part.meta`（≤ 500 ms）；会话终态 `Failed`，并精确记录 `saved / failed / incomplete` 三段计数（`P0-M4` 实测口径：`5 saved / 1 failed / 4 incomplete`，`.part` 清理 0.423 ms）。`TransferDoneAck` 绝不触发跨文件回滚。
 - **群发信息隔离**：12 选 10 群发共享一次准备清单，每个目标独立 `session_id`、独立授权、独立进度与终态；离线目标自动跳过且不虚造历史。因 `manifest_id = BLAKE3(清单核心)` 不含 `session_id`/代次，同内容群发时取值可相同（`M1` 澄清，隔离不以 `manifest_id` 互异为判据）。发往任一接收方的全部报文与 UI 状态严禁携带群发总量或其他接收者标识（`P0-M4` 实测 `leakedIds=[]`、`leakedAddrs=[]`、`countTenInOfferMetadata=false`）。
 
+- **DEC-028b**：`batch_id` 与逐目标启动结果仅在本机 Core 与桌面间传递，禁止进入线帧、清单或对端日志。已启动按真实独立传输会话记账，未启动按设备明确报告既有码，不从事件先后或超时猜测。重试不得重发本批已启动目标。
+
 ## 11. 续传、源变更拒绝与半成品生命周期
 
 - **续传握手**：重连后发送端以同一 `session_id`（处于 `Interrupted` 非硬终态）、严格更高 `transfer_generation` 重发 `TransferReq`（`Interrupted → Accepted`）；接收端校验 `.part.meta` 绑定五元组 `(manifest_id, file_index, file_size, chunk_size, blake3_root)` 与本次清单完全一致，一致则在 `TransferRsp.resume_offsets` 返回各文件已校验的未压缩偏移，否则按 `ManifestMismatch` 丢弃旧 `.part`/`.part.meta` 并从 0 重启。
@@ -275,13 +278,11 @@ stateDiagram-v2
 - **一期范围**（`DEC-004`/`DEC-017`/`DEC-018`）：实施 **`T0` + `T2` + `T4`**；`T1`（`DCUtR` 与 `quinn`）归 `Phase 2`；`T3`（`gridyard-server`）归 `Phase 1.5`。
 - **`OPEN-03` 参数初值**（schema 与合法边界已冻结，GA 以 `P0-A` 校准锁定）：单候选连接超时 `3 s`；Happy Eyeballs 交替间隔 `250 ms`；`T0` 总预算 `8 s`；`T2` 建链预算 `10 s`；固定端口 + 小范围回退。
 - **`T2` 中继契约**（沿用 `P0-M5`/`P0-M8` 实测语义）：临时 Peer Relay 须两端均可 TCP 触达且其使用者显式授权开启；配额保护（限速/连接上限/TTL 自动过期，`PENDING_IDLE = 30 s`、清扫周期 `200 ms`、转发缓冲 `64 KiB`）；双角色一次性 HMAC 票据（`RelayTicket`）防重放、错角色与过期（`TicketMalformed`/`TicketInvalid`/`TicketRoleMismatch`/`TicketExpired`/`TicketReplayed`）；`RelayReady` 之后仅盲转发单层 E2E TLS 1.3 密文，零落盘、零明文注入。
-- **`DEC-016` 端点侧守卫**（α/β 禁止中继聊天）：
-  1. **发送端**：本地判定连接为中继路径时拒开 `Chat` 流，返回 `ChatRelayForbidden`，保留草稿、禁自动重试；
-  2. **接收端**：中继路径连接上收到 `Kind=0x03 Chat` 流头 → `ChatRelayForbidden` 并重置该流；
-  3. **帧级**：中继路径连接上出现任何 `ChatMsg`/`ChatAck` → 丢弃并计 `rejected_relay_chat`，`delivered_chat_bytes` 恒为 `0`。
-  - 路径判定：本端连通引擎给出的层级与 `SessionOpen.path_tier` 任一为中继（`Tier2PeerRelay`/`Tier3ServerRelay`）即按中继处理。
-  - **策略开关**：`SessionOpen.chat_relay_policy` 与 `SessionAccept.chat_relay_policy`（取值 `Forbid` | `Allow`，**默认 `Forbid`**）。生效策略仅在双方均为 `Allow` 时为 `Allow`，否则 `Forbid`。α/β 构建恒发 `Forbid`，收到 `Allow` 按 `Forbid` 处理并记脱敏日志。`gridyard-proto` 状态机以构造参数接收生效策略，仅当策略为 `Allow` 且路径为中继时放行 `Chat` 流。
-  - GA 前按 `DEC-016` 修订切换为每会话独立开关（默认关闭，开启后常驻“经中继”徽章）。
+- **`DEC-016` 方案 A，端点侧守卫**。本地路径与 `SessionOpen.path_tier` 只要一方为 `Tier2PeerRelay` 或 `Tier3ServerRelay` 即按中继处理。直连行为不变。
+  1. 每条新连接的本端和对端意愿均初始化为 `ChatRelayPolicy::Forbid`。握手 `SessionOpen`、首个 `SessionAccept` 均发 `Forbid`，即使收到握手 `Allow` 也不视为用户授权。断连、连接替换、重连后不保留授权，不写历史、偏好或备份。
+  2. 先按 §5 核对连接 `Hello` 的 `effective_caps`。未协商到 `CAPS_RELAY_CHAT` 时保持禁聊，开启请求在本端返回 `ChatRelayForbidden`，不发策略更新帧，不影响文件互传。仅在双方支持、连接已建立并通过信任校验时，中继连接可在有序控制流上双向复用 `SessionAccept { generation: conn_gen, chat_relay_policy: Forbid | Allow }` 同步会话内显式意愿。更新仅适用于当前对端、当前连接和同一代次，不重做握手、不改变路径或代次。拒绝旧代及跨连接授权，更新失败不得推定同意。
+  3. `RelayChatGuard` 使用 `ChatRelayPolicy::effective(local, peer)`，仅双方均为 `Allow` 时放行。任一方关闭，本端立即收紧，对端收到撤销即收紧。未获双端授权时发送端拒开流并返回 `ChatRelayForbidden`，保留草稿且不自动重试。接收端拒绝并重置 `Kind=0x03` 流，逐帧丢弃 `ChatMsg` / `ChatAck`，计拒绝数，不新增交付字节。
+  4. 保持既有限速、正文上限与 E2E 加密。中继节点只盲转密文，不判断类型、不接触明文、不记录正文或凭据。桌面开启后在标题栏与输入区常驻「经中继」徽章，随时可关。IPC 见 `04` §2。
 - **`DEFAULT_DISCO_PORT = 35100`（`DEC-024` Wave 1 / `OPEN-03` 初值）**：桌面端启用 `disco_bind = 0.0.0.0:35100`（对齐 §13 `Hello` 金标准样例端口 `35100`，位于非特权区 `1024..=49151` 且避开门户 `8443`；支持 `GY_DISCO_PORT` 开发调试覆盖，GA 随 `P0-A` 校准锁定）。绑定失败时沿用临时端口 `0` 回退策略，并通过 `discovery_state_changed { listening, port_is_default }` 诚实上报。
 - **`B1` 有界重扫与 `B2` 只输 IP 单播询问规则（`DEC-024` Wave 1）**：
   - `rescan_peers` 触发固定 `2` 脉冲、间隔 `DISCOVERY_PULSE_INTERVAL = 200 ms`、UI 冷却 `10 s`，全局受 `MAX_DISCOVERY_RESPONSES_PER_SECOND = 32 pkt/s` 与 `MAX_DISCO_TARGETS = 8` 约束；
@@ -294,13 +295,15 @@ stateDiagram-v2
 - **`B9` 临时中继宿主会话级授权、配额与 `GYR1-` 整串邀请（`DEC-026` Wave 2）**：
   - 生产桌面默认 `relay_host_enabled = false`，`NodeCtx.relay_host_authorized: Arc<AtomicBool>` 仅在显式 `start_relay_host` 命令分支原子置位（失败回滚，不落 `app_preferences`、重启归 `false`）；`stop_relay_host` 经内部 oneshot 等待停稳后复位并由 `NodeActor` 单一发射点发出 `NetEvent::RelayHostChanged`。宿主持续运行至 `stop_relay_host`/停机，`RELAY_TICKET_TTL = 60 s` 仅代表单张票据寿命。
   - 配额/TTL 常量固化：`RELAY_TICKET_TTL = 60 s`、`RELAY_MAX_PAIRS = 8`（`16` 条腿）、`MAX_ISSUED_TICKETS = 8192`、`RELAY_PENDING_IDLE = 30 s`、`RELAY_SWEEP_PERIOD = 200 ms`、`RELAY_FORWARD_BUFFER_BYTES = 64 KiB`、`FORWARD_BYTES_PER_SECOND = 32 MiB/s`、邀请投递/前导/`RelayReady` 超时 `≤ 3 s`、`MsgType::RelayInvite = 0x0603`（载荷 `≤ 4096 B`）。
-  - `GYR1-` 整串邀请（纯剪贴板/QR 承载，不新增 `MsgType`、不改 `0x0603` 线帧）：`"GYR1-" + base64url_nopad(UTF8(紧凑 JSON))`，扁平六字段 `{"relay_addr","session_id","ticket_id","role","expires_at_ms","mac_hex"}`（`deny_unknown_fields`、`session_id` 非全零 32-hex、`ticket_id` 32-hex、`expires_at_ms` 十进制字符串、`mac_hex` 64-hex）；前端 `shared/relay_invite.ts` 校验后直映射既有 `join_relay`；凭据严禁入日志、`CoreError.detail` 或 Toast。`DEC-016` 端点侧拒聊 `ChatRelayForbidden` 不变。
+  - `GYR1-` 整串邀请（纯剪贴板/QR 承载，不新增 `MsgType`、不改 `0x0603` 线帧）：`"GYR1-" + base64url_nopad(UTF8(紧凑 JSON))`，扁平六字段 `{"relay_addr","session_id","ticket_id","role","expires_at_ms","mac_hex"}`（`deny_unknown_fields`、`session_id` 非全零 32-hex、`ticket_id` 32-hex、`expires_at_ms` 十进制字符串、`mac_hex` 64-hex）；前端 `shared/relay_invite.ts` 校验后直映射既有 `join_relay`；凭据严禁入日志、`CoreError.detail` 或 Toast。`DEC-016` 未双向授权时仍由端点拒聊并返回 `ChatRelayForbidden`。
 
 ## 13. 共享 JSON 契约夹具与金标准向量
 
 - **目录**：`crates/gridyard-proto/tests/fixtures/`（由 `T-010` W3-Proto 落地；实现与 Oracle 共用，Rust 集成测试逐向量断言）。
 - **通用结构**：每个文件为 `{ "schemaVersion": 1, "frozen": "FROZEN (v1.1, 2026-12-20)", "vectors": [ { "name": string, "input": object, "expect": object } ] }`；负向向量以 `expect.error` 给出 `02` 中的规范错误码字符串。
 - **Wave 1 / Wave 2 增量夹具口径（`DEC-024`–`DEC-027`）**：既有 `crates/gridyard-proto/tests/fixtures/*.v1.json` 与 `crates/gridyard-core/tests/fixtures/core_dtos.{v1,v1_2_ext,v1_3_wave1}.json` 保持零修改；Wave 2 全部新增命令/事件与边界样本统一写入独立夹具 `crates/gridyard-core/tests/fixtures/core_dtos.v1_3_wave2.json`（`schema: "gridyard.core_dto.v1_3_wave2"`）并配独立集成单测校验（`CoreCommand::TAGS = 36`、`CoreEvent::TAGS = 44`）。
+
+- **T-027**：只新增 `crates/gridyard-core/tests/fixtures/core_dtos.v1_4_t027.json`（`schema: "gridyard.core_dto.v1_4_t027"`），覆盖 §10、§12 的增量命令、状态及反例。保留上述四份 Core 夹具及全部协议夹具字节，TAGS 见 `04` §2。
 
 | 文件名 | 覆盖 | `input` / `expect` 要点 |
 | :--- | :--- | :--- |
@@ -347,7 +350,7 @@ stateDiagram-v2
 | `Coord`（`0x0601`）、`gridyard-server` WSS 443 帧封装与分区目录配额 | `Phase 1.5`（`T3`） | `P0-A` 证实跨 VLAN 仅 443 可达需求（`O4`）且 `OPEN-03` 闭环 |
 | `Spake2Pake` 配对方法与 `CAPS_SPAKE2` | `Phase 2` | `spake2` 离线缓存与许可审查 |
 | `RelayTicket` MAC 规范串、密钥分发与 `RelayInvite` 传递通道；`.part.meta` 内部编码格式（路径与 `replace_owned_state_file` 不变量已冻结于 `03`） | `T-011`（`gridyard-net` 实现细则，`M7`） | `T-010` 验收合并；线字段补遗须先登记 `DECISION-REGISTER` |
-| `chat_relay_policy = Allow` 生效与常驻“经中继”徽章 | GA | `DEC-016` 修订要求的每会话开关就绪并过 Oracle |
+| `chat_relay_policy = Allow` 生效与常驻“经中继”徽章 | GA 前（T-027） | 方案 A 已批准，独立 Oracle 仍按 GA 门禁验收 |
 | `mDNS` 发现（`mdns-sd`） | `Phase 2` | `mdns-sd` 离线缓存与许可审查 |
 
 ## 附录 A：`GY1-` 连接名片二进制布局、Crockford Base32 与跨平台物理网卡 IP 排序（`DEC-024` Wave 1）

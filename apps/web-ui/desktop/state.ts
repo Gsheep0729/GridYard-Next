@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Pure desktop state store and reducer covering all 32 CoreEvent variants,
+// Pure desktop state store and reducer covering all CoreEvent variants,
 // 12-select-10 fanout selection, per-peer chat draft preservation (DEC-016),
 // toast queue, portal lock/compat wall-clock timers, and R3 diagnostic reports.
 
@@ -44,6 +44,8 @@ import { canSelectFanoutPeer } from "../shared/trust_state_view.js";
 import type { TrustBackendState } from "../shared/trust_state_view.js";
 
 import { DISCONNECTED_PORTAL_SNAPSHOT, PREVIEW_HOST_ENV } from "./bridge.js";
+import { acknowledgeAttempt, applyStartReport, beginAttempt, expireAttempt } from "./fanout.js";
+import type { FanoutBatch } from "./fanout.js";
 
 export type DesktopViewId =
   | "conversations"
@@ -74,6 +76,21 @@ export type MaterialMode = "glass" | "balanced" | "solid";
 export type ThemePreference = "system" | "light" | "dark";
 export type ReducedMotionPreference = "auto" | "reduce";
 
+interface RelayRequest {
+  readonly allow: boolean;
+  readonly deadline: number;
+}
+
+interface RelayChat {
+  readonly sessionId: string;
+  readonly state: Extract<CoreEvent, { type: "relay_chat_policy_changed" }>["state"];
+  readonly request?: RelayRequest;
+  readonly failed?: "open" | "close";
+  readonly closedLocally?: boolean;
+  // host_env sends Started before replaying each live connection and policy.
+  readonly bootstrap?: "before_started" | "awaiting_replay_policy";
+}
+
 export interface PeerEntry {
   readonly peerId: string;
   readonly deviceName: string;
@@ -81,6 +98,8 @@ export interface PeerEntry {
   readonly tcpPort: number;
   readonly trustState: Exclude<TrustBackendState, "StoreCorruptOrUnreadable">;
   readonly tier: ConnTier | null;
+  readonly relayChat?: RelayChat;
+  readonly retiredRelaySessionId?: string;
   readonly lastSeenMs: number;
   readonly pairingCode: string | null;
   readonly pinnedFingerprint: string | null;
@@ -146,7 +165,7 @@ export interface ChatMessageEntry {
   readonly body: string;
   readonly utcMs: string;
   readonly tier: ConnTier | null;
-  readonly status: "sending" | "sent" | "delivered" | "duplicate" | "failed" | "received";
+  readonly status: "sending" | "sent" | "unconfirmed" | "delivered" | "duplicate" | "failed" | "received";
   readonly errorCode: string | null;
   readonly correlationId?: string | null;
   readonly statusNote?: string | null;
@@ -159,18 +178,6 @@ export interface SystemTimelineEvent {
   readonly timestampMs: number;
   readonly text: string;
   readonly tone: "neutral" | "warning" | "danger";
-}
-
-export interface SessionSavedFileRecord {
-  readonly id: string;
-  readonly fileName: string;
-  readonly finalPath: string;
-  readonly sizeBytes: string;
-  readonly sourceKind: "peer" | "portal";
-  readonly sourcePeerId: string | null;
-  readonly sourceName: string;
-  readonly savedAtMs: number;
-  readonly isDirectory: boolean;
 }
 
 export interface InquiryPreviewState {
@@ -291,6 +298,8 @@ export interface DesktopState {
   readonly fanoutSelectedPeerIds: readonly string[];
   readonly pendingSources: readonly string[];
   readonly fanoutSending: boolean;
+  readonly singleFanoutSources?: readonly string[];
+  readonly fanoutBatches: readonly FanoutBatch[];
   readonly transfers: Readonly<Record<string, TransferRecord>>;
   readonly transferOrder: readonly string[];
   readonly chatMessagesByPeer: Readonly<Record<string, readonly ChatMessageEntry[]>>;
@@ -317,6 +326,8 @@ export interface DesktopState {
   readonly persistentError: CoreErrorNotice | null;
   readonly toasts: ToastQueueState;
   readonly unreadChatCount: number;
+  readonly unreadByPeer: Readonly<Record<string, number>>;
+  readonly windowForeground: boolean;
   readonly discoveryListening: boolean | null;
   readonly discoveryPortIsDefault: boolean | null;
   readonly knownPeersTruncated: boolean;
@@ -333,7 +344,6 @@ export interface DesktopState {
   readonly offlineSendProbeByPeer: Readonly<Record<string, OfflineSendProbeState>>;
   readonly inquiryPreview: InquiryPreviewState | null;
   readonly systemEventsByPeer: Readonly<Record<string, readonly SystemTimelineEvent[]>>;
-  readonly sessionSavedFiles: readonly SessionSavedFileRecord[];
   readonly preferences: PreferencesSnapshotValues;
   readonly preferencesLoaded: boolean;
   readonly unreadablePreference: PreferenceKey | null;
@@ -376,6 +386,7 @@ export function createInitialDesktopState(isPreview: boolean): DesktopState {
     fanoutSelectedPeerIds: [],
     pendingSources: [],
     fanoutSending: false,
+    fanoutBatches: [],
     transfers: {},
     transferOrder: [],
     chatMessagesByPeer: {},
@@ -402,6 +413,8 @@ export function createInitialDesktopState(isPreview: boolean): DesktopState {
     persistentError: null,
     toasts: createToastQueue("conversations"),
     unreadChatCount: 0,
+    unreadByPeer: {},
+    windowForeground: true,
     discoveryListening: null,
     discoveryPortIsDefault: null,
     knownPeersTruncated: false,
@@ -418,7 +431,6 @@ export function createInitialDesktopState(isPreview: boolean): DesktopState {
     offlineSendProbeByPeer: {},
     inquiryPreview: null,
     systemEventsByPeer: {},
-    sessionSavedFiles: [],
     preferences: DEFAULT_PREFERENCES,
     preferencesLoaded: false,
     unreadablePreference: null,
@@ -446,6 +458,7 @@ export function createInitialDesktopState(isPreview: boolean): DesktopState {
 }
 
 export type DesktopAction =
+  | { readonly type: "WINDOW_FOREGROUND"; readonly active: boolean }
   | { readonly type: "SERVICE_CONNECTED" | "SERVICE_DISCONNECTED" | "SERVICE_RECONNECT" }
   | { readonly type: "PREFERENCE_UNREADABLE"; readonly key: PreferenceKey }
   | { readonly type: "START_INQUIRY"; readonly id: number; readonly address: string; readonly atMs: number }
@@ -468,9 +481,12 @@ export type DesktopAction =
   | { readonly type: "SET_BACKUP_MANIFEST"; readonly manifest: BackupManifest }
   | { readonly type: "SELECT_CHAT_PEER"; readonly peerId: string | null }
   | { readonly type: "SET_CHAT_DRAFT"; readonly peerId: string; readonly draft: string }
+  | { readonly type: "REQUEST_RELAY_CHAT" | "RELAY_CHAT_REQUEST_FAILED"; readonly peerId: string;
+      readonly sessionId: string; readonly request: RelayRequest }
   | {
       readonly type: "ADD_LOCAL_CHAT_SENDING";
       readonly peerId: string;
+      readonly atMs?: number;
       readonly body: string;
       readonly tier: ConnTier | null;
       readonly correlationId?: string;
@@ -481,7 +497,10 @@ export type DesktopAction =
   | { readonly type: "SELECT_FIRST_TEN_FANOUT" }
   | { readonly type: "CLEAR_FANOUT" }
   | { readonly type: "FILE_SEND_RESULT"; readonly peerId: string; readonly ok: boolean; readonly paths: readonly string[] }
-  | { readonly type: "SET_FANOUT_SENDING"; readonly busy: boolean }
+  | { readonly type: "SET_FANOUT_SENDING"; readonly busy: boolean; readonly sources?: readonly string[]; readonly ok?: boolean }
+  | { readonly type: "BEGIN_FANOUT_BATCH"; readonly batch: FanoutBatch }
+  | { readonly type: "FANOUT_ACK"; readonly id: string; readonly attempt: number; readonly accepted: boolean | null }
+  | { readonly type: "DISMISS_FANOUT_BATCH"; readonly id: string }
   | { readonly type: "ADD_PENDING_SOURCES"; readonly paths: readonly string[] }
   | { readonly type: "REMOVE_PENDING_SOURCE"; readonly path: string }
   | { readonly type: "CLEAR_PENDING_SOURCES" }
@@ -510,7 +529,7 @@ export type DesktopAction =
   | { readonly type: "MARK_OFFLINE_SEND_FAILED"; readonly peerId: string; readonly statusNote?: string }
   | { readonly type: "CLEAR_OFFLINE_SEND_PROBE"; readonly peerId: string }
   | { readonly type: "ADD_LOCAL_CHAT_FAILED"; readonly peerId: string; readonly body: string; readonly statusNote: string }
-  | { readonly type: "REMOVE_SESSION_SAVED_FILE"; readonly id: string }
+  | { readonly type: "INVALIDATE_SAVED_ITEM"; readonly item: DtoReceivedFile }
   | { readonly type: "SET_RECEIVED_FILES_FILTER"; readonly patch: Partial<ReceivedFilesFilter> }
   | { readonly type: "SET_RECEIVED_FILES_LOADING"; readonly loading: boolean; readonly append?: boolean }
   | { readonly type: "SET_PEER_TIMELINE_LOADING"; readonly peerId: string; readonly loading: boolean }
@@ -544,6 +563,46 @@ export function peerToDtoTarget(peer: PeerEntry): DtoTarget {
   };
 }
 
+export function isRelayPeer(peer: PeerEntry): boolean {
+  return peer.tier === 2 || peer.tier === 3;
+}
+
+export function deliveryTarget(peer: PeerEntry): DtoTarget {
+  // A known peer may lack a direct endpoint. Let Core use an existing link
+  // or report that peer unavailable without rejecting the entire batch.
+  // The DTO needs a nonzero port, but no address means no dial.
+  return peer.tcpPort <= 0
+    ? { peer_id: peer.peerId, addresses: [], tcp_port: 35200 }
+    : peerToDtoTarget(peer);
+}
+
+export function canSendChat(state: DesktopState, peer: PeerEntry): boolean {
+  return state.trustStoreState === "healthy" && peer.trustState === "Trusted" &&
+    (!isRelayPeer(peer) || peer.relayChat?.state === "allowed");
+}
+
+function retireRelay(peer: PeerEntry): PeerEntry {
+  return peer.relayChat
+    ? { ...peer, retiredRelaySessionId: peer.relayChat.sessionId, relayChat: undefined }
+    : peer;
+}
+
+function failRelayRequest(chat: RelayChat): RelayChat {
+  return { ...chat, request: undefined, failed: chat.request?.allow ? "open" : "close", closedLocally: true };
+}
+
+function expireRelayRequests(peers: DesktopState["peers"], nowMs: number): DesktopState["peers"] {
+  let updated: Record<string, PeerEntry> | undefined;
+  for (const peer of Object.values(peers)) {
+    const chat = peer.relayChat;
+    if (chat?.request && chat.request.deadline <= nowMs) {
+      updated ??= { ...peers };
+      updated[peer.peerId] = { ...peer, relayChat: failRelayRequest(chat) };
+    }
+  }
+  return updated ?? peers;
+}
+
 export function pairingFilePreview(state: DesktopState) {
   const pending = state.pendingUnpairedSend;
   const modal = state.pairingModal;
@@ -561,6 +620,7 @@ export function pairingFilePreview(state: DesktopState) {
 }
 
 export function formatErrorCopy(code: string): string {
+  if (code === "ChatRelayForbidden") return "双方尚未同时开启聊天，请在本次连接中确认。";
   if (code === "StoreCorruptOrUnreadable" || code === "TrustPinsCorrupted") {
     return "配对记录读不出来，已暂停自动连接与互传。";
   }
@@ -580,7 +640,7 @@ export function deliveryErrorCopy(code: string, view: DesktopViewId): string {
 }
 
 // Only a target failure and the matching zero-start rejection share a toast.
-// Core has no batch ID. Keep this scoped to its start errors and the live queue.
+// Unbatched commands have no correlation ID. Keep this scoped to their start errors.
 const START_ERROR_PREFIX = "transfer-start-error-";
 function startErrorId(code: string): string | null {
   return ["IoError", "PeerDisconnected", "NoReachablePath", "ProtocolViolation", "CodecError"].includes(code)
@@ -671,16 +731,6 @@ function appendSystemEvent(
   };
 }
 
-function joinReceivePath(baseDir: string | null, fileName: string): string {
-  if (baseDir === null || baseDir.trim().length === 0) {
-    return fileName;
-  }
-  const trimmed = baseDir.trim();
-  const sep = trimmed.includes("\\") ? "\\" : "/";
-  const normalized = trimmed.endsWith("/") || trimmed.endsWith("\\") ? trimmed.slice(0, -1) : trimmed;
-  return `${normalized}${sep}${fileName}`;
-}
-
 function assertNever(x: never): never {
   throw new Error(`Unhandled CoreEvent variant: ${String(x)}`);
 }
@@ -691,7 +741,9 @@ function upsertPeer(
   updater: (existing: PeerEntry | undefined) => PeerEntry,
 ): { peers: Readonly<Record<string, PeerEntry>>; peerOrder: readonly string[] } {
   const existing = state.peers[peerId];
-  const next = updater(existing);
+  const updated = updater(existing);
+  const next = existing?.trustState === "Trusted" && updated.trustState !== "Trusted"
+    ? retireRelay(updated) : updated;
   const peerOrder = state.peerOrder.includes(peerId)
     ? state.peerOrder
     : [...state.peerOrder, peerId];
@@ -770,6 +822,39 @@ function failChat(state: DesktopState, msg: ChatMessageEntry, statusNote: string
     pendingChatByCorrelationId: removePendingCorrelationForMsg(state.pendingChatByCorrelationId, msgId),
     lastPendingChatMsgByPeer: updateLastPendingAfterConsume(state.lastPendingChatMsgByPeer, peerId, msgId, updated),
   };
+}
+
+function isSentViaRelay(msg: ChatMessageEntry): boolean {
+  return msg.direction === "out" && (msg.tier === 2 || msg.tier === 3) && msg.status === "sent";
+}
+
+function deliveryUnconfirmed(state: DesktopState, msg: ChatMessageEntry): DesktopState {
+  const { peerId } = msg;
+  const list = state.chatMessagesByPeer[peerId] ?? [];
+  const updated = list.map((m) => m === msg ? {
+    ...m, status: "unconfirmed" as const, statusNote: "送达状态未确认，请核对后再重试",
+  } : m);
+  return {
+    ...state,
+    chatMessagesByPeer: { ...state.chatMessagesByPeer, [peerId]: updated },
+    chatDraftsByPeer: state.draftOwnerByPeer[peerId] === (msg.correlationId ?? msg.msgId)
+      ? { ...state.chatDraftsByPeer, [peerId]: msg.body } : state.chatDraftsByPeer,
+  };
+}
+
+function interruptPendingChats(state: DesktopState, peerId?: string): DesktopState {
+  // A broken event stream cannot establish delivery. Restore only the draft
+  // still owned by that send. A later exact acknowledgement may reconcile it.
+  let next = state;
+  const lists = peerId ? [state.chatMessagesByPeer[peerId] ?? []] : Object.values(state.chatMessagesByPeer);
+  for (const list of lists) {
+    for (const msg of list) {
+      if (msg.direction === "out" && msg.status === "sending") {
+        next = failChat(next, msg, "发送结果未确认，请核对后再重试", true);
+      } else if (isSentViaRelay(msg)) next = deliveryUnconfirmed(next, msg);
+    }
+  }
+  return next;
 }
 
 function resolvePendingChatAck(
@@ -868,6 +953,53 @@ function settleInquiry(state: DesktopState, address: string): DesktopState {
     inquiriesInFlight: state.inquiriesInFlight.filter((attempt) => attempt.id !== reply.id),
     pendingInquiry: state.pendingInquiry?.id === reply.id ? null : state.pendingInquiry,
   };
+}
+
+function withUnread(unreadByPeer: DesktopState["unreadByPeer"]) {
+  return { unreadByPeer, unreadChatCount: Object.values(unreadByPeer).reduce((n, count) => n + count, 0) };
+}
+
+// Mirror storage's truncate_chars until list_recent_conversations returns.
+// Count Unicode scalar values, replace controls, and never use an unsent draft.
+function withChatPreview(state: DesktopState, message: ChatMessageEntry): DesktopState {
+  const current = state.recentConversations.find((c) => c.peer_id === message.peerId);
+  if (current && (BigInt(current.last_activity_ms) > BigInt(message.utcMs) ||
+      (current.last_activity_ms === message.utcMs && current.last_kind === "transfer"))) return state;
+  const latest: DtoRecentConversation = {
+    peer_id: message.peerId, last_activity_ms: message.utcMs,
+    last_kind: "chat", last_preview: [...message.body].slice(0, 80).join("").replace(/\p{Cc}/gu, " "),
+    unread_count: String(state.unreadByPeer[message.peerId] ?? 0),
+  };
+  const rows = [latest, ...state.recentConversations.filter((c) => c.peer_id !== message.peerId)];
+  rows.sort((a, b) => Number(BigInt(b.last_activity_ms) - BigInt(a.last_activity_ms)) ||
+    a.peer_id.localeCompare(b.peer_id));
+  return { ...state, recentConversations: rows.slice(0, 50),
+    recentConversationsTruncated: state.recentConversationsTruncated || rows.length > 50 };
+}
+
+function acceptDelivered(state: DesktopState, msg: ChatMessageEntry, duplicate: boolean): DesktopState {
+  const { peerId } = msg;
+  const messages = (state.chatMessagesByPeer[peerId] ?? []).map((m): ChatMessageEntry =>
+    m === msg ? { ...m, status: duplicate ? "duplicate" : "delivered", statusNote: null } : m);
+  const ownsDraft = state.draftOwnerByPeer[peerId] === (msg.correlationId ?? msg.msgId);
+  return withChatPreview({
+    ...state,
+    chatDraftsByPeer: ownsDraft && msg.status === "unconfirmed"
+      ? { ...state.chatDraftsByPeer, [peerId]: "" } : state.chatDraftsByPeer,
+    chatMessagesByPeer: { ...state.chatMessagesByPeer, [peerId]: messages },
+  }, msg);
+}
+
+export function isViewingPeer(state: DesktopState, peerId: string): boolean {
+  return state.windowForeground && state.activeView === "conversations" &&
+    state.selectedPeerForChat === peerId && state.peers[peerId] !== undefined;
+}
+
+function clearViewedUnread(state: DesktopState, view: DesktopViewId, peerId: string | null) {
+  if (!state.windowForeground || view !== "conversations" || !peerId || !state.peers[peerId] ||
+      !state.unreadByPeer[peerId]) return {};
+  const { [peerId]: _viewed, ...others } = state.unreadByPeer;
+  return withUnread(others);
 }
 
 function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
@@ -1038,14 +1170,28 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
     }
 
     case "peer_connection_changed": {
+      const previous = state.peers[event.peer_id];
       const nextTier: ConnTier | null =
         !event.connected || event.path_tier === null
           ? null
           : connTierEnumToNumber(event.path_tier);
+      // A new subscription can observe a join before host_env's Started.
+      // Its first same-tier replay is not a disconnect. Keep only a closed
+      // generation floor until the following authoritative Forbid arrives.
+      const early = previous?.relayChat;
+      if (state.started && early?.bootstrap === "before_started" && previous?.tier === nextTier &&
+          isRelayPeer(previous) && early.state === "forbid" && !early.request && !early.failed) {
+        return {
+          ...state,
+          peers: { ...state.peers, [event.peer_id]: {
+            ...previous, relayChat: { ...early, bootstrap: "awaiting_replay_policy" },
+          } },
+        };
+      }
       const updated = upsertPeer(state, event.peer_id, (existing) => {
         const base = existing ?? makeDefaultPeer(event.peer_id, nowMs);
         return {
-          ...base,
+          ...retireRelay(base),
           tier: nextTier,
           presence: event.connected ? "online" : "recently_seen",
           lastSeenMs: nowMs,
@@ -1056,22 +1202,51 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         const { [event.peer_id]: _cleared, ...rest } = nextProbes;
         nextProbes = rest;
       }
-      const nextSystemEvents =
-        event.connected && (nextTier === 2 || nextTier === 3)
-          ? appendSystemEvent(state.systemEventsByPeer, event.peer_id, {
-              id: `sys-relay-${event.peer_id}-${nextTier}`,
-              peerId: event.peer_id,
-              timestampMs: nowMs,
-              text: "当前经中继连接，仅支持传文件",
-              tone: "warning",
-            })
-          : state.systemEventsByPeer;
+      let nextSystemEvents = state.systemEventsByPeer;
+      const overRelay = nextTier === 2 || nextTier === 3;
+      if (overRelay || (previous && isRelayPeer(previous))) {
+        const index = nextSystemEvents[event.peer_id]?.length ?? 0;
+        nextSystemEvents = appendSystemEvent(nextSystemEvents, event.peer_id, {
+          id: `sys-relay-${event.peer_id}-${String(index).padStart(8, "0")}`,
+          peerId: event.peer_id,
+          timestampMs: nowMs,
+          text: overRelay ? "已通过临时中继连接" : nextTier === 0 || nextTier === 1 ? "已切换为直连"
+            : "临时中继已断开。发送时会尝试重新连接。",
+          tone: overRelay ? "warning" : "neutral",
+        });
+      }
       return {
-        ...state,
+        ...(previous?.relayChat ? interruptPendingChats(state, event.peer_id) : state),
         ...updated,
         offlineSendProbeByPeer: nextProbes,
         systemEventsByPeer: nextSystemEvents,
       };
+    }
+
+    case "relay_chat_policy_changed": {
+      const peer = state.peers[event.peer_id];
+      if (!peer || !isRelayPeer(peer) || state.trustStoreState !== "healthy" ||
+          peer.trustState === "MismatchLocked" || peer.trustState === "Revoked") return state;
+      const chat = peer.relayChat;
+      // Only host_env can replay an already enabled link to a new WebView.
+      // A live replacement must start with Forbid and a newer generation.
+      if (chat?.bootstrap === "awaiting_replay_policy") {
+        if (event.state !== "forbid" || BigInt(event.session_id) < BigInt(chat.sessionId)) return state;
+      } else if (chat && chat.sessionId !== event.session_id) return state;
+      if (!chat && state.serviceStatus !== "connecting" && event.state !== "forbid") return state;
+      if (!chat && peer.retiredRelaySessionId &&
+          (event.state !== "forbid" || BigInt(event.session_id) <= BigInt(peer.retiredRelaySessionId))) return state;
+      if (chat?.closedLocally && event.state !== "forbid") return state;
+      // The peer can opt in just before our request reaches Core. Their update
+      // still reads Forbid locally, and does not acknowledge our own request.
+      if (chat?.request?.allow && event.state === "forbid") return state;
+      const relayChat: RelayChat = {
+        sessionId: event.session_id, state: event.state, closedLocally: event.state === "forbid",
+        bootstrap: state.serviceStatus === "connecting" && !state.started ? "before_started" : undefined,
+      };
+      const next = chat?.state === "allowed" && event.state !== "allowed"
+        ? interruptPendingChats(state, event.peer_id) : state;
+      return { ...next, peers: { ...state.peers, [event.peer_id]: { ...peer, relayChat } } };
     }
 
     case "pairing_code": {
@@ -1348,34 +1523,8 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       const total = nextFiles.reduce((sum, f) => sum + BigInt(f.bytesDone), 0n).toString();
       const savedTotal = nextFiles.filter((f) => f.savedFinalName !== null).length;
       const incompleteTotal = Math.max(0, existing.totalFiles - savedTotal);
-      let nextSavedFiles = state.sessionSavedFiles;
-      if (existing.direction === "recv" || existing.direction === "web_recv") {
-        const fileId = `${event.session_id}:${event.file_index}`;
-        if (!nextSavedFiles.some((f) => f.id === fileId)) {
-          const matchedFile = existing.files.find((f) => f.index === event.file_index);
-          const dirBase = state.receiveDirOverride ?? state.hostEnv.receive_dir;
-          nextSavedFiles = [
-            {
-              id: fileId,
-              fileName: event.final_name,
-              finalPath: joinReceivePath(dirBase, event.final_name),
-              sizeBytes: matchedFile?.size ?? "0",
-              sourceKind: existing.direction === "web_recv" ? "portal" : "peer",
-              sourcePeerId: existing.peerId,
-              sourceName:
-                existing.direction === "web_recv"
-                  ? "手机传文件"
-                  : getPeerDisplayName(state, existing.peerId),
-              savedAtMs: nowMs,
-              isDirectory: existing.isDirectory,
-            },
-            ...nextSavedFiles,
-          ];
-        }
-      }
       return {
         ...state,
-        sessionSavedFiles: nextSavedFiles,
         transfers: {
           ...state.transfers,
           [event.session_id]: {
@@ -1489,17 +1638,22 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         status: "received",
         errorCode: null,
       };
-      const isViewingThisPeer =
-        state.activeView === "conversations" && state.selectedPeerForChat === event.peer_id;
-      return {
+      const isViewingThisPeer = isViewingPeer(state, event.peer_id);
+      return withChatPreview({
         ...state,
         chatMessagesByPeer: {
           ...state.chatMessagesByPeer,
           [event.peer_id]: [...list, entry],
         },
-        unreadChatCount: isViewingThisPeer ? state.unreadChatCount : state.unreadChatCount + 1,
-      };
+        ...(!isViewingThisPeer && withUnread({
+          ...state.unreadByPeer,
+          [event.peer_id]: (state.unreadByPeer[event.peer_id] ?? 0) + 1,
+        })),
+      }, entry);
     }
+
+    case "broadcast_start_report":
+      return applyStartReport(state, event);
 
     case "chat_sent": {
       // 1) Preferred DEC-023 path: match exact correlation_id, fail-closed on prototype keys or peer_id disagreement.
@@ -1559,25 +1713,19 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
     }
 
     case "chat_delivered": {
-      const nextByPeer: Record<string, readonly ChatMessageEntry[]> = {};
-      for (const [peerId, list] of Object.entries(state.chatMessagesByPeer)) {
-        nextByPeer[peerId] = list.map((m) =>
-          m.msgId === event.msg_id && m.direction === "out" && m.status === "sent"
-            ? { ...m, status: event.status === "Delivered" ? "delivered" : "duplicate" }
-            : m,
-        );
-      }
-      return {
-        ...state,
-        chatMessagesByPeer: nextByPeer,
-      };
+      const matches = Object.values(state.chatMessagesByPeer).flatMap((list) => list.filter((m) =>
+        m.msgId === event.msg_id && m.direction === "out" && (m.status === "sent" || m.status === "unconfirmed")));
+      const msg = matches.length === 1 ? matches[0] : undefined;
+      return msg ? acceptDelivered(state, msg, event.status === "Duplicate") : state;
     }
 
     case "chat_failed": {
       const matches = Object.values(state.chatMessagesByPeer).flatMap((list) => list.filter((m) =>
         m.direction === "out" && (event.msg_id === null ? m.status === "sending"
-          : m.msgId === event.msg_id && (m.status === "sent" || m.status === "sending"))));
+          : m.msgId === event.msg_id)));
       const match = matches.length === 1 ? matches[0] : undefined;
+      if (match && match.status !== "sent" && match.status !== "sending") return state;
+      if (match && isSentViaRelay(match)) return deliveryUnconfirmed(state, match);
       const detail = deliveryErrorCopy(event.code, state.activeView);
       return {
         ...(match ? failChat(state, match, "未发送", false, event.code) : state),
@@ -1699,27 +1847,8 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       };
 
     case "web_portal_upload_completed": {
-      const fileId = `portal:${event.sha256_hex}:${event.file_name}`;
-      const dirBase = state.receiveDirOverride ?? state.hostEnv.receive_dir;
-      const nextSavedFiles = state.sessionSavedFiles.some((f) => f.id === fileId)
-        ? state.sessionSavedFiles
-        : [
-            {
-              id: fileId,
-              fileName: event.file_name,
-              finalPath: joinReceivePath(dirBase, event.file_name),
-              sizeBytes: event.bytes,
-              sourceKind: "portal" as const,
-              sourcePeerId: null,
-              sourceName: "手机传文件",
-              savedAtMs: nowMs,
-              isDirectory: false,
-            },
-            ...state.sessionSavedFiles,
-          ];
       return {
         ...state,
-        sessionSavedFiles: nextSavedFiles,
         portalLastUploadNotice: `已完成接收 ${event.file_name}`,
         toasts: pushToast(
           state.toasts,
@@ -1750,9 +1879,12 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
         ...state,
         portal: {
           ...state.portal,
+          // Neither PIN is carried by this event. Wait for the owning
+          // session's newest snapshot, including on expiry and manual return.
+          current_pin: null,
           compat_enabled: event.enabled,
           compat_port: event.enabled ? event.port : null,
-          compat_pin: event.enabled ? state.portal.compat_pin : null,
+          compat_pin: null,
           compat_expires_at_ms: event.enabled ? (event.expires_at_ms ?? null) : null,
         },
         httpCompatDialogOpen: event.enabled ? false : state.httpCompatDialogOpen,
@@ -1817,7 +1949,7 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           lastSeenMs: Number.isFinite(parsedLastSeen) ? parsedLastSeen : base.lastSeenMs,
           presence: base.tier !== null && base.tier !== 4 ? "online" : item.presence,
         };
-        nextPeers = { ...nextPeers, [item.peer_id]: nextPeer };
+        nextPeers = { ...nextPeers, [item.peer_id]: item.visual_state === "Trusted" ? nextPeer : retireRelay(nextPeer) };
         if (!nextOrder.includes(item.peer_id)) {
           nextOrder = [...nextOrder, item.peer_id];
         }
@@ -1848,7 +1980,16 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
     }
 
     case "peer_timeline_page": {
-      const existingMsgs = state.chatMessagesByPeer[event.peer_id] ?? [];
+      // A reconnect may have missed chat_delivered. Only a persisted, delivered
+      // send with the same peer and message ID can resolve that uncertainty.
+      let reconciled = state;
+      for (const item of event.items) {
+        if (item.kind !== "chat" || item.direction !== "send" || item.delivery_state !== "delivered") continue;
+        const msg = reconciled.chatMessagesByPeer[event.peer_id]?.find((m) => m.msgId === item.msg_id &&
+          m.direction === "out" && (m.status === "unconfirmed" || isSentViaRelay(m)));
+        if (msg) reconciled = acceptDelivered(reconciled, msg, false);
+      }
+      const existingMsgs = reconciled.chatMessagesByPeer[event.peer_id] ?? [];
       const seenMsgIds = new Set(existingMsgs.map((m) => m.msgId));
       const mergedMsgs: ChatMessageEntry[] = [...existingMsgs];
       const nextTransfers: Record<string, TransferRecord> = { ...state.transfers };
@@ -1940,9 +2081,9 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
       });
 
       return {
-        ...state,
+        ...reconciled,
         chatMessagesByPeer: {
-          ...state.chatMessagesByPeer,
+          ...reconciled.chatMessagesByPeer,
           [event.peer_id]: mergedMsgs,
         },
         transfers: nextTransfers,
@@ -1961,15 +2102,21 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
     }
 
     case "recent_conversations_snapshot": {
-      const totalUnread = event.conversations.reduce((sum, conv) => {
-        const n = Number(conv.unread_count);
-        return Number.isFinite(n) && n > 0 ? sum + n : sum;
-      }, 0);
+      // A degraded store emits empty placeholder pages. They cannot invalidate
+      // live arrivals. A truncated page is authoritative only for its own rows.
+      if ((state.historyDegradedNotice || (state.started && !state.historyAvailable)) &&
+          event.conversations.length === 0) return state;
+      const counts: Record<string, number> = event.truncated ? { ...state.unreadByPeer } : {};
+      for (const conv of event.conversations) {
+        const viewed = isViewingPeer(state, conv.peer_id);
+        if (viewed || conv.unread_count === "0") delete counts[conv.peer_id];
+        else counts[conv.peer_id] = Number(conv.unread_count);
+      }
       return {
         ...state,
         recentConversations: event.conversations,
         recentConversationsTruncated: event.truncated,
-        unreadChatCount: state.activeView === "conversations" ? state.unreadChatCount : totalUnread,
+        ...withUnread(counts),
       };
     }
 
@@ -2168,6 +2315,10 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
 
 export function reduceDesktopState(state: DesktopState, action: DesktopAction): DesktopState {
   switch (action.type) {
+    case "WINDOW_FOREGROUND": {
+      const next = { ...state, windowForeground: action.active };
+      return { ...next, ...clearViewedUnread(next, next.activeView, next.selectedPeerForChat) };
+    }
     case "SERVICE_CONNECTED":
       return { ...state, serviceStatus: "connected" };
     case "PREFERENCE_UNREADABLE":
@@ -2175,7 +2326,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
     case "SERVICE_DISCONNECTED":
     case "SERVICE_RECONNECT":
       return {
-        ...state,
+        ...interruptPendingChats(state),
         serviceStatus: action.type === "SERVICE_DISCONNECTED" ? "disconnected" : "connecting",
         started: false,
         preferencesLoaded: false,
@@ -2196,6 +2347,9 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         peers: {},
         peerOrder: [],
         fanoutSelectedPeerIds: [],
+        ...expireAttempt(state, Infinity),
+        fanoutSending: false,
+        singleFanoutSources: undefined,
         portal: DISCONNECTED_PORTAL_SNAPSHOT,
         portalBusy: false,
         portalWarning: null,
@@ -2257,7 +2411,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         ...state,
         activeView: action.view,
         toasts: switchToastView(state.toasts, action.view),
-        unreadChatCount: action.view === "conversations" ? 0 : state.unreadChatCount,
+        ...clearViewedUnread(state, action.view, state.selectedPeerForChat),
       };
     }
 
@@ -2280,7 +2434,11 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
     case "SET_PORTAL_SNAPSHOT":
       return {
         ...state,
-        portal: action.snapshot,
+        portal: action.snapshot.compat_enabled
+          ? { ...action.snapshot, current_pin: null,
+              compat_pin: action.snapshot.compat_pin === action.snapshot.current_pin ? null : action.snapshot.compat_pin }
+          : { ...action.snapshot, compat_pin: null, compat_port: null, compat_expires_at_ms: null },
+        httpCompatDialogOpen: action.snapshot.compat_enabled ? false : state.httpCompatDialogOpen,
       };
 
     case "SET_MATERIAL":
@@ -2316,7 +2474,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         ...state,
         selectedPeerForChat: action.peerId,
         diagnosticReport: state.selectedPeerForChat === action.peerId ? state.diagnosticReport : null,
-        unreadChatCount: state.activeView === "conversations" ? 0 : state.unreadChatCount,
+        ...clearViewedUnread(state, state.activeView, action.peerId),
       };
 
     case "SET_CHAT_DRAFT":
@@ -2329,6 +2487,24 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         },
       };
 
+    case "REQUEST_RELAY_CHAT":
+    case "RELAY_CHAT_REQUEST_FAILED": {
+      const peer = state.peers[action.peerId];
+      const chat = peer?.relayChat;
+      if (!peer || !chat || chat.bootstrap === "awaiting_replay_policy" ||
+          !isRelayPeer(peer) || chat.sessionId !== action.sessionId ||
+          peer.trustState !== "Trusted" || state.trustStoreState !== "healthy") return state;
+      const failed = action.type === "RELAY_CHAT_REQUEST_FAILED";
+      if (failed ? chat.request !== action.request : chat.request !== undefined) return state;
+      // Closing blocks sends immediately. Enabling waits for the Core event,
+      // irrespective of the command promise's resolution order.
+      const relayChat: RelayChat = failed ? failRelayRequest(chat) : {
+        sessionId: chat.sessionId, state: "forbid", request: action.request, closedLocally: !action.request.allow,
+      };
+      const next = !failed && !action.request.allow ? interruptPendingChats(state, action.peerId) : state;
+      return { ...next, peers: { ...state.peers, [action.peerId]: { ...peer, relayChat } } };
+    }
+
     case "ADD_LOCAL_CHAT_SENDING": {
       nextLocalChatSeq += 1;
       const msgId = action.correlationId ? `local-${action.correlationId}` : `local-${state.nowMs}-${nextLocalChatSeq}`;
@@ -2339,7 +2515,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         peerId: action.peerId,
         direction: "out",
         body: action.body,
-        utcMs: String(state.nowMs),
+        utcMs: String(action.atMs ?? state.nowMs),
         tier: action.tier,
         status: "sending",
         errorCode: null,
@@ -2421,11 +2597,28 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
     case "CLEAR_FANOUT":
       return { ...state, fanoutSelectedPeerIds: [] };
 
+    case "FANOUT_ACK":
+      return acknowledgeAttempt(state, action.id, action.attempt, action.accepted);
+    case "DISMISS_FANOUT_BATCH":
+      return {
+        ...state,
+        fanoutBatches: state.fanoutBatches.filter((batch) => batch.id !== action.id || batch.deadline !== null),
+      };
+    case "BEGIN_FANOUT_BATCH":
+      return state.fanoutSending ? state : {
+        ...state, ...beginAttempt(state, action.batch),
+        toasts: { ...state.toasts, items: state.toasts.items.filter((item) => !item.id.startsWith(START_ERROR_PREFIX)) },
+      };
     case "SET_FANOUT_SENDING":
+      // A reply from a previous service connection cannot consume a new
+      // selection or release another batch's lock, even for identical paths.
+      if (!action.busy && action.sources !== state.singleFanoutSources) return state;
       // A retry can partially succeed before the previous refusal expires.
       return {
         ...state,
         fanoutSending: action.busy,
+        singleFanoutSources: action.busy ? action.sources : undefined,
+        pendingSources: action.ok ? state.pendingSources.filter((path) => !action.sources?.includes(path)) : state.pendingSources,
         toasts: action.busy
           ? { ...state.toasts, items: state.toasts.items.filter((item) => !item.id.startsWith(START_ERROR_PREFIX)) }
           : state.toasts,
@@ -2517,7 +2710,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         ...state,
         peers: {
           ...state.peers,
-          [action.peerId]: { ...existing, tier: action.tier },
+          [action.peerId]: { ...retireRelay(existing), tier: action.tier },
         },
       };
     }
@@ -2542,6 +2735,8 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
       return {
         ...state,
         nowMs: action.nowMs,
+        ...expireAttempt(state, action.nowMs),
+        peers: expireRelayRequests(state.peers, action.nowMs),
         pendingUnpairedSend: state.pendingUnpairedSend && action.nowMs >= state.pendingUnpairedSend.expiresAtMs
           ? null : state.pendingUnpairedSend,
         pendingInquiry: state.pendingInquiry && action.nowMs >= state.pendingInquiry.deadline ? null : state.pendingInquiry,
@@ -2586,6 +2781,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
       };
 
     case "CHAT_SEND_FAILED": {
+      if (state.serviceStatus === "disconnected") return state;
       const msg = state.chatMessagesByPeer[action.peerId]?.find((m) =>
         m.correlationId === action.correlationId && (m.status === "sending" || (m.awaitingLateAck && !action.timedOut)));
       return msg ? failChat(state, msg, action.statusNote, action.timedOut) : state;
@@ -2636,15 +2832,13 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
       };
     }
 
-    case "REMOVE_SESSION_SAVED_FILE":
+    case "INVALIDATE_SAVED_ITEM":
       return {
         ...state,
-        sessionSavedFiles: state.sessionSavedFiles.filter((f) => f.id !== action.id),
-        toasts: pushToast(
-          state.toasts,
-          { id: "remove-file-rec", message: "已移除列表记录（不删除磁盘文件）", tone: "info" },
-          state.nowMs,
-        ),
+        receivedFiles: state.receivedFiles.map((row) =>
+          row.item_id === action.item.item_id && row.session_id === action.item.session_id &&
+          row.file_index === action.item.file_index && row.saved_at_ms === action.item.saved_at_ms
+            ? { ...row, exists_on_disk: false } : row),
       };
 
     case "SET_RECEIVED_FILES_FILTER":
@@ -2705,6 +2899,8 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
       if (!invalid && healthy && selected.length === next.fanoutSelectedPeerIds.length) return next;
       return {
         ...next,
+        peers: healthy || state.trustStoreState !== "healthy" ? next.peers :
+          Object.fromEntries(Object.entries(next.peers).map(([id, entry]) => [id, retireRelay(entry)])),
         fanoutSelectedPeerIds: selected,
         pendingUnpairedSend: invalid ? null : p,
         pairingModal: healthy ? next.pairingModal : null,

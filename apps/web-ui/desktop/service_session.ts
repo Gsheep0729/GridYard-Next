@@ -9,15 +9,25 @@ import {
 } from "./bridge.js";
 import type { DesktopAction, DesktopState } from "./state.js";
 
+export function isWindowForeground(): boolean {
+  return typeof document === "undefined" || (!document.hidden && document.hasFocus());
+}
+
 export function mayRefreshPresence(state: DesktopState): boolean {
   return !state.isPreview && state.serviceStatus === "connected" && state.preferencesLoaded &&
     state.preferences.presence_auto_refresh && state.trustStoreState === "healthy";
+}
+
+export function showingCompatPortal(state: DesktopState): boolean {
+  return state.activeView === "portal" && state.windowForeground && !state.isPreview &&
+    state.serviceStatus === "connected" && state.portal.running && state.portal.compat_enabled;
 }
 
 export type ServiceSession = {
   close(): void;
   setPortalRunning(running: boolean, port?: number): Promise<boolean>;
   refreshPortal(): Promise<PortalSnapshot | null>;
+  watchCompatPin(): () => void;
   refreshPreferences(): Promise<void>;
 };
 
@@ -28,6 +38,8 @@ export function connectDesktopService(
 ): ServiceSession {
   let active = true;
   let portalRevision = 0;
+  let portalRead: Promise<PortalSnapshot> | undefined;
+  let stopWatchingPin: (() => void) | undefined;
   const preview = !isTauriRuntime();
   const stops: Array<() => void> = [];
   let watchdog: number | undefined;
@@ -37,6 +49,7 @@ export function connectDesktopService(
 
   function close(): void {
     active = false;
+    stopWatchingPin?.();
     window.clearTimeout(watchdog);
     for (const stop of stops.splice(0)) stop();
   }
@@ -74,18 +87,46 @@ export function connectDesktopService(
     }
   }
 
-  async function refreshPortal(): Promise<PortalSnapshot | null> {
+  async function refreshPortal(current = () => true): Promise<PortalSnapshot | null> {
     if (!active) return null;
     const revision = ++portalRevision;
+    const request = getPortalSnapshot();
+    portalRead = request;
     try {
-      const snapshot = await getPortalSnapshot();
-      if (!active || revision !== portalRevision) return null;
+      const snapshot = await request;
+      if (!active || revision !== portalRevision || !current()) return null;
       dispatch({ type: "SET_PORTAL_SNAPSHOT", snapshot });
       return snapshot;
     } catch {
-      if (revision === portalRevision) fail();
+      if (revision === portalRevision && current()) fail();
       return null;
+    } finally {
+      if (portalRead === request) portalRead = undefined;
     }
+  }
+
+  // The HTTP PIN also changes on a lockout, but only HTTPS lockouts are
+  // broadcast to the desktop. Read the current value, never rotate either PIN.
+  function watchCompatPin(): () => void {
+    stopWatchingPin?.();
+    let watching = true;
+    let timer: number | undefined;
+    const current = () => active && watching && showingCompatPortal(read());
+    const stop = () => {
+      watching = false;
+      window.clearTimeout(timer);
+      if (stopWatchingPin === stop) stopWatchingPin = undefined;
+    };
+    async function poll(): Promise<void> {
+      // A fast tab switch must not stack reads behind an earlier request.
+      while (current() && portalRead) await portalRead.catch(() => {});
+      if (!current()) return;
+      const snapshot = await refreshPortal(current);
+      if (current() && snapshot?.compat_enabled !== false) timer = window.setTimeout(poll, 12_000);
+    }
+    stopWatchingPin = stop;
+    void poll();
+    return stop;
   }
 
   async function setPortalRunning(running: boolean, port?: number): Promise<boolean> {
@@ -128,8 +169,30 @@ export function connectDesktopService(
   }
   const recent: CoreCommand = { type: "list_recent_conversations", limit: 50 };
 
+  function markViewed(peerId: string): void {
+    void sendCommand({ type: "mark_conversation_read", peer_id: peerId })
+      .catch(() => {}).then(() => { if (active) return sendCommand(recent); }).catch(() => {});
+  }
+
+  // A timeline can remain mounted in the tray. Track focus synchronously:
+  // React may not have committed a blur before the next event arrives.
+  let foreground = read().windowForeground;
+  function updateForeground(): void {
+    if (!active) return;
+    const visible = isWindowForeground();
+    if (visible === foreground) return;
+    foreground = visible;
+    dispatch({ type: "WINDOW_FOREGROUND", active: visible });
+    const current = read();
+    const id = current.selectedPeerForChat;
+    if (visible && current.serviceStatus === "connected" && current.activeView === "conversations" &&
+        id && current.peers[id]) markViewed(id);
+  }
+
   function onEvent(event: CoreEvent): void {
     if (!active) return;
+    const previouslyVisible = foreground;
+    if (event.type === "chat_received" || event.type === "recent_conversations_snapshot") updateForeground();
     dispatch({ type: "CORE_EVENT", event });
     switch (event.type) {
       case "started":
@@ -139,6 +202,7 @@ export function connectDesktopService(
         break;
       case "preference_updated":
         if (read().unreadablePreference === event.key) void refreshPreferences();
+        if (event.key === "receive_dir") void queryFiles().catch(() => {});
         break;
       case "transfer_finished":
       case "web_portal_upload_completed":
@@ -148,9 +212,17 @@ export function connectDesktopService(
       case "received_records_removed":
         void queryFiles().catch(() => {});
         break;
-      case "chat_received":
+      case "chat_delivered":
         void sendCommand(recent).catch(() => {});
         break;
+      case "chat_received": {
+        const current = read();
+        if (foreground && current.activeView === "conversations" && current.selectedPeerForChat === event.peer_id &&
+            current.peers[event.peer_id] !== undefined) {
+          if (previouslyVisible) markViewed(event.peer_id);
+        } else void sendCommand(recent).catch(() => {});
+        break;
+      }
       case "web_portal_stopped":
         ++portalRevision;
         break;
@@ -167,9 +239,24 @@ export function connectDesktopService(
 
   async function start(): Promise<void> {
     if (!preview) {
+      if (typeof document !== "undefined") {
+        const host = window;
+        const page = document;
+        host.addEventListener("focus", updateForeground);
+        host.addEventListener("blur", updateForeground);
+        page.addEventListener("visibilitychange", updateForeground);
+        stops.push(() => {
+          host.removeEventListener("focus", updateForeground);
+          host.removeEventListener("blur", updateForeground);
+          page.removeEventListener("visibilitychange", updateForeground);
+        });
+        updateForeground();
+      }
       watchdog = window.setTimeout(fail, 10_000);
       // host_env re-emits current Started and discovery. Never call it from Started.
-      if (!keep(await subscribeEvents(onEvent, () => {
+      if (!keep(await subscribeEvents(onEvent, (_reason, affectsConnection) => {
+        // A malformed revocation must never leave the previous Allow active.
+        if (affectsConnection) return fail();
         if (active) dispatch({ type: "PUSH_TOAST", tone: "warning", id: "invalid-event", message: "收到了无法识别的状态更新，请重新连接。" });
       }))) return;
       if (!keep(await subscribeNativeFileDrop((paths) => { if (active) onDrop(paths); }))) return;
@@ -201,5 +288,5 @@ export function connectDesktopService(
   }
 
   void start().catch(fail);
-  return { close, refreshPortal, refreshPreferences, setPortalRunning };
+  return { close, refreshPortal, watchCompatPin, refreshPreferences, setPortalRunning };
 }

@@ -36,7 +36,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::time::Instant;
 
-use gridyard_proto::control::hello::{CAPS_PHASE1_ALPHA, peer_id_from_pubkey};
+use gridyard_proto::control::hello::{CAPS_PHASE1_ALPHA, CAPS_RELAY_CHAT, peer_id_from_pubkey};
 use gridyard_proto::control::{
     ChatAck, ChatAckStatus, ChatMsg, ChatRelayPolicy, ControlFrame, ControlMessage, ErrorFrame,
     Hello, HelloNegotiation, LinkTier, PathClass, SessionAccept, SessionOpen,
@@ -56,7 +56,10 @@ use gridyard_proto::{ProtoError, chat_guard::RelayChatGuard};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::api::{ConnectionInfo, NetEvent, PairFrame, PeerId, SasExporter, TrustGate};
+use crate::api::{
+    ConnectionInfo, NetEvent, PairFrame, PeerId, RelayChatSnapshot, RelayChatState, SasExporter,
+    TrustGate,
+};
 use crate::counters::LinkCounterCell;
 use crate::error::NetError;
 use crate::link::{
@@ -135,15 +138,23 @@ pub(crate) enum LinkCmd {
         /// 回执写句柄。
         reply: oneshot::Sender<Result<StreamWriter, NetError>>,
     },
-    /// 打开 `Chat` 流发送一条消息并等待回执（中继路径本地即拒）。
+    /// 仅更新当前代、受信中继连接的本端意愿。
+    SetRelayChatPolicy {
+        conn_gen: u64,
+        allow: bool,
+        reply: oneshot::Sender<Result<RelayChatSnapshot, NetError>>,
+    },
+    /// 打开 Chat 流发送一条消息并等待回执。
     OpenChat {
         /// 消息。
         message: ChatMsg,
+        relay_revision: Option<u64>,
         /// 回执 `msg_id`。
         reply: oneshot::Sender<Result<String, NetError>>,
     },
     /// 回执使用独立 Chat 流：仍有自己的 31 B 流头，并复用统一出站记录/写入路径。
     ChatAck {
+        policy_revision: u64,
         /// 回执。
         ack: ChatAck,
     },
@@ -387,6 +398,8 @@ pub(crate) struct Link {
     hello: Option<Hello>,
     hello_stage: HelloStage,
     negotiated_ver: u16,
+    local_caps: u32,
+    relay_chat_capable: bool,
     peer_device_name: String,
     conn_gen: Option<u64>,
     proposed_gen: u64,
@@ -395,6 +408,10 @@ pub(crate) struct Link {
     trust_ready: bool,
     trusted_established: bool,
     chat_guard: RelayChatGuard,
+    local_chat_policy: ChatRelayPolicy,
+    peer_chat_policy: ChatRelayPolicy,
+    policy_control_stream: Option<u64>,
+    policy_revision: u64,
     sessions: Arc<tokio::sync::Mutex<SessionRegistry>>,
     transfers: HashMap<SessionId, TransferRoute>,
     data_streams: HashMap<SessionId, Vec<u64>>,
@@ -416,11 +433,16 @@ pub(crate) struct Link {
 }
 
 impl Link {
+    /// 仅已完成握手、当前受信且尚未被替换的连接可以使用聊天流。
+    fn current_chat_generation(&self, binding: Option<u64>) -> bool {
+        self.ready && self.trusted() && self.peer_cell.is_active_binding(self.conn_gen, binding)
+    }
+
     async fn write_chat_ack(&mut self, ack: ChatAck) -> Result<(), NetError> {
         self.chat_guard
             .check_open_chat_stream()
             .map_err(|e| NetError::from_proto(&e))?;
-        if !self.trusted() {
+        if !self.current_chat_generation(self.conn_gen) {
             return Ok(());
         }
         self.seen_chat_ids.insert(ack.msg_id.clone());
@@ -453,7 +475,10 @@ impl Link {
                 .await;
         }
         let (reply_tx, reply_rx) = oneshot::channel();
+        let policy_revision = self.policy_revision;
         self.emit(NetEvent::ChatReceived {
+            conn_gen: self.outbound_gen(),
+            policy_revision,
             peer_id: self.peer_id,
             message,
             reply: reply_tx,
@@ -471,7 +496,7 @@ impl Link {
                 tokio::select! {
                     biased;
                     _ = cancel.cancelled() => {},
-                    _ = cmd.send(LinkCmd::ChatAck { ack: ChatAck { msg_id, status } }) => {},
+                    _ = cmd.send(LinkCmd::ChatAck { policy_revision, ack: ChatAck { msg_id, status } }) => {},
                 }
             }
         });
@@ -589,8 +614,29 @@ impl Link {
                 let _ = reply.send(outcome);
                 Ok(())
             }
-            LinkCmd::OpenChat { message, reply } => self.open_chat(message, reply).await,
-            LinkCmd::ChatAck { ack } => self.write_chat_ack(ack).await,
+            LinkCmd::OpenChat {
+                message,
+                relay_revision,
+                reply,
+            } => self.open_chat(message, relay_revision, reply).await,
+            LinkCmd::ChatAck {
+                policy_revision,
+                ack,
+            } => {
+                if self.policy_revision == policy_revision && self.chat_guard.chat_allowed() {
+                    self.write_chat_ack(ack).await?;
+                }
+                Ok(())
+            }
+            LinkCmd::SetRelayChatPolicy {
+                conn_gen,
+                allow,
+                reply,
+            } => {
+                let result = self.set_relay_chat_policy(conn_gen, allow).await;
+                let _ = reply.send(result);
+                Ok(())
+            }
             LinkCmd::ReplayChunk {
                 session_id,
                 header,
@@ -643,21 +689,38 @@ impl Link {
     async fn open_chat(
         &mut self,
         message: ChatMsg,
+        relay_revision: Option<u64>,
         reply: oneshot::Sender<Result<String, NetError>>,
     ) -> Result<(), NetError> {
         #[cfg(any(test, feature = "audit-guard"))]
         let mut message = message;
+        if !self
+            .peer_cell
+            .is_active_binding(self.conn_gen, self.conn_gen)
+        {
+            let _ = reply.send(Err(NetError::new(
+                ErrorCode::StaleGeneration,
+                "stale_chat_connection",
+            )));
+            return Ok(());
+        }
         let bypass = self.audit_bypass_open_chat();
         if !bypass && let Err(error) = self.chat_guard.check_open_chat_stream() {
-            self.sync_chat_counters();
             // 本地拒开不计入 rejected_relay_chat；保留草稿由组合根负责，绝不自动重试。
             let net = NetError::from_proto(&error);
             self.note("dec016_open", net.code.clone());
             let _ = reply.send(Err(net));
             return Ok(());
         }
-        if !self.trusted() {
+        if !self.ready || !self.trusted() {
             let _ = reply.send(Err(NetError::new(ErrorCode::TrustRequired, "Untrusted")));
+            return Ok(());
+        }
+        if relay_revision.is_some_and(|revision| revision != self.policy_revision) {
+            let _ = reply.send(Err(NetError::new(
+                ErrorCode::StaleGeneration,
+                "stale_chat_policy",
+            )));
             return Ok(());
         }
         #[cfg(any(test, feature = "audit-guard"))]
@@ -724,14 +787,29 @@ impl Link {
                     .await;
                     return Ok(());
                 }
-                drop(writer); // 发送半区结束（FIN）；回执仍在该流的入站方向等待。
+                drop(writer); // 发送半区结束（FIN），对端回执由独立 Chat 流送达。
+                // Core 必须能在对端长时间未确认时立即处理本端撤销。保留旧 API 同步回执。
+                let wait_for_delivery = if relay_revision.is_some() {
+                    let _ = reply.send(Ok(msg_id.clone()));
+                    None
+                } else {
+                    Some(reply)
+                };
                 let ctx = Arc::clone(&self.ctx);
                 let cancel = self.cancel.clone();
                 let reported = msg_id.clone();
                 self.ctx.tracker.spawn(async move {
                     let outcome = tokio::select! {
                         biased;
-                        _ = cancel.cancelled() => return,
+                        _ = cancel.cancelled() => {
+                            if wait_for_delivery.is_none() {
+                                ctx.emit(NetEvent::ChatStatus {
+                                    msg_id: reported,
+                                    status: Err(NetError::new(ErrorCode::PeerDisconnected, "chat_connection_closed")),
+                                }).await;
+                            }
+                            return;
+                        },
                         result = tokio::time::timeout(CHAT_ACK_TIMEOUT, ack_rx) => result,
                     };
                     let status = match outcome {
@@ -739,7 +817,9 @@ impl Link {
                         Ok(Err(_)) => Err(NetError::io("chat_ack_waiter_dropped")),
                         Err(_) => Err(NetError::io("chat_ack_timeout")),
                     };
-                    let _ = reply.send(status.clone().map(|_| reported.clone()));
+                    if let Some(reply) = wait_for_delivery {
+                        let _ = reply.send(status.clone().map(|_| reported.clone()));
+                    }
                     ctx.emit(NetEvent::ChatStatus {
                         msg_id: reported,
                         status,
@@ -876,6 +956,7 @@ impl Link {
         self.chat_pending.clear();
         self.ctx
             .hub(HubMsg::LinkClosed {
+                conn_gen: self.conn_gen,
                 link_id: self.link_id,
                 peer_id: self.peer_id,
                 error: self.close_error.clone(),
@@ -925,6 +1006,17 @@ impl Link {
         let counters = Arc::new(LinkCounterCell::new(peer_prefix(&peer_id), path_tier));
         #[cfg(any(test, feature = "audit-guard"))]
         crate::audit::register_link(&counters);
+        let local_caps = CAPS_PHASE1_ALPHA | CAPS_RELAY_CHAT;
+        #[cfg(any(test, feature = "audit-guard"))]
+        let local_caps = if path_tier.is_relay()
+            && matches!(
+                crate::audit::take_fault("legacy_relay_hello"),
+                Some(crate::audit::Fault::LegacyRelayHello)
+            ) {
+            CAPS_PHASE1_ALPHA
+        } else {
+            local_caps
+        };
         let link = Self {
             ctx: Arc::clone(&ctx),
             cancel,
@@ -943,6 +1035,8 @@ impl Link {
             hello: None,
             hello_stage: HelloStage::Awaiting,
             negotiated_ver: PROTO_VER_1_0,
+            local_caps,
+            relay_chat_capable: false,
             peer_device_name: String::new(),
             conn_gen: None,
             proposed_gen,
@@ -952,6 +1046,10 @@ impl Link {
             },
             trust_ready: false,
             trusted_established: false,
+            local_chat_policy: ChatRelayPolicy::Forbid,
+            peer_chat_policy: ChatRelayPolicy::Forbid,
+            policy_control_stream: None,
+            policy_revision: 0,
             chat_guard: RelayChatGuard::new(
                 ChatRelayPolicy::Forbid,
                 PathClass::from_tier(path_tier),
@@ -1074,7 +1172,6 @@ impl Link {
     async fn apply_trust(&mut self, trust: TrustGate) {
         self.trust_ready = true;
         self.trust = trust;
-        self.sync_chat_counters();
         if self.trusted_established && !self.trusted() {
             self.close_error = Some(NetError::new(ErrorCode::TrustRequired, "trust_revoked"));
             self.cancel.cancel();
@@ -1130,7 +1227,7 @@ impl Link {
             tcp_port: self.ctx.listen_port,
             ipv6_addrs,
             is_reply,
-            caps_bitmask: CAPS_PHASE1_ALPHA,
+            caps_bitmask: self.local_caps,
             quic_port: None,
         }
     }
@@ -1226,25 +1323,167 @@ impl Link {
             .await
     }
 
-    fn apply_peer_tier(&mut self, peer_tier: LinkTier, peer_policy: ChatRelayPolicy) {
-        let local_path = PathClass::from_tier(self.path_tier);
-        let peer_path = PathClass::from_tier(peer_tier);
-        let path = PathClass::combine(local_path, peer_path);
-        let policy = RelayChatGuard::effective_policy(ChatRelayPolicy::Forbid, peer_policy);
-        self.chat_guard = RelayChatGuard::new(policy, path);
-        self.sync_chat_counters();
+    fn apply_peer_tier(&mut self, peer_tier: LinkTier) {
+        // 握手中的 Allow 不是会话授权。任一端报告中继均按中继执行守卫。
+        if !self.path_tier.is_relay() && peer_tier.is_relay() {
+            self.path_tier = peer_tier;
+        }
+        self.chat_guard = RelayChatGuard::new(
+            ChatRelayPolicy::Forbid,
+            PathClass::from_tier(self.path_tier),
+        );
     }
 
-    fn sync_chat_counters(&self) {
-        self.counters
-            .rejected_relay_chat
-            .store(self.chat_guard.rejected_relay_chat(), Ordering::Relaxed);
-        self.counters
-            .delivered_chat_count
-            .store(self.chat_guard.delivered_chat_count(), Ordering::Relaxed);
-        self.counters
-            .delivered_chat_bytes
-            .store(self.chat_guard.delivered_chat_bytes(), Ordering::Relaxed);
+    fn policy_snapshot(&self) -> RelayChatSnapshot {
+        let state = if self.local_chat_policy == ChatRelayPolicy::Forbid {
+            RelayChatState::Forbid
+        } else if self.chat_guard.chat_allowed() {
+            RelayChatState::Allowed
+        } else {
+            RelayChatState::AwaitingPeer
+        };
+        RelayChatSnapshot {
+            conn_gen: self.outbound_gen(),
+            revision: self.policy_revision,
+            state,
+        }
+    }
+
+    fn check_policy_connection(&self, conn_gen: u64) -> Result<(), NetError> {
+        if !self
+            .peer_cell
+            .is_active_binding(self.conn_gen, Some(conn_gen))
+        {
+            return Err(NetError::new(
+                ErrorCode::StaleGeneration,
+                "stale_relay_connection",
+            ));
+        }
+        if !self.ready || !self.trusted() {
+            return Err(NetError::new(ErrorCode::TrustRequired, "untrusted_relay"));
+        }
+        if !self.chat_guard.path().is_relay() {
+            return Err(NetError::violation("policy_requires_relay"));
+        }
+        Ok(())
+    }
+
+    async fn update_chat_guard(&mut self) {
+        self.policy_revision = self.policy_revision.saturating_add(1);
+        let effective = ChatRelayPolicy::effective(self.local_chat_policy, self.peer_chat_policy);
+        if self.chat_guard.policy() != effective {
+            self.chat_guard = RelayChatGuard::new(effective, PathClass::Relay);
+            if effective == ChatRelayPolicy::Forbid {
+                // 撤销时废弃已经过流头检查的旧聊天流和未确认回执。
+                self.chat_pending.clear();
+                let ids: Vec<_> = self
+                    .stream_meta
+                    .iter()
+                    .filter(|(_, meta)| meta.binding.header.kind == StreamKind::Chat)
+                    .map(|(id, _)| *id)
+                    .collect();
+                for id in ids {
+                    self.reset_stream(id).await;
+                }
+            }
+        }
+    }
+
+    async fn set_relay_chat_policy(
+        &mut self,
+        conn_gen: u64,
+        allow: bool,
+    ) -> Result<RelayChatSnapshot, NetError> {
+        self.check_policy_connection(conn_gen)?;
+        let policy = if allow {
+            ChatRelayPolicy::Allow
+        } else {
+            ChatRelayPolicy::Forbid
+        };
+        if self.local_chat_policy == policy {
+            return Ok(self.policy_snapshot());
+        }
+        // 老版本不理解握手后复用的 SessionAccept。保持文件连接，不发送更新。
+        if !self.relay_chat_capable {
+            return Err(NetError::new(
+                ErrorCode::ChatRelayForbidden,
+                "relay_chat_not_negotiated",
+            ));
+        }
+        if !allow {
+            self.local_chat_policy = policy;
+            self.update_chat_guard().await;
+        }
+        let frame = ControlFrame::SessionAccept(SessionAccept {
+            generation: conn_gen,
+            chat_relay_policy: policy,
+        });
+        let sent =
+            tokio::time::timeout(Duration::from_secs(3), self.write_control_confirmed(&frame))
+                .await
+                .unwrap_or_else(|_| Err(NetError::io("relay_policy_write_timeout")));
+        if let Err(error) = sent {
+            // 写失败或超时可能留下半帧，立即拆除连接，禁止推定同意。
+            self.cancel.cancel();
+            return Err(error);
+        }
+        if allow {
+            self.check_policy_connection(conn_gen)?;
+            self.local_chat_policy = policy;
+            self.update_chat_guard().await;
+        }
+        Ok(self.policy_snapshot())
+    }
+
+    async fn handle_peer_policy(
+        &mut self,
+        stream_id: u64,
+        message: SessionAccept,
+    ) -> Result<(), NetError> {
+        self.check_policy_connection(message.generation)?;
+        if !self.relay_chat_capable {
+            return Ok(());
+        }
+        if self.policy_control_stream != Some(stream_id)
+            || !self
+                .stream_meta
+                .get(&stream_id)
+                .is_some_and(|meta| meta.binding.header.generation == message.generation)
+        {
+            return Err(NetError::violation("wrong_policy_stream"));
+        }
+        if self.peer_chat_policy != message.chat_relay_policy {
+            self.peer_chat_policy = message.chat_relay_policy;
+            self.update_chat_guard().await;
+            self.emit(NetEvent::RelayChatPolicyChanged {
+                peer_id: self.peer_id,
+                snapshot: self.policy_snapshot(),
+            })
+            .await;
+        }
+        Ok(())
+    }
+
+    // RelayChatGuard 每次切换有效策略都会重建；按帧增量累计，绝不清空已有计数。
+    fn sync_chat_counters(&self, before: &RelayChatGuard) {
+        for (counter, delta) in [
+            (
+                &self.counters.rejected_relay_chat,
+                self.chat_guard.rejected_relay_chat() - before.rejected_relay_chat(),
+            ),
+            (
+                &self.counters.delivered_chat_count,
+                self.chat_guard.delivered_chat_count() - before.delivered_chat_count(),
+            ),
+            (
+                &self.counters.delivered_chat_bytes,
+                self.chat_guard.delivered_chat_bytes() - before.delivered_chat_bytes(),
+            ),
+        ] {
+            if delta != 0 {
+                counter.fetch_add(delta, Ordering::Relaxed);
+            }
+        }
     }
 
     fn fail(&self, error: &ProtoError) -> NetError {
@@ -1262,7 +1501,7 @@ impl Link {
         self.ctx.emit(event).await;
     }
 
-    /// 规格 `01` §12「策略开关」：α/β 构建恒发 `Forbid`，对端在 `SessionOpen` / `SessionAccept` 中宣告
+    /// 规格 `01` §12「策略开关」：握手时恒发 `Forbid`，对端在 `SessionOpen` / `SessionAccept` 中宣告
     /// `Allow` 时按 `Forbid` 处理——生效策略只由 [`Self::apply_peer_tier`] 以本端 `Forbid` 计算，本方法
     /// 不触碰守卫，只记一条**脱敏** `debug` 日志：对端仅以 `peer:<前 8 位 hex>` 出现，生效策略取自守卫的
     /// 实际值；绝不含完整 `peer_id`、公钥、设备名或地址。对端宣告 `Forbid`（默认）时不记日志。
@@ -1280,7 +1519,7 @@ impl Link {
         );
     }
 
-    /// α/β 构建在线上恒发 `Forbid`（规格 `01` §12）。仅测试 / 审计构建可注入「宣告 `Allow`」故障，
+    /// 握手时恒发 `Forbid`（规格 `01` §12）。仅测试 / 审计构建可注入「宣告 `Allow`」故障，
     /// 让真实对端发出 `Allow` 以验证接收端按 `Forbid` 处理并记脱敏日志；生产构建不含该分支。
     fn advertised_chat_relay_policy(&self) -> ChatRelayPolicy {
         #[cfg(any(test, feature = "audit-guard"))]
@@ -1357,6 +1596,7 @@ impl Link {
         let negotiated_ver = self.frame_ver();
         let negotiation_complete = self.hello_complete();
         let conn_gen = self.conn_gen;
+        let before = self.chat_guard.clone();
         let binding = {
             let mut sessions = self.sessions.lock().await;
             let guard = if bypass_chat_guard {
@@ -1373,10 +1613,10 @@ impl Link {
             };
             StreamHeader::validate(&raw, &mut context)
         };
+        self.sync_chat_counters(&before);
         let binding = match binding {
             Ok(binding) => binding,
             Err(error) => {
-                self.sync_chat_counters();
                 self.note("stream_header", error.code());
                 match error {
                     stale @ ProtoError::StaleGeneration { .. }
@@ -1397,6 +1637,14 @@ impl Link {
         };
         if !self.trusted() && !matches!(binding.header.kind, StreamKind::Control) {
             LinkCounterCell::bump(&self.counters.dropped_untrusted);
+            self.reset_stream(stream_id).await;
+            return Ok(());
+        }
+        // Hello 完成后，SessionOpen/Accept 仍可能在途，不能让未绑定的流跨过握手。
+        if binding.header.kind == StreamKind::Chat
+            && !self.current_chat_generation(binding.conn_gen)
+        {
+            LinkCounterCell::bump(&self.counters.dropped_stale);
             self.reset_stream(stream_id).await;
             return Ok(());
         }
@@ -1434,14 +1682,23 @@ impl Link {
             self.reset_stream(stream_id).await;
             return Ok(());
         }
+        // 同一条流的后续帧仍需重核；另一代连接可能刚刚完成协商。
+        if meta.binding.header.kind == StreamKind::Chat
+            && !self.current_chat_generation(meta.binding.conn_gen)
+        {
+            LinkCounterCell::bump(&self.counters.dropped_stale);
+            self.reset_stream(stream_id).await;
+            return Ok(());
+        }
+        let before = self.chat_guard.clone();
         let gate = {
             let mut sessions = self.sessions.lock().await;
             let mut frame_gate =
                 FrameGate::new(self.frame_ver(), &mut self.chat_guard, &mut sessions);
             frame_gate.check_frame(&meta.binding, &frame)
         };
+        self.sync_chat_counters(&before);
         if let Err(error) = gate {
-            self.sync_chat_counters();
             self.note("frame_gate", error.code());
             self.reset_stream(stream_id).await;
             return Ok(());
@@ -1490,10 +1747,34 @@ impl Link {
             LinkCounterCell::bump(&self.counters.dropped_untrusted);
             return Ok(());
         }
+        let handshake_generation = match &control {
+            ControlFrame::SessionOpen(message) => Some(message.generation),
+            ControlFrame::SessionAccept(message) if !self.session_done => Some(message.generation),
+            _ => None,
+        };
+        if let Some(generation) = handshake_generation
+            && !self
+                .stream_meta
+                .get(&stream_id)
+                .is_some_and(|meta| meta.binding.header.generation == generation)
+        {
+            return Err(NetError::violation("handshake_stream_generation_mismatch"));
+        }
         match control {
             ControlFrame::Hello(message) => self.handle_hello(message).await,
-            ControlFrame::SessionOpen(message) => self.handle_session_open(message).await,
-            ControlFrame::SessionAccept(message) => self.handle_session_accept(message).await,
+            ControlFrame::SessionOpen(message) => {
+                self.handle_session_open(message).await?;
+                self.policy_control_stream = Some(stream_id);
+                Ok(())
+            }
+            ControlFrame::SessionAccept(message) if self.session_done => {
+                self.handle_peer_policy(stream_id, message).await
+            }
+            ControlFrame::SessionAccept(message) => {
+                self.handle_session_accept(message).await?;
+                self.policy_control_stream = Some(stream_id);
+                Ok(())
+            }
             ControlFrame::PairReq(request) => {
                 self.emit(NetEvent::PairFrameReceived {
                     frame: PairFrame::Request {
@@ -1558,6 +1839,7 @@ impl Link {
         let negotiation = HelloNegotiation::between(&local, &message)
             .map_err(|error| NetError::from_proto(&error))?;
         self.negotiated_ver = negotiation.negotiated_ver;
+        self.relay_chat_capable = negotiation.effective_caps & CAPS_RELAY_CHAT != 0;
         self.peer_device_name = message.device_name.clone();
         self.hello = Some(message);
         self.hello_stage = HelloStage::Complete;
@@ -1608,13 +1890,13 @@ impl Link {
             return Err(net);
         }
         self.conn_gen = Some(message.generation);
-        self.apply_peer_tier(message.path_tier, message.chat_relay_policy);
+        self.apply_peer_tier(message.path_tier);
         self.note_peer_policy(message.chat_relay_policy);
         // The Hello reply may have used the pre-session generation (1). Open a fresh
         // connection-level control stream so every post-accept stream header binds the
         // immutable negotiated `conn_gen`.
         self.control = None;
-        self.write_control(&ControlFrame::SessionAccept(SessionAccept {
+        self.write_control_confirmed(&ControlFrame::SessionAccept(SessionAccept {
             generation: message.generation,
             chat_relay_policy: self.advertised_chat_relay_policy(),
         }))
@@ -1638,7 +1920,7 @@ impl Link {
             .observe_open(message.generation)
             .map_err(|error| NetError::from_proto(&error))?;
         self.conn_gen = Some(message.generation);
-        self.apply_peer_tier(self.path_tier, message.chat_relay_policy);
+        self.apply_peer_tier(self.path_tier);
         self.note_peer_policy(message.chat_relay_policy);
         self.session_done = true;
         self.maybe_ready().await;
@@ -1991,6 +2273,9 @@ impl Link {
     }
 
     async fn on_stream_eof(&mut self, stream_id: u64) -> Result<(), NetError> {
+        if self.path_tier.is_relay() && self.policy_control_stream == Some(stream_id) {
+            return Err(NetError::violation("relay_policy_control_closed"));
+        }
         let meta = self.stream_meta.remove(&stream_id);
         self.streams.take(stream_id);
         let Some(meta) = meta else {
@@ -2018,6 +2303,10 @@ impl Link {
     }
 
     async fn reset_stream(&mut self, stream_id: u64) {
+        if self.path_tier.is_relay() && self.policy_control_stream == Some(stream_id) {
+            // 对端不再能通过原有序控制流撤销授权，不能沿用旧许可。
+            self.cancel.cancel();
+        }
         self.stream_meta.remove(&stream_id);
         self.streams.take(stream_id);
     }

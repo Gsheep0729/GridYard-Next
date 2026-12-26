@@ -265,6 +265,98 @@ pub struct DtoReceivedFile {
     pub exists_on_disk: bool,
 }
 
+/// 带批次的命令仍使用原有 broadcast_files 标签，禁止额外的线标签。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum BroadcastTag {
+    #[serde(rename = "broadcast_files")]
+    Files,
+}
+
+/// DEC-028b 的增量请求，保留旧版 Rust BroadcastFiles 字段构造方式。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BroadcastBatch {
+    #[serde(rename = "type")]
+    tag: BroadcastTag,
+    /// 同批次重试时复用的本地 ID。
+    pub batch_id: String,
+    /// 首次选择或重试的目标。
+    pub targets: Vec<DtoTarget>,
+    /// 同一批次保持不变的原始路径。
+    pub sources: Vec<String>,
+}
+
+/// 单个目标的启动结果，不代表对端已保存。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BroadcastStartResult {
+    /// 接收方标识。
+    pub peer_id: String,
+    /// Net 已确认分配传输会话。
+    pub started: bool,
+    /// 已启动目标的真实传输 ID。
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub session_id: Option<String>,
+    /// 仅在未启动时返回规范错误码。
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub code: Option<ErrorCode>,
+}
+
+fn is_nonzero_hex32(value: &str) -> bool {
+    gridyard_proto::json_scalar::SessionId::from_hex(value).is_some_and(|id| !id.is_zero())
+}
+
+fn read_batch_id<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    let value = String::deserialize(de)?;
+    if !is_nonzero_hex32(&value) {
+        return Err(serde::de::Error::custom("invalid batch id"));
+    }
+    Ok(value)
+}
+
+fn read_broadcast_results<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Vec<BroadcastStartResult>, D::Error> {
+    let results = Vec::<BroadcastStartResult>::deserialize(de)?;
+    let mut seen = std::collections::HashSet::new();
+    if !(1..=crate::fanout::FANOUT_MAX_SELECTED).contains(&results.len())
+        || results.iter().any(|row| {
+            validate_peer_id(&row.peer_id).is_err()
+                || !seen.insert(&row.peer_id)
+                || !match (&row.session_id, &row.code) {
+                    (Some(id), None) => row.started && is_nonzero_hex32(id),
+                    (None, Some(code)) => !row.started && code.is_canonical(),
+                    _ => false,
+                }
+        })
+    {
+        return Err(serde::de::Error::custom("invalid broadcast results"));
+    }
+    Ok(results)
+}
+
+fn read_policy_peer<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    let peer = String::deserialize(de)?;
+    validate_peer_id(&peer).map_err(serde::de::Error::custom)?;
+    Ok(peer)
+}
+
+fn read_policy_generation<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u64, D::Error> {
+    let generation = read_connection_generation(de)?;
+    if generation == 0 {
+        return Err(serde::de::Error::custom("zero connection generation"));
+    }
+    Ok(generation)
+}
+
+fn read_connection_generation<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u64, D::Error> {
+    let raw = String::deserialize(de)?;
+    raw.parse::<u64>()
+        .ok()
+        .filter(|n| n.to_string() == raw)
+        .ok_or_else(|| serde::de::Error::custom("invalid connection generation"))
+}
+
 /// 前端提交的用户意图。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -334,7 +426,7 @@ pub enum CoreCommand {
         /// 会话标识。
         session_id: String,
     },
-    /// 直连路径发送聊天（中继路径后端回 `ChatRelayForbidden`）。
+    /// 发送聊天（中继连接尚未双向同意时后端回 `ChatRelayForbidden`）。
     SendChat {
         /// 对端。
         target: DtoTarget,
@@ -482,6 +574,22 @@ pub enum CoreCommand {
     ClearMissingReceivedRecords,
     /// 四阶段有序停机。
     Shutdown,
+    /// 仅允许本次受信的中继连接聊天。
+    SetRelayChatPolicy {
+        /// 当前设备。
+        peer_id: String,
+        /// 连接代次，非文件传输 ID。
+        #[serde(
+            serialize_with = "gridyard_proto::json_scalar::u64_decimal::serialize",
+            deserialize_with = "read_connection_generation"
+        )]
+        session_id: u64,
+        /// 本端显式选择。
+        allow: bool,
+    },
+    /// 严格使用原标签且必须携带 batch_id，放在最后由 serde 兼容旧调用。
+    #[serde(untagged)]
+    BroadcastBatch(BroadcastBatch),
 }
 
 /// 只读零秘密业务备份摘要偏好子集（仅封闭非秘密字段）。
@@ -524,6 +632,20 @@ pub struct BackupSummaryDto {
 }
 
 impl CoreCommand {
+    /// 构造带本机批次 ID 的群发请求。
+    pub fn broadcast_batch(
+        batch_id: String,
+        targets: Vec<DtoTarget>,
+        sources: Vec<String>,
+    ) -> Self {
+        Self::BroadcastBatch(BroadcastBatch {
+            tag: BroadcastTag::Files,
+            batch_id,
+            targets,
+            sources,
+        })
+    }
+
     /// 全部命令的 `type` 标签（与枚举变体一一对应，供契约夹具与前端查表）。
     pub const TAGS: &'static [&'static str] = &[
         "start_pairing",
@@ -562,6 +684,7 @@ impl CoreCommand {
         "remove_received_records",
         "clear_missing_received_records",
         "shutdown",
+        "set_relay_chat_policy",
     ];
 
     /// 该命令的 `type` 标签（穷尽匹配：新增变体而忘记登记 `TAGS` 时编译失败）。
@@ -575,7 +698,8 @@ impl CoreCommand {
             Self::RevokeTrust { .. } => "revoke_trust",
             Self::RepairTrustStore => "repair_trust_store",
             Self::SendFiles { .. } => "send_files",
-            Self::BroadcastFiles { .. } => "broadcast_files",
+            Self::BroadcastFiles { .. } | Self::BroadcastBatch(_) => "broadcast_files",
+            Self::SetRelayChatPolicy { .. } => "set_relay_chat_policy",
             Self::AcceptTransfer { .. } => "accept_transfer",
             Self::RejectTransfer { .. } => "reject_transfer",
             Self::CancelTransfer { .. } => "cancel_transfer",
@@ -825,7 +949,7 @@ pub enum CoreEvent {
     ChatFailed {
         /// 消息标识（尚未生成时可缺省）。
         msg_id: Option<String>,
-        /// 规范错误码（中继路径为 `ChatRelayForbidden`）。
+        /// 规范错误码（未获双向同意的中继连接为 `ChatRelayForbidden`）。
         code: String,
     },
     /// `R3` 诊断报告。
@@ -1024,6 +1148,29 @@ pub enum CoreEvent {
         /// `GYR1-` 整串邀请码。
         invite_code: String,
     },
+    /// 当前中继连接的授权状态。
+    RelayChatPolicyChanged {
+        /// 对端设备。
+        #[serde(deserialize_with = "read_policy_peer")]
+        peer_id: String,
+        /// 该连接的 conn_gen。
+        #[serde(
+            serialize_with = "gridyard_proto::json_scalar::u64_decimal::serialize",
+            deserialize_with = "read_policy_generation"
+        )]
+        session_id: u64,
+        /// 本端看到的协商结果。
+        state: gridyard_net::api::RelayChatState,
+    },
+    /// 本机群发逐目标的启动回执，禁止进入对端报文。
+    BroadcastStartReport {
+        /// 本机批次标识。
+        #[serde(deserialize_with = "read_batch_id")]
+        batch_id: String,
+        /// 与本次请求中的目标一一对应。
+        #[serde(deserialize_with = "read_broadcast_results")]
+        results: Vec<BroadcastStartResult>,
+    },
     /// 需呈现给用户的错误。
     Error {
         /// 规范错误码。
@@ -1081,6 +1228,8 @@ impl CoreEvent {
         "received_records_removed",
         "web_portal_stopped",
         "relay_invite_issued",
+        "relay_chat_policy_changed",
+        "broadcast_start_report",
         "error",
     ];
 
@@ -1131,6 +1280,8 @@ impl CoreEvent {
             Self::ReceivedRecordsRemoved { .. } => "received_records_removed",
             Self::WebPortalStopped => "web_portal_stopped",
             Self::RelayInviteIssued { .. } => "relay_invite_issued",
+            Self::RelayChatPolicyChanged { .. } => "relay_chat_policy_changed",
+            Self::BroadcastStartReport { .. } => "broadcast_start_report",
             Self::Error { .. } => "error",
         }
     }
@@ -1160,6 +1311,41 @@ impl CoreCommand {
                     validate_correlation_id(cid)?;
                 }
                 Ok(())
+            }
+            Self::SetRelayChatPolicy {
+                peer_id,
+                session_id,
+                ..
+            } => {
+                validate_peer_id(peer_id)?;
+                if *session_id == 0 {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "connection generation",
+                    ));
+                }
+                Ok(())
+            }
+            Self::BroadcastBatch(BroadcastBatch {
+                batch_id,
+                targets,
+                sources,
+                ..
+            }) => {
+                let mut seen = std::collections::HashSet::new();
+                if !is_nonzero_hex32(batch_id)
+                    || !(1..=crate::fanout::FANOUT_MAX_SELECTED).contains(&targets.len())
+                    || targets.iter().any(|target| !seen.insert(&target.peer_id))
+                {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "invalid broadcast batch",
+                    ));
+                }
+                for target in targets {
+                    validate_target(target)?;
+                }
+                validate_sources(sources)
             }
             Self::BroadcastFiles { targets, sources } => {
                 if targets.is_empty() {
@@ -1514,7 +1700,9 @@ pub(crate) fn is_safe_absolute_source(path: &Path) -> bool {
         #[cfg(windows)]
         Component::Prefix(prefix) => match prefix.kind() {
             Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => drive.is_ascii_alphabetic(),
-            Prefix::UNC(server, share) => !server.is_empty() && !share.is_empty(),
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                !server.is_empty() && !share.is_empty()
+            }
             _ => false,
         },
         _ => false,
@@ -1612,6 +1800,7 @@ mod tests {
             "list_received_files",
             "remove_received_records",
             "clear_missing_received_records",
+            "set_relay_chat_policy",
         ];
         const V1_2_EVENT_INCREMENTAL: &[&str] = &[
             "transfer_started",
@@ -1629,6 +1818,8 @@ mod tests {
             "received_records_removed",
             "web_portal_stopped",
             "relay_invite_issued",
+            "relay_chat_policy_changed",
+            "broadcast_start_report",
         ];
         for tag in CoreCommand::TAGS {
             if V1_2_INCREMENTAL.contains(tag) {
@@ -1653,8 +1844,8 @@ mod tests {
             );
         }
         let listed = |tags: &'static [&'static str]| -> usize { tags.len() };
-        assert_eq!(listed(CoreCommand::TAGS), 36);
-        assert_eq!(listed(CoreEvent::TAGS), 44);
+        assert_eq!(listed(CoreCommand::TAGS), 37);
+        assert_eq!(listed(CoreEvent::TAGS), 46);
     }
 
     #[test]
@@ -1801,6 +1992,18 @@ mod tests {
             assert_ne!(key, "bearer");
             assert_ne!(key, "exporter");
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_forward_accepts_canonical_unc_but_rejects_device_paths() {
+        assert!(is_safe_absolute_source(Path::new(
+            r"\\?\UNC\host\share\dir\file.txt"
+        )));
+        assert!(!is_safe_absolute_source(Path::new(r"\\.\PhysicalDrive0")));
+        assert!(!is_safe_absolute_source(Path::new(
+            r"\\?\GLOBALROOT\Device\Harddisk0"
+        )));
     }
 
     #[test]

@@ -17,24 +17,27 @@ import {
   openReceiveDir,
   pickDirectory,
   pickFiles,
-  revealSavedItem,
   sendCommand,
 } from "./bridge.js";
-import { connectDesktopService, mayRefreshPresence } from "./service_session.js";
+import { connectDesktopService, mayRefreshPresence, showingCompatPortal } from "./service_session.js";
 import type { ServiceSession } from "./service_session.js";
 import { probeClipboardConnectCard } from "./clipboard_card.js";
 import type { ClipboardCardCandidate } from "./clipboard_card.js";
 import {
+  ChangeReceiveDirAction,
   HttpCompatAlertDialog,
   MismatchRevokeDialog,
   SasPairingDialog,
   ToastStack,
 } from "./components.js";
 import { Icon } from "./icons.js";
+import { isDefiniteBatchRejection } from "./fanout.js";
 import type { DesktopIconName } from "./icons.js";
 import {
   commandErrorToast,
+  canSendChat,
   createInitialDesktopState,
+  deliveryTarget,
   formatErrorCopy,
   getPeerDisplayName,
   inquiryBlock,
@@ -135,7 +138,7 @@ function DesktopApp(): JSX.Element {
   }, [state.materialMode, state.themePreference, state.reducedMotionPreference]);
 
   const runCommand = useCallback(
-    async (cmd: CoreCommand, okToast?: string, context?: "fanout"): Promise<boolean> => {
+    async (cmd: CoreCommand, okToast?: string, context?: "fanout", onUnconfirmed?: () => void): Promise<boolean> => {
       const owner = session.current;
       // The ID stays local and survives view switches. Core events carry the IP.
       let inquiryId: number | undefined;
@@ -180,7 +183,15 @@ function DesktopApp(): JSX.Element {
           owner?.close();
           dispatch({ type: "SERVICE_DISCONNECTED" });
         }
-        const failure = commandErrorToast(cmd.type, raw, stateRef.current.activeView, context);
+        if (cmd.type === "set_relay_chat_policy") return false; // Inline, scoped to the live connection.
+        if (cmd.type === "broadcast_files" && cmd.batch_id && onUnconfirmed && !isDefiniteBatchRejection(err)) {
+          // A lost acknowledgement (including Core's "broadcast start not
+          // acknowledged") may hide an actual launch. Never requeue it.
+          onUnconfirmed();
+          return false;
+        }
+        const failure = commandErrorToast(cmd.type, raw, stateRef.current.activeView,
+          cmd.type === "broadcast_files" && cmd.batch_id ? undefined : context);
         if (inquiryId !== undefined) {
           dispatch({ type: "INQUIRY_REJECTED", id: inquiryId, message: failure.message });
           return false;
@@ -207,8 +218,9 @@ function DesktopApp(): JSX.Element {
         return;
       }
       if (peer.trustState === "Trusted") {
-        const ok = peer.addresses.length > 0 && peer.tcpPort > 0 && await runCommand(
-          { type: "send_files", target: peerToDtoTarget(peer), sources: [...paths] },
+        const target = deliveryTarget(peer);
+        const ok = target.tcp_port > 0 && (target.addresses.length > 0 || peer.tier === 2 || peer.tier === 3) && await runCommand(
+          { type: "send_files", target, sources: [...paths] },
           `已向 ${getPeerDisplayName(cur, peer.peerId)} 发起发送`,
         );
         dispatch({ type: "FILE_SEND_RESULT", peerId: peer.peerId, paths, ok });
@@ -267,6 +279,11 @@ function DesktopApp(): JSX.Element {
     }, 500);
     return () => window.clearInterval(id);
   }, []);
+
+  const showCompatPin = showingCompatPortal(state);
+  useEffect(() => {
+    if (showCompatPin) return session.current?.watchCompatPin();
+  }, [showCompatPin, connectionAttempt]);
 
   // B14 foreground 60s automatic presence polling (pauses when hidden/blurred; catches up on focus).
   useEffect(() => {
@@ -388,14 +405,17 @@ function DesktopApp(): JSX.Element {
     async (peer: PeerEntry, body: string, retryOf?: string): Promise<void> => {
       const cur = stateRef.current;
       const live = cur.peers[peer.peerId];
-      if (live?.trustState !== "Trusted" || cur.trustStoreState !== "healthy" || live.tier === 2 || live.tier === 3) return;
+      const owner = session.current;
+      if (cur.serviceStatus !== "connected" || !live || !canSendChat(cur, live) ||
+          peer.relayChat?.sessionId !== live.relayChat?.sessionId) return;
       const correlationId = `cid-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const peerId = live.peerId;
-      dispatch({ type: "ADD_LOCAL_CHAT_SENDING", peerId, body, tier: live.tier, correlationId, retryOf });
+      dispatch({ type: "ADD_LOCAL_CHAT_SENDING", peerId, body, tier: live.tier, correlationId, retryOf, atMs: Date.now() });
       const fail = (statusNote: string, timedOut: boolean): void => {
         dispatch({ type: "CHAT_SEND_FAILED", peerId, correlationId, statusNote, timedOut });
       };
-      if (live.addresses.length === 0 || live.tcpPort <= 0) {
+      const target = deliveryTarget(live);
+      if ((!target.addresses.length && !live.relayChat) || target.tcp_port <= 0) {
         fail("未发送，请重新查找设备", false);
         return;
       }
@@ -411,12 +431,12 @@ function DesktopApp(): JSX.Element {
         }, OFFLINE_PROBE_TIMEOUT_MS));
       }
       const ok = await runCommand({
-        type: "send_chat", target: peerToDtoTarget(live), body, correlation_id: correlationId,
+        type: "send_chat", target, body, correlation_id: correlationId,
       });
       if (!ok) {
         window.clearTimeout(probeTimersRef.current.get(correlationId));
         probeTimersRef.current.delete(correlationId);
-        fail("未发送", false);
+        if (owner === session.current && stateRef.current.serviceStatus === "connected") fail("未发送", false);
       }
     },
     [runCommand],
@@ -625,26 +645,6 @@ function DesktopApp(): JSX.Element {
     }
   }, [state.isPreview]);
 
-  const revealSavedItemAction = useCallback(
-    async (sessionId: string, itemIndex: number): Promise<void> => {
-      const res = await revealSavedItem(sessionId, itemIndex);
-      if (!res.ok) {
-        const msg = state.isPreview
-          ? "当前为只读预览模式，未连接本地桌面服务"
-          : res.error.code === "UnsafePath"
-            ? "文件已移动或删除，无法在目录中定位"
-            : formatErrorCopy(res.error.code);
-        dispatch({
-          type: "PUSH_TOAST",
-          id: "reveal-file-unavailable",
-          message: msg,
-          tone: "warning",
-        });
-      }
-    },
-    [state.isPreview],
-  );
-
   const setPortalRunning = useCallback(
     async (running: boolean, port?: number): Promise<boolean> =>
       session.current?.setPortalRunning(running, port) ?? false,
@@ -658,7 +658,6 @@ function DesktopApp(): JSX.Element {
     pickReceiveDir,
     setPortalRunning,
     openReceiveDir: openReceiveDirAction,
-    revealSavedItem: revealSavedItemAction,
     toggleCompatPublishMode,
     runExportBackup,
     copyText,
@@ -694,6 +693,12 @@ function DesktopApp(): JSX.Element {
     state.portal.compat_enabled && compatExpires !== null
       ? Math.max(0, compatExpires - state.nowMs)
       : 0;
+  // Timer expiry suppresses the HTTP address immediately. Only a host
+  // snapshot or a disable event can restore the HTTPS controls and QR.
+  const compatDue = state.portal.compat_enabled && compatExpires !== null && compatRemainingMs === 0;
+  useEffect(() => {
+    if (compatDue) void session.current?.refreshPortal();
+  }, [compatDue, compatExpires]);
   const modalOpen =
     state.myDeviceSheetOpen ||
     state.httpCompatDialogOpen ||
@@ -736,15 +741,7 @@ function DesktopApp(): JSX.Element {
               </button>
             )}
             {state.persistentError.code === "DiskPublishUnsupportedFs" && (
-              <button
-                type="button"
-                className="gy-btn gy-btn-sm"
-                disabled={state.portal.running}
-                title={state.portal.running ? "请先关闭手机传文件" : undefined}
-                onClick={() => void pickReceiveDir()}
-              >
-                换一个接收文件夹
-              </button>
+              <ChangeReceiveDirAction running={state.portal.running} pick={pickReceiveDir} />
             )}
           </div>
         )}
@@ -754,11 +751,10 @@ function DesktopApp(): JSX.Element {
             <span className="gy-banner-content">
               <Icon name="alert" size={16} />
               <span>
-                当前为明文 HTTP 兼容模式（无加密），剩余{" "}
-                <strong className="gy-mono gy-tabular">
-                  {formatCountdownMs(compatRemainingMs)}
-                </strong>{" "}
-                后自动关闭
+                当前为明文 HTTP 兼容模式（无加密），
+                {compatExpires === null ? "暂时无法确认到期时间" : compatDue ? "已到期，正在核对关闭状态" : (
+                  <>剩余 <strong className="gy-mono gy-tabular">{formatCountdownMs(compatRemainingMs)}</strong> 后自动关闭</>
+                )}
               </span>
             </span>
             <button

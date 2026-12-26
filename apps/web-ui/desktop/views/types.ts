@@ -11,13 +11,14 @@ import type {
 import type { DesktopAction, PeerEntry, ReceivedFilesFilter } from "../state.js";
 
 export interface ViewActions {
-  readonly runCommand: (cmd: CoreCommand, okToast?: string, context?: "fanout") => Promise<boolean>;
+  readonly runCommand: (
+    cmd: CoreCommand, okToast?: string, context?: "fanout", onUnconfirmed?: () => void,
+  ) => Promise<boolean>;
   readonly pickFilesAndQueue: () => Promise<void>;
   readonly pickFilesForPeer: (peer: PeerEntry) => Promise<void>;
   readonly pickReceiveDir: () => Promise<void>;
   readonly setPortalRunning: (running: boolean, port?: number) => Promise<boolean>;
   readonly openReceiveDir: () => Promise<void>;
-  readonly revealSavedItem: (sessionId: string, itemIndex: number) => Promise<void>;
   readonly toggleCompatPublishMode: (enabled: boolean) => Promise<void>;
   readonly runExportBackup: () => Promise<void>;
   readonly copyText: (text: string, label: string) => Promise<void>;

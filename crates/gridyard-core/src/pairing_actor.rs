@@ -173,12 +173,8 @@ impl PairingActor {
             }
             NetEvent::ConnectionOpened { info } => {
                 let peer_id = info.peer_id;
-                if self
-                    .connections
-                    .get(&peer_id)
-                    .is_none_or(|current| current.conn_gen <= info.conn_gen)
-                {
-                    self.connections.insert(peer_id, info);
+                if !self.record_connection(info) {
+                    return Ok(None);
                 }
                 if let Some(frames) = self.pending_pair_frames.remove(&peer_id) {
                     for frame in frames {
@@ -187,12 +183,22 @@ impl PairingActor {
                 }
                 Ok(None)
             }
-            NetEvent::ConnectionClosed { peer_id, .. } => {
+            NetEvent::ConnectionClosed {
+                peer_id, conn_gen, ..
+            } => {
+                if self
+                    .connections
+                    .get(&peer_id)
+                    .is_some_and(|live| Some(live.conn_gen) != conn_gen)
+                {
+                    return Ok(None);
+                }
                 self.pending_pair_frames.remove(&peer_id);
                 let info = self.connections.remove(&peer_id);
-                if let Some(closed) = &info {
+                if let Some(closed) = conn_gen {
+                    // 先收到关闭时亦记住代次，迟到的 ConnectionOpened 不得恢复原连接。
                     let prev = self.last_closed_conn_gen.entry(peer_id).or_insert(0);
-                    *prev = (*prev).max(closed.conn_gen);
+                    *prev = (*prev).max(closed);
                 }
                 if self
                     .pending_trust_refresh

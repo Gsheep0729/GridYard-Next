@@ -6,6 +6,7 @@
 // Retires custom ipc_schemas.ts per DEC-021.
 
 import { z } from "zod";
+import { getErrorCatalogEntry } from "./error_catalog.js";
 
 export const HTTP_COMPAT_CONFIRM_PHRASE =
   "I_ACKNOWLEDGE_NO_ENCRYPTION_AND_NO_SECURE_CONTEXT" as const;
@@ -280,6 +281,8 @@ export const u64DecimalSchema = z.string().refine(isDecimalU64, {
 });
 
 export const hex32Schema = z.string().regex(HEX32_RE, "expected 32 lowercase hex chars");
+const nonzeroHex32Schema = hex32Schema.refine((s) => s !== "0".repeat(32));
+const connectionGenerationSchema = u64DecimalSchema.refine((s) => s !== "0");
 export const hex64Schema = z.string().regex(HEX64_RE, "expected 64 lowercase hex chars");
 export const pin6Schema = z.string().regex(PIN6_RE, "expected 6 ASCII digits");
 export const correlationIdSchema = z
@@ -362,6 +365,22 @@ export const dtoTargetSchema = z.strictObject({
   tcp_port: portSchema,
 });
 
+// An already connected relay can send with no dial candidates. Pairing, probes
+// and relay invitations still require a concrete target.
+const deliveryTargetSchema = dtoTargetSchema.extend({ addresses: z.array(ipLiteralSchema).max(16) });
+const distinctPeers = (rows: readonly { peer_id: string }[]): boolean =>
+  new Set(rows.map((row) => row.peer_id)).size === rows.length;
+
+const broadcastResultSchema = z.discriminatedUnion("started", [
+  z.strictObject({
+    peer_id: hex64Schema, started: z.literal(true), session_id: nonzeroHex32Schema, code: z.null(),
+  }),
+  z.strictObject({
+    peer_id: hex64Schema, started: z.literal(false), session_id: z.null(),
+    code: errorCodeSchema.refine((code) => getErrorCatalogEntry(code) !== undefined),
+  }),
+]);
+
 export const dtoFileSchema = z.strictObject({
   index: z.number().int().min(0),
   rel_path: z.string().min(1).max(1024),
@@ -442,6 +461,28 @@ export const revealSavedItemArgsSchema = z.strictObject({
   session_id: hex32Schema,
   item_index: z.number().int().min(0).max(0xffff_ffff),
 });
+
+export const resolveSavedItemForForwardArgsSchema = revealSavedItemArgsSchema;
+export const copySavedItemPathArgsSchema = revealSavedItemArgsSchema;
+
+// Windows canonicalization can retain the verbatim prefix. Accept drive or
+// server/share paths without rewriting the exact value authorized by Rust.
+function isWindowsFileSource(path: string): boolean {
+  const verbatim = path.startsWith("\\\\?\\");
+  const body = verbatim ? path.slice(4) : path;
+  const unc = verbatim ? body.startsWith("UNC\\") : body.startsWith("\\\\");
+  if (!unc && !/^[A-Za-z]:[\\/]/.test(body)) return false;
+  if (verbatim && body.includes("/")) return false;
+  const segments = body.slice(unc ? (verbatim ? 4 : 2) : 3).split(/[\\/]/);
+  return (!unc || segments.length >= 3) && segments.every((part) =>
+    part !== "" && part !== "." && part !== ".." && !hasControlChar(part) && !/[/:*?"<>|]/.test(part));
+}
+
+const fileSourceSchema = z.string().refine((path) => isSafeAbsolutePath(path) || isWindowsFileSource(path));
+export const savedItemPathSchema = z.string().refine((path) => path.startsWith("/")
+  ? isSafeAbsolutePath(path) && !path.includes("//") && !/[\\/]$/.test(path) &&
+    !path.split(/[\\/]/).includes(".") && !hasControlChar(path)
+  : isWindowsFileSource(path));
 
 export const hostCommandErrorSchema = z.strictObject({
   code: hostErrorCodeSchema,
@@ -553,7 +594,7 @@ export const dtoReceivedFileSchema = z.strictObject({
   size_bytes: u64DecimalSchema,
   saved_at_ms: u64DecimalSchema,
   exists_on_disk: z.boolean(),
-});
+}).refine((row) => row.item_id === row.session_id + ":" + row.file_index);
 
 export const preferencesSnapshotValuesSchema = z.strictObject({
   receive_dir: preferenceValueSchemas.receive_dir.nullable(),
@@ -581,13 +622,20 @@ export const coreCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("repair_trust_store") }),
   z.strictObject({
     type: z.literal("send_files"),
-    target: dtoTargetSchema,
-    sources: z.array(safeAbsolutePathSchema).min(1),
+    target: deliveryTargetSchema,
+    sources: z.array(fileSourceSchema).min(1),
   }),
   z.strictObject({
     type: z.literal("broadcast_files"),
-    targets: z.array(dtoTargetSchema).min(1),
-    sources: z.array(safeAbsolutePathSchema).min(1),
+    targets: z.array(deliveryTargetSchema).min(1),
+    sources: z.array(fileSourceSchema).min(1),
+    batch_id: nonzeroHex32Schema.optional(),
+  }).refine((cmd) => cmd.batch_id === undefined || (cmd.targets.length <= 10 && distinctPeers(cmd.targets))),
+  z.strictObject({
+    type: z.literal("set_relay_chat_policy"),
+    peer_id: hex64Schema,
+    session_id: connectionGenerationSchema,
+    allow: z.boolean(),
   }),
   z.strictObject({ type: z.literal("accept_transfer"), session_id: hex32Schema }),
   z.strictObject({
@@ -603,7 +651,7 @@ export const coreCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("resume_transfer"), session_id: hex32Schema }),
   z.strictObject({
     type: z.literal("send_chat"),
-    target: dtoTargetSchema,
+    target: deliveryTargetSchema,
     body: z
       .string()
       .min(1)
@@ -787,6 +835,17 @@ export const coreEventSchema = z.discriminatedUnion("type", [
     connected: z.boolean(),
   }).refine((ev) => ev.connected || ev.path_tier === null, {
     message: "disconnected peer_connection_changed must have null path_tier",
+  }),
+  z.strictObject({
+    type: z.literal("relay_chat_policy_changed"),
+    peer_id: hex64Schema,
+    session_id: connectionGenerationSchema,
+    state: z.enum(["forbid", "awaiting_peer", "allowed"]),
+  }),
+  z.strictObject({
+    type: z.literal("broadcast_start_report"),
+    batch_id: nonzeroHex32Schema,
+    results: z.array(broadcastResultSchema).min(1).max(10).refine(distinctPeers),
   }),
   z.strictObject({
     type: z.literal("pairing_code"),
@@ -973,7 +1032,7 @@ export const coreEventSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("recent_conversations_snapshot"),
-    conversations: z.array(dtoRecentConversationSchema),
+    conversations: z.array(dtoRecentConversationSchema).max(50).refine(distinctPeers),
     truncated: z.boolean(),
   }),
   z.strictObject({
@@ -1128,6 +1187,7 @@ export const backupManifestSchema = z.strictObject({
 
 export type CoreCommand = z.infer<typeof coreCommandSchema>;
 export type CoreEvent = z.infer<typeof coreEventSchema>;
+export type BroadcastResult = z.infer<typeof broadcastResultSchema>;
 export type DtoTarget = z.infer<typeof dtoTargetSchema>;
 export type DtoFile = z.infer<typeof dtoFileSchema>;
 export type WebPortalAction = z.infer<typeof webPortalActionSchema>;

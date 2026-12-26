@@ -3,13 +3,14 @@
 // Scheme B dual sub-tabs (常用 / 附近), My Device trigger, bidirectional empty onboarding,
 // and delegates timeline rendering to ConversationTimelinePane & inspector to DeviceInspector.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { JSX } from "react";
 
 import { decodeCard } from "../../shared/connect_card.js";
 import { lanOrLoopbackIpSchema } from "../../shared/schemas.js";
 import { EmptyGeoMark, QrCodeSvg, useImeSubmit } from "../components.js";
 import { Icon } from "../icons.js";
+import { isWindowForeground } from "../service_session.js";
 import { getPeerDisplayLabel, inquiryBlock, peerToDtoTarget } from "../state.js";
 import type { DesktopState, PeerEntry } from "../state.js";
 import { ConversationTimelinePane } from "../timeline/ConversationTimelinePane.js";
@@ -95,14 +96,35 @@ export function ConversationsView({
   }
   const recentByPeer = new Map(state.recentConversations.map((c) => [c.peer_id, c]));
   regularPeers.sort((a, b) => {
-    const aAct = Number(recentByPeer.get(a.peerId)?.last_activity_ms ?? 0);
-    const bAct = Number(recentByPeer.get(b.peerId)?.last_activity_ms ?? 0);
-    if (aAct !== bAct) return bAct - aAct;
+    const aAct = BigInt(recentByPeer.get(a.peerId)?.last_activity_ms ?? 0);
+    const bAct = BigInt(recentByPeer.get(b.peerId)?.last_activity_ms ?? 0);
+    if (aAct !== bAct) return aAct > bAct ? -1 : 1;
     return b.lastSeenMs - a.lastSeenMs;
   });
 
   const selectedPeer =
     state.selectedPeerForChat !== null ? state.peers[state.selectedPeerForChat] ?? null : null;
+  const viewedPeer = selectedPeer?.peerId;
+  const { runCommand, loadPeerTimeline } = actions;
+  useEffect(() => {
+    if (viewedPeer && !state.isPreview && state.serviceStatus === "connected") {
+      // Opening via the queue or returning to the tab also exposes the
+      // timeline. Reconcile after marking, even if the view changes meanwhile.
+      if (isWindowForeground()) void runCommand({ type: "mark_conversation_read", peer_id: viewedPeer }).then((ok) => {
+        if (ok) return runCommand({ type: "list_recent_conversations", limit: 50 });
+      });
+      void loadPeerTimeline(viewedPeer, { append: false });
+    }
+  }, [viewedPeer, state.isPreview, state.serviceStatus, runCommand, loadPeerTimeline]);
+
+  const unreadBadge = (id: string): JSX.Element | null => {
+    const unread = state.unreadByPeer[id] ?? 0;
+    return unread > 0 ? (
+      <span className="gy-badge gy-badge-info gy-tabular" aria-label={'未读消息 ' + unread + ' 条'}>
+        {unread > 99 ? "99+" : String(unread)}
+      </span>
+    ) : null;
+  };
   const parts = partitionLanCandidates(state.hostEnv.lan_candidates);
   const localCard = buildLocalConnectCard(state);
   const rescanCooldownSec =
@@ -116,10 +138,6 @@ export function ConversationsView({
 
   const selectPeer = (peerId: string): void => {
     actions.dispatch({ type: "SELECT_CHAT_PEER", peerId });
-    if (!state.isPreview) {
-      void actions.runCommand({ type: "mark_conversation_read", peer_id: peerId });
-      void actions.loadPeerTimeline(peerId, { append: false });
-    }
   };
 
   const inquiryWait = inquiryBlock(state, addrInput);
@@ -166,7 +184,7 @@ export function ConversationsView({
   const submitLookup = useImeSubmit(handleLookupInput);
   const renderFallbackInput = (inputId: string): JSX.Element => (
     <div className="gy-stack-sm">
-      <div className="gy-row">
+      <div className="gy-row gy-lookup-row">
         <input
           id={inputId}
           className="gy-input gy-input-grow"
@@ -337,6 +355,7 @@ export function ConversationsView({
                       <span className="gy-peer-item-main">
                         <span className="gy-peer-item-top">
                           <span className="gy-peer-item-name">{getPeerDisplayLabel(peer, state.peers)}</span>
+                          {unreadBadge(peer.peerId)}
                           <span className="gy-badge gy-badge-danger">
                             {peer.trustState === "MismatchLocked"
                               ? "已暂停"
@@ -371,7 +390,6 @@ export function ConversationsView({
                 ) : (
                   regularPeers.map((peer) => {
                     const recent = recentByPeer.get(peer.peerId);
-                    const unread = recent !== undefined ? Number(recent.unread_count) : 0;
                     const subText =
                       recent !== undefined && recent.last_preview.length > 0
                         ? recent.last_preview
@@ -387,11 +405,7 @@ export function ConversationsView({
                         <span className="gy-peer-item-main">
                           <span className="gy-peer-item-top">
                             <span className="gy-peer-item-name">{getPeerDisplayLabel(peer, state.peers)}</span>
-                            {unread > 0 && (
-                              <span className="gy-badge gy-badge-info gy-tabular">
-                                {unread > 99 ? "99+" : String(unread)}
-                              </span>
-                            )}
+                            {unreadBadge(peer.peerId)}
                             {(peer.tier === 2 || peer.tier === 3) && (
                               <span className="gy-badge gy-badge-relay">经中继</span>
                             )}
@@ -467,7 +481,10 @@ export function ConversationsView({
               <InquiryPreviewCard state={state} actions={actions} />
             </div>
           )}
-          <ConversationTimelinePane state={state} peer={selectedPeer} actions={actions} />
+          <ConversationTimelinePane
+            key={selectedPeer.peerId + "/" + (selectedPeer.relayChat?.sessionId ?? "")}
+            state={state} peer={selectedPeer} actions={actions}
+          />
         </div>
       ) : (
         renderEmptyOnboarding()

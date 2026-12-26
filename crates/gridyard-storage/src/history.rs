@@ -266,11 +266,11 @@ pub(crate) enum HistoryCommand {
         item_ids: Vec<String>,
         reply: Reply<crate::wave2_queries::RemoveRecordsResult>,
     },
-    /// B16：只读获取定位目标的方向与条目记录。
+    /// B16 / DEC-028a：同一快照内读取定位目标、方向和父会话终态。
     GetReceivedItemForReveal {
         session_id: String,
         file_index: u32,
-        reply: Reply<Option<(crate::model::SessionDirection, TransferItem)>>,
+        reply: Reply<Option<(crate::model::SessionDirection, TerminalState, TransferItem)>>,
     },
     /// 各表行数。
     Stats { reply: Reply<HistoryStats> },
@@ -718,6 +718,19 @@ impl HistoryHandle {
         session_id: String,
         file_index: u32,
     ) -> Result<Option<(crate::model::SessionDirection, TransferItem)>, StorageError> {
+        Ok(self
+            .get_received_item_for_host(session_id, file_index)
+            .await?
+            .map(|(direction, _, item)| (direction, item)))
+    }
+
+    /// DEC-028a：同一查询重查条目及其父会话，避免对两次独立查询结果做授权。
+    pub async fn get_received_item_for_host(
+        &self,
+        session_id: String,
+        file_index: u32,
+    ) -> Result<Option<(crate::model::SessionDirection, TerminalState, TransferItem)>, StorageError>
+    {
         check_session_id(&session_id)?;
         self.request(move |reply| HistoryCommand::GetReceivedItemForReveal {
             session_id,

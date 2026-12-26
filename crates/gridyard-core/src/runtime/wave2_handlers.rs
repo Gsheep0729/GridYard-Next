@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,9 +11,9 @@ use gridyard_net::api::NetCommand;
 use gridyard_proto::error_code::ErrorCode;
 use gridyard_proto::json_scalar::Hex64;
 use gridyard_storage::{
-    ItemState, PeerTimelineEntry, PeerTimelineQuery, ReceivedFileCategory, ReceivedFileSort,
-    ReceivedFileSource, ReceivedFilesQuery, SessionDirection, StorageError, TimelineKind,
-    TrustState,
+    ItemState, PeerTimelineEntry, PeerTimelineQuery, ReceivedFileCategory, ReceivedFileRow,
+    ReceivedFileSort, ReceivedFileSource, ReceivedFilesQuery, SessionDirection, StorageError,
+    TimelineKind, TrustState,
 };
 use serde_json::Value as JsonValue;
 use tokio::sync::oneshot;
@@ -21,7 +21,7 @@ use tokio::sync::oneshot;
 use super::dispatch::{channel_closed, parse_peer, validate_receive_dir};
 use super::*;
 use crate::dto::{DtoReceivedFile, DtoRecentConversation, DtoTimelineFileItem, DtoTimelineItem};
-use crate::wave2::{DiskPresence, check_item_disk_presence};
+use crate::wave2::{DiskPresence, check_recorded_disk_presence};
 
 const PRESENCE_WINDOW_MS: u64 = 2_592_000_000;
 const MAX_PRESENCE_TARGETS: usize = 20;
@@ -133,7 +133,7 @@ impl CoreRuntime {
     /// All three paged views share a single warning per degraded runtime; every
     /// command still gets its own empty page so no loading indicator is stranded.
     async fn history_empty_page(&mut self, page: CoreEvent) -> Result<(), CoreError> {
-        self.publish_event(page).await?;
+        // Mark the snapshot as degraded before an empty page can clear live unread counts.
         if !self.history_warning_sent {
             self.publish_event(CoreEvent::Error {
                 code: ErrorCode::HistoryStoreCorrupt.code().to_owned(),
@@ -143,7 +143,7 @@ impl CoreRuntime {
             .await?;
             self.history_warning_sent = true;
         }
-        Ok(())
+        self.publish_event(page).await
     }
 
     pub(super) async fn handle_load_peer_timeline(
@@ -445,8 +445,15 @@ impl CoreRuntime {
                 "stop the web portal before changing its receive directory",
             ));
         }
+        let anchor = tokio::fs::canonicalize(&destination).await.map_err(|_| {
+            CoreError::new(
+                ErrorCode::PermissionDenied,
+                "receive directory is unavailable",
+            )
+        })?;
         self.persist_preference(PreferenceValue::ReceiveDir(path))
             .await?;
+        self.receive_dir_anchor = Some(anchor);
         self.receive_dir = Some(destination.clone());
         *self.live_receive_dir.write().await = Some(destination);
         Ok(())
@@ -536,39 +543,27 @@ impl CoreRuntime {
                 })
                 .await;
         };
-        let canonical_root = self
-            .receive_dir
-            .as_deref()
-            .and_then(|dir| std::fs::canonicalize(dir).ok());
-        let items: Vec<DtoReceivedFile> = page
-            .items
+        let items: Vec<DtoReceivedFile> = self
+            .check_received_rows(page.items)
+            .await?
             .into_iter()
-            .map(|row| {
-                let presence = check_item_disk_presence(
-                    canonical_root.as_deref(),
-                    row.direction,
-                    ItemState::Saved,
-                    &row.rel_path,
-                    row.final_name.as_deref(),
-                );
-                DtoReceivedFile {
-                    item_id: row.item_id,
-                    session_id: row.session_id,
-                    file_index: row.file_index,
-                    file_name: row.file_name,
-                    rel_path: row.rel_path,
-                    source_kind: if row.direction == SessionDirection::WebRecv {
-                        "web_portal".to_owned()
-                    } else {
-                        "p2p".to_owned()
-                    },
-                    peer_id: row.peer_id,
-                    source_label: row.source_label,
-                    category: row.category.as_str().to_owned(),
-                    size_bytes: row.size_bytes,
-                    saved_at_ms: row.saved_at_ms,
-                    exists_on_disk: presence == DiskPresence::Present,
-                }
+            .map(|(row, presence)| DtoReceivedFile {
+                item_id: row.item_id,
+                session_id: row.session_id,
+                file_index: row.file_index,
+                file_name: row.file_name,
+                rel_path: row.rel_path,
+                source_kind: if row.direction == SessionDirection::WebRecv {
+                    "web_portal".to_owned()
+                } else {
+                    "p2p".to_owned()
+                },
+                peer_id: row.peer_id,
+                source_label: row.source_label,
+                category: row.category.as_str().to_owned(),
+                size_bytes: row.size_bytes,
+                saved_at_ms: row.saved_at_ms,
+                exists_on_disk: presence == DiskPresence::Present,
             })
             .collect();
         self.publish_event(CoreEvent::ReceivedFilesPage {
@@ -579,6 +574,44 @@ impl CoreRuntime {
             total_matched: page.total_matched.to_string(),
         })
         .await
+    }
+
+    async fn check_received_rows(
+        &self,
+        rows: Vec<ReceivedFileRow>,
+    ) -> Result<Vec<(ReceivedFileRow, DiskPresence)>, CoreError> {
+        let root = self.receive_dir.clone();
+        let anchor = self.receive_dir_anchor.clone();
+        tokio::task::spawn_blocking(move || {
+            let verify = || {
+                root.as_deref()
+                    .and_then(|dir| verified_receive_root(dir, anchor.as_deref()).ok())
+            };
+            let canonical_root = verify();
+            let mut checked: Vec<_> = rows
+                .into_iter()
+                .map(|row| {
+                    let presence = check_recorded_disk_presence(
+                        canonical_root.as_deref(),
+                        row.direction,
+                        ItemState::Saved,
+                        &row.rel_path,
+                        row.final_name.as_deref(),
+                        row.category == ReceivedFileCategory::Folder,
+                    );
+                    (row, presence)
+                })
+                .collect();
+            // 整库清理可能耗时较长。扫描期间根目录发生变化，整批保留。
+            if canonical_root.is_some() && verify() != canonical_root {
+                for (_, presence) in &mut checked {
+                    *presence = DiskPresence::Unreadable;
+                }
+            }
+            checked
+        })
+        .await
+        .map_err(|_| CoreError::new(ErrorCode::IoError, "file check failed"))
     }
 
     pub(super) async fn handle_remove_received_records(
@@ -624,20 +657,10 @@ impl CoreRuntime {
             .map_err(|_| {
                 CoreError::new(ErrorCode::HistoryStoreCorrupt, "history store unavailable")
             })?;
-        let canonical_root = self
-            .receive_dir
-            .as_deref()
-            .and_then(|dir| std::fs::canonicalize(dir).ok());
         let mut to_remove = Vec::new();
         let mut skipped = Vec::new();
-        for row in all_rows {
-            match check_item_disk_presence(
-                canonical_root.as_deref(),
-                row.direction,
-                ItemState::Saved,
-                &row.rel_path,
-                row.final_name.as_deref(),
-            ) {
+        for (row, presence) in self.check_received_rows(all_rows).await? {
+            match presence {
                 DiskPresence::Missing => to_remove.push(row.item_id),
                 DiskPresence::Unreadable | DiskPresence::UnsafeOrInvalid => {
                     skipped.push(row.item_id);
@@ -846,12 +869,39 @@ async fn shutdown_portal(portal: &Portal) -> Result<(), CoreError> {
         .map_err(portal_error)
 }
 
+fn verified_receive_root(root: &Path, anchor: Option<&Path>) -> Result<PathBuf, CoreError> {
+    let unavailable = || CoreError::new(ErrorCode::PermissionDenied, "receive_dir unavailable");
+    if std::fs::symlink_metadata(root)
+        .map_err(|_| unavailable())?
+        .is_symlink()
+    {
+        return Err(CoreError::new(
+            ErrorCode::UnsafePath,
+            "receive_dir unavailable",
+        ));
+    }
+    let canonical_root = std::fs::canonicalize(root).map_err(|_| unavailable())?;
+    if !canonical_root.is_dir() {
+        return Err(unavailable());
+    }
+    // 父目录也可能在用户选定后被替换成链接。允许平台自己的既有别名（如 macOS /tmp）。
+    if anchor != Some(canonical_root.as_path()) {
+        return Err(CoreError::new(
+            ErrorCode::UnsafePath,
+            "receive directory changed",
+        ));
+    }
+    Ok(canonical_root)
+}
+
 /// B16 宿主纯只读解析辅助（严格位于当前生效 `receive_dir` 内）。
 pub(super) async fn resolve_saved_item_for_host(
     storage_history: &gridyard_storage::HistoryHandle,
     live_receive_dir: &Arc<tokio::sync::RwLock<Option<PathBuf>>>,
+    receive_dir_anchor: Option<PathBuf>,
     session_id: &str,
     item_index: u32,
+    require_complete_file: bool,
 ) -> Result<PathBuf, CoreError> {
     if gridyard_proto::json_scalar::SessionId::from_hex(session_id).is_none() {
         return Err(CoreError::new(ErrorCode::ProtocolViolation, "session_id"));
@@ -863,10 +913,10 @@ pub(super) async fn resolve_saved_item_for_host(
         ));
     }
     let record = storage_history
-        .get_received_item_for_reveal(session_id.to_owned(), item_index)
+        .get_received_item_for_host(session_id.to_owned(), item_index)
         .await
         .map_err(|_| CoreError::new(ErrorCode::HistoryStoreCorrupt, "history unavailable"))?;
-    let Some((direction, item)) = record else {
+    let Some((direction, terminal, item)) = record else {
         return Err(CoreError::new(ErrorCode::ProtocolViolation, "item_index"));
     };
     if item.item_state != ItemState::Saved {
@@ -878,25 +928,36 @@ pub(super) async fn resolve_saved_item_for_host(
     ) {
         return Err(CoreError::new(ErrorCode::UnsafePath, "direction"));
     }
+    if require_complete_file && terminal != gridyard_storage::TerminalState::PeerSaved {
+        return Err(CoreError::new(
+            ErrorCode::ProtocolViolation,
+            "item not fully saved",
+        ));
+    }
+    let recorded_directory = item.is_received_directory(direction);
+    if require_complete_file && recorded_directory {
+        return Err(CoreError::new(
+            ErrorCode::UnsafePath,
+            "expected a saved file",
+        ));
+    }
     let root = live_receive_dir
         .read()
         .await
         .clone()
         .ok_or_else(|| CoreError::new(ErrorCode::PermissionDenied, "receive_dir unset"))?;
-    let canonical_root = std::fs::canonicalize(&root)
-        .map_err(|_| CoreError::new(ErrorCode::PermissionDenied, "receive_dir unavailable"))?;
-    if !canonical_root.is_dir() {
-        return Err(CoreError::new(
-            ErrorCode::PermissionDenied,
-            "receive_dir unavailable",
-        ));
-    }
-    crate::wave2::resolve_item_inside_receive_dir(
-        &canonical_root,
-        direction,
-        item.item_state,
-        &item.rel_path,
-        item.final_name.as_deref(),
-    )
-    .map_err(|_| CoreError::new(ErrorCode::UnsafePath, "saved item path unavailable"))
+    tokio::task::spawn_blocking(move || {
+        let canonical_root = verified_receive_root(&root, receive_dir_anchor.as_deref())?;
+        crate::wave2::resolve_received_path(
+            &canonical_root,
+            direction,
+            item.item_state,
+            &item.rel_path,
+            item.final_name.as_deref(),
+            recorded_directory,
+        )
+        .map_err(|_| CoreError::new(ErrorCode::UnsafePath, "saved item path unavailable"))
+    })
+    .await
+    .map_err(|_| CoreError::new(ErrorCode::IoError, "file check failed"))?
 }

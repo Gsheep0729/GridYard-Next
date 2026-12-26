@@ -182,6 +182,40 @@ pub struct ConnectionInfo {
     pub sas_exporter: SasExporter,
 }
 
+/// 当前连接内的中继聊天状态。意愿本身不写入握手快照或历史库。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayChatState {
+    /// 本端未开启。
+    Forbid,
+    /// 本端已开启，等待对端。
+    AwaitingPeer,
+    /// 同一代连接双方均已开启。
+    Allowed,
+}
+
+/// 仅供本机 Net / Core 去重和拒绝迟到的授权更新，不进入线帧。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelayChatSnapshot {
+    /// 授权所属连接代次。
+    pub conn_gen: u64,
+    /// 在同一代内单调递增，防止旧授权复活。
+    pub revision: u64,
+    /// 从当前端点看到的状态。
+    pub state: RelayChatState,
+}
+
+impl RelayChatSnapshot {
+    /// 新连接一律从未授权开始。
+    pub fn initial(conn_gen: u64) -> Self {
+        Self {
+            conn_gen,
+            revision: 0,
+            state: RelayChatState::Forbid,
+        }
+    }
+}
+
 /// 中继宿主对外信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayHostInfo {
@@ -399,13 +433,38 @@ pub enum NetCommand {
         /// 脱敏原因。
         reason: Option<String>,
     },
-    /// 直连路径发送聊天消息（中继路径本地即拒并回 `ChatRelayForbidden`）。
+    /// 仅授权当前已建立并受信的中继连接；不会隐式重连。
+    SetRelayChatPolicy {
+        /// 目标对端。
+        peer_id: PeerId,
+        /// 当前连接代次。
+        conn_gen: u64,
+        /// 本端是否允许聊天。
+        allow: bool,
+        /// 控制帧已实际写出的回执。
+        reply: oneshot::Sender<Result<RelayChatSnapshot, NetError>>,
+    },
+    /// 发送聊天消息，中继路径须双方在本次连接中显式授权。
     SendChat {
         /// 目标。
         target: PeerTarget,
         /// 正文（`text/plain`）。
         body: String,
         /// 回执 `msg_id`。
+        reply: oneshot::Sender<Result<String, NetError>>,
+    },
+    /// 在 Core 已校验的连接上发送，禁止排队期间被切换至另一代或另一次授权。
+    SendChatOnConnection {
+        /// 已授权的对端。
+        peer_id: PeerId,
+        /// 取得实际路径时对应的连接代次。
+        conn_gen: u64,
+        /// 中继连接必须同时匹配授权版本，直连为 None。
+        relay_revision: Option<u64>,
+        /// 正文（纯文本）。
+        body: String,
+        /// 中继聊天入队后即回复消息 ID，送达与失败通过 ChatStatus 分开通知，
+        /// 避免等待对端回执期间阻塞本端关闭。直连保留原有语义。
         reply: oneshot::Sender<Result<String, NetError>>,
     },
     /// 发送 `PairReq`。
@@ -487,6 +546,8 @@ pub enum NetEvent {
     ConnectionClosed {
         /// 对端标识。
         peer_id: PeerId,
+        /// 连接代次，未完成握手时为空。
+        conn_gen: Option<u64>,
         /// 关闭原因。
         error: Option<NetError>,
     },
@@ -520,8 +581,19 @@ pub enum NetEvent {
         /// 更新。
         update: TransferUpdate,
     },
-    /// 直连路径收到聊天消息；回执 `Delivered` 表示已落库（仅表「已送达并落库」，绝不表已读）。
+    /// 对端在当前中继控制流上更新了意愿。
+    RelayChatPolicyChanged {
+        /// 当前对端。
+        peer_id: PeerId,
+        /// 仅对同代连接有效的协商结果。
+        snapshot: RelayChatSnapshot,
+    },
+    /// 受信路径收到聊天消息；回执 `Delivered` 表示已落库（仅表「已送达并落库」，绝不表已读）。
     ChatReceived {
+        /// 收到此消息的连接代次。
+        conn_gen: u64,
+        /// 接收时的聊天授权版本。直连恒为零。
+        policy_revision: u64,
         /// 对端标识。
         peer_id: PeerId,
         /// 消息。

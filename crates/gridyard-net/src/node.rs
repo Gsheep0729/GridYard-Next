@@ -46,6 +46,15 @@ pub(crate) struct PeerCell {
 }
 
 impl PeerCell {
+    /// `None` 表示握手尚未完成，不能把两个未绑定值当成同一代连接。
+    pub(crate) fn is_active_binding(&self, connection: Option<u64>, binding: Option<u64>) -> bool {
+        connection.is_some_and(|generation| {
+            generation != 0
+                && binding == Some(generation)
+                && generation == self.newest_gen.load(Ordering::SeqCst)
+        })
+    }
+
     pub(crate) fn next_proposal(&self) -> Result<u64, NetError> {
         self.newest_gen
             .load(Ordering::SeqCst)
@@ -102,6 +111,7 @@ pub(crate) enum HubMsg {
         cancel: CancellationToken,
     },
     LinkClosed {
+        conn_gen: Option<u64>,
         link_id: u64,
         peer_id: PeerId,
         error: Option<NetError>,
@@ -802,6 +812,7 @@ impl NodeActor {
                 self.ctx.emit(NetEvent::ConnectionOpened { info }).await;
             }
             HubMsg::LinkClosed {
+                conn_gen,
                 link_id,
                 peer_id,
                 error,
@@ -842,7 +853,11 @@ impl NodeActor {
                     );
                 }
                 self.ctx
-                    .emit(NetEvent::ConnectionClosed { peer_id, error })
+                    .emit(NetEvent::ConnectionClosed {
+                        peer_id,
+                        conn_gen,
+                        error,
+                    })
                     .await;
             }
             HubMsg::TransferClosed {
@@ -992,6 +1007,59 @@ impl NodeActor {
         });
     }
 
+    fn send_chat(
+        &self,
+        peer_id: PeerId,
+        binding: Option<(u64, Option<u64>)>,
+        body: String,
+        reply: oneshot::Sender<Result<String, NetError>>,
+    ) {
+        let Some(link) = self.links.get(&peer_id) else {
+            let _ = reply.send(Err(unavailable("connect_before_chat")));
+            return;
+        };
+        if let Some((conn_gen, revision)) = binding
+            && (link.info.conn_gen != conn_gen
+                || link.info.path_tier.is_relay() != revision.is_some())
+        {
+            let _ = reply.send(Err(NetError::new(
+                ErrorCode::StaleGeneration,
+                "stale_chat_connection",
+            )));
+            return;
+        }
+        let id = match random_session_id() {
+            Ok(id) => id.to_hex_string(),
+            Err(error) => {
+                let _ = reply.send(Err(error));
+                return;
+            }
+        };
+        let msg_id = format!(
+            "{}-{}-{}-{}-{}",
+            &id[..8],
+            &id[8..12],
+            &id[12..16],
+            &id[16..20],
+            &id[20..]
+        );
+        let message = ChatMsg {
+            msg_id,
+            utc_ms: now_ms(),
+            content_type: "text/plain".to_owned(),
+            body,
+            reply_to: None,
+        };
+        if let Err(error) = link.tx.try_send(LinkCmd::OpenChat {
+            message,
+            relay_revision: binding.and_then(|(_, revision)| revision),
+            reply,
+        }) && let LinkCmd::OpenChat { reply, .. } = error.into_inner()
+        {
+            let _ = reply.send(Err(NetError::io("link_command_queue_unavailable")));
+        }
+    }
+
     async fn command_prepared(
         &mut self,
         command: NetCommand,
@@ -1082,42 +1150,52 @@ impl NodeActor {
                     .await;
                 let _ = reply.send(result);
             }
+            NetCommand::SetRelayChatPolicy {
+                peer_id,
+                conn_gen,
+                allow,
+                reply,
+            } => {
+                let Some(link) = self.links.get(&peer_id) else {
+                    let _ = reply.send(Err(unavailable("relay_connection_closed")));
+                    return;
+                };
+                if conn_gen != link.info.conn_gen {
+                    let _ = reply.send(Err(NetError::new(
+                        ErrorCode::StaleGeneration,
+                        "stale_relay_connection",
+                    )));
+                    return;
+                }
+                if let Err(err) = link.tx.try_send(LinkCmd::SetRelayChatPolicy {
+                    conn_gen,
+                    allow,
+                    reply,
+                }) {
+                    if !allow {
+                        // 撤销不得被队列压力静默吞掉。
+                        link.cancel.cancel();
+                    }
+                    if let LinkCmd::SetRelayChatPolicy { reply, .. } = err.into_inner() {
+                        let _ = reply.send(Err(unavailable("relay_policy_queue")));
+                    }
+                }
+            }
             NetCommand::SendChat {
                 target,
                 body,
                 reply,
             } => {
-                let Some(link) = self.links.get(&target.peer_id) else {
-                    let _ = reply.send(Err(unavailable("connect_before_chat")));
-                    return;
-                };
-                let id = match random_session_id() {
-                    Ok(id) => id.to_hex_string(),
-                    Err(error) => {
-                        let _ = reply.send(Err(error));
-                        return;
-                    }
-                };
-                let msg_id = format!(
-                    "{}-{}-{}-{}-{}",
-                    &id[..8],
-                    &id[8..12],
-                    &id[12..16],
-                    &id[16..20],
-                    &id[20..]
-                );
-                let message = ChatMsg {
-                    msg_id,
-                    utc_ms: now_ms(),
-                    content_type: "text/plain".to_owned(),
-                    body,
-                    reply_to: None,
-                };
-                if let Err(error) = link.tx.try_send(LinkCmd::OpenChat { message, reply })
-                    && let LinkCmd::OpenChat { reply, .. } = error.into_inner()
-                {
-                    let _ = reply.send(Err(NetError::io("link_command_queue_unavailable")));
-                }
+                self.send_chat(target.peer_id, None, body, reply);
+            }
+            NetCommand::SendChatOnConnection {
+                peer_id,
+                conn_gen,
+                relay_revision,
+                body,
+                reply,
+            } => {
+                self.send_chat(peer_id, Some((conn_gen, relay_revision)), body, reply);
             }
             NetCommand::SendTransfer {
                 target,
@@ -2270,6 +2348,22 @@ mod tests {
     }
 
     #[test]
+    fn chat_binding_rejects_half_open_and_superseded_connections() {
+        let peer = PeerCell::default();
+        assert!(!peer.is_active_binding(None, None));
+        assert!(!peer.is_active_binding(Some(0), Some(0)));
+        assert!(peer.observe_open(3).is_ok());
+        assert!(!peer.is_active_binding(None, Some(3)));
+        assert!(!peer.is_active_binding(Some(3), None));
+        assert!(!peer.is_active_binding(Some(3), Some(2)));
+        assert!(peer.is_active_binding(Some(3), Some(3)));
+        assert!(peer.observe_open(4).is_ok());
+        assert!(!peer.is_active_binding(Some(3), Some(3)));
+        assert!(!peer.is_active_binding(Some(3), Some(4)));
+        assert!(peer.is_active_binding(Some(4), Some(4)));
+    }
+
+    #[test]
     fn peer_generation_rejects_replay_and_overflow() {
         let peer = PeerCell::default();
         assert_eq!(peer.next_proposal().unwrap(), 1);
@@ -2599,6 +2693,7 @@ mod tests {
         assert!(
             hub_tx
                 .try_send(HubMsg::LinkClosed {
+                    conn_gen: None,
                     link_id: 1,
                     peer_id,
                     error: None,
@@ -2610,6 +2705,7 @@ mod tests {
         let link_task = tokio::spawn(async move {
             ctx_link
                 .hub(HubMsg::LinkClosed {
+                    conn_gen: None,
                     link_id: 7,
                     peer_id,
                     error: None,

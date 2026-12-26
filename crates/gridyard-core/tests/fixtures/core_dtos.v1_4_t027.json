@@ -1,0 +1,302 @@
+{
+  "schema": "gridyard.core_dto.v1_4_t027",
+  "u64Encoding": "decimal-string",
+  "commands": [
+    {
+      "name": "set_relay_chat_policy_allow",
+      "json": {
+        "type": "set_relay_chat_policy",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "session_id": "18446744073709551615",
+        "allow": true
+      }
+    },
+    {
+      "name": "set_relay_chat_policy_forbid",
+      "json": {
+        "type": "set_relay_chat_policy",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "session_id": "18446744073709551615",
+        "allow": false
+      }
+    },
+    {
+      "name": "broadcast_files_batch",
+      "json": {
+        "type": "broadcast_files",
+        "targets": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "addresses": [
+              "192.168.1.10"
+            ],
+            "tcp_port": 35200
+          },
+          {
+            "peer_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "addresses": [
+              "192.168.1.11"
+            ],
+            "tcp_port": 35200
+          }
+        ],
+        "sources": [
+          "/srv/share/report.pdf"
+        ],
+        "batch_id": "0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "broadcast_files_retry",
+      "json": {
+        "type": "broadcast_files",
+        "targets": [
+          {
+            "peer_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "addresses": [
+              "192.168.1.11"
+            ],
+            "tcp_port": 35200
+          }
+        ],
+        "sources": [
+          "/srv/share/report.pdf"
+        ],
+        "batch_id": "0123456789abcdef0123456789abcdef"
+      }
+    }
+  ],
+  "events": [
+    {
+      "name": "relay_chat_policy_changed_forbid",
+      "json": {
+        "type": "relay_chat_policy_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "session_id": "18446744073709551615",
+        "state": "forbid"
+      }
+    },
+    {
+      "name": "relay_chat_policy_changed_awaiting_peer",
+      "json": {
+        "type": "relay_chat_policy_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "session_id": "18446744073709551615",
+        "state": "awaiting_peer"
+      }
+    },
+    {
+      "name": "relay_chat_policy_changed_allowed",
+      "json": {
+        "type": "relay_chat_policy_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "session_id": "18446744073709551615",
+        "state": "allowed"
+      }
+    },
+    {
+      "name": "broadcast_start_report_partial",
+      "json": {
+        "type": "broadcast_start_report",
+        "batch_id": "0123456789abcdef0123456789abcdef",
+        "results": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "started": true,
+            "session_id": "fedcba9876543210fedcba9876543210",
+            "code": null
+          },
+          {
+            "peer_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "started": false,
+            "session_id": null,
+            "code": "TrustRequired"
+          }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "relay_zero_generation",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "set_relay_chat_policy",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "session_id": "0",
+        "allow": true
+      }
+    },
+    {
+      "name": "relay_non_string_generation",
+      "kind": "command",
+      "stage": "serde",
+      "json": {
+        "type": "set_relay_chat_policy",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "session_id": 10,
+        "allow": true
+      }
+    },
+    {
+      "name": "relay_extra_field",
+      "kind": "command",
+      "stage": "serde",
+      "json": {
+        "type": "set_relay_chat_policy",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "session_id": "18446744073709551615",
+        "allow": true,
+        "persist": true
+      }
+    },
+    {
+      "name": "broadcast_zero_batch",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "broadcast_files",
+        "targets": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "addresses": [
+              "192.168.1.10"
+            ],
+            "tcp_port": 35200
+          },
+          {
+            "peer_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "addresses": [
+              "192.168.1.11"
+            ],
+            "tcp_port": 35200
+          }
+        ],
+        "sources": [
+          "/srv/share/report.pdf"
+        ],
+        "batch_id": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "broadcast_uppercase_batch",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "broadcast_files",
+        "targets": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "addresses": [
+              "192.168.1.10"
+            ],
+            "tcp_port": 35200
+          },
+          {
+            "peer_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "addresses": [
+              "192.168.1.11"
+            ],
+            "tcp_port": 35200
+          }
+        ],
+        "sources": [
+          "/srv/share/report.pdf"
+        ],
+        "batch_id": "0123456789ABCDEF0123456789ABCDEF"
+      }
+    },
+    {
+      "name": "broadcast_extra_field",
+      "kind": "command",
+      "stage": "serde",
+      "json": {
+        "type": "broadcast_files",
+        "targets": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "addresses": [
+              "192.168.1.10"
+            ],
+            "tcp_port": 35200
+          },
+          {
+            "peer_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "addresses": [
+              "192.168.1.11"
+            ],
+            "tcp_port": 35200
+          }
+        ],
+        "sources": [
+          "/srv/share/report.pdf"
+        ],
+        "batch_id": "0123456789abcdef0123456789abcdef",
+        "force": true
+      }
+    },
+    {
+      "name": "relay_unknown_state",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "type": "relay_chat_policy_changed",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "session_id": "18446744073709551615",
+        "state": "allow"
+      }
+    },
+    {
+      "name": "broadcast_unknown_code",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "type": "broadcast_start_report",
+        "batch_id": "0123456789abcdef0123456789abcdef",
+        "results": [
+          {
+            "peer_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "started": false,
+            "session_id": null,
+            "code": "Other"
+          }
+        ]
+      }
+    },
+    {
+      "name": "broadcast_started_with_error",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "type": "broadcast_start_report",
+        "batch_id": "0123456789abcdef0123456789abcdef",
+        "results": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "started": true,
+            "session_id": "fedcba9876543210fedcba9876543210",
+            "code": "IoError"
+          }
+        ]
+      }
+    },
+    {
+      "name": "broadcast_unstarted_with_session",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "type": "broadcast_start_report",
+        "batch_id": "0123456789abcdef0123456789abcdef",
+        "results": [
+          {
+            "peer_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "started": false,
+            "session_id": "fedcba9876543210fedcba9876543210",
+            "code": "TrustRequired"
+          }
+        ]
+      }
+    }
+  ]
+}
