@@ -142,3 +142,12 @@
 - 未覆盖/Blocked/NotRun：<远端 3-OS CI 复跑、Win/macOS 实机与 P0-M2/B2/B3、校园实网 P0-A、iOS Safari、dpkg -i、T1/quinn/B17>
 - 需总控注意的异常或待拍板点：<无 / 具体项>
 ```
+
+---
+
+## 总架构师验收评语（2026-12-26，已归档）
+
+- **裁决**：`Accept & Merge`（特性提交 `1ac7ba4`，`--no-ff` 合入 `main @ d697a84`，同步 `platform/windows` 与 `platform/macos`）。
+- **特批白名单复核**：用户在执行会话中特批 `docs/phase0/workspace/prototypes/m2-fs-atomic/src/{main,digest}.rs`（仅 `rustfmt` 与 2 处等价 `as_chunks` 改写），原清单/锁文件零变动。
+- **独立复核收据**：红线 `diff` 为空、`P0-SETUP` `6/6` 基线全匹配、根仓 `622/622`（含 `t028_t3_server_relay` `2/2` 与 `server_e2e` `10/10`）、桌面壳 `24/24` 单一 `zbus v5.19.0`、前端 `174/174`（全仓 `G1–G14 = 0`，5 视图 `≤ 551` 行）、`m2-fs-atomic` `1/1`（Linux `100/100/200` 完整通过）、`Visual-Judge`（`21` 图，桌面 `0B/0M/0m`、门户 `0B/0M/2m` 存量）、`Code-Auditor`（`0B/0M/1m` 静态边缘观察）、`gridyard-server` `4,466,768 B`（SHA `9396939c7148`）、`.deb` `8,757,304 B`（SHA `703bebeef9e0`，`ldd 127/0`）、`embedded.mjs` Brotli 逐字节一致、隔离冒烟（宿主机 D-Bus 会话）`0o600`/`0o700`/二开 `32ms`/`SIGTERM 31ms`/0 残留/0 泄密。
+- **诚实边界**：远端三端 CI 待本次推送触发复跑确认；Windows / macOS 实机与 `P0-B2`/`P0-B3`/`P0-M2`、校园实网 `P0-A`、iOS Safari `P0-B4`、`dpkg -i` 仍待实机/实网验证；`T1`/`quinn`/`mdns-sd`/`keyring`/`spake2` 归 `Phase 2`，门户下载 `B17` 维持排除。

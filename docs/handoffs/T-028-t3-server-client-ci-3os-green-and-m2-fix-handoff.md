@@ -1,6 +1,6 @@
 # T-028 执行单 #13 交接
 
-2026-12-26 · [只读任务卡](../tasks/active/T-028-t3-server-client-ci-3os-green-and-m2-fix.md) · Linux x86_64
+2026-12-26 · [已归档任务卡](../tasks/archive/T-028-t3-server-client-ci-3os-green-and-m2-fix.md) · Linux x86_64
 
 **Pass（Linux 本地，待总控验收）**。根仓 622/622、桌面 24/24、前端 174/174、独立原型 1/1。视觉与代码终审均为 0B / 0M。服务端、.deb、内嵌资源和隔离冒烟通过。远端三端 CI 尚未复跑，Windows 源码修复待实机验证。
 
