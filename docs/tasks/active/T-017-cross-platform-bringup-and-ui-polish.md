@@ -9,6 +9,9 @@
   - UI/UX 全面升级：`feat/t017-ui-polish`（从 `main` 派生，可与平台验证并行或串行推进）
 - **对应交接路径**：`docs/handoffs/T-017-handoff.md`（若分 OS 执行，可在各平台分支追加 `docs/handoffs/T-017-windows-handoff.md` / `T-017-macos-handoff.md`，最终由总架构师汇总）
 
+> [!NOTE]
+> **进度注记（2026-12-25，执行单 #8 `T-023`）**：**轨道 B（UI/UX 全面升级）已由 `T-017`–`T-022` 完成并合入 `main`**（5 入口 IA、全仓 G1–G14 = `0`、Wave 1+2 联调、`T-023` 收口最后 4 项视觉 MINOR）；**轨道 A**（Windows `P0-B2`/`P0-M2` 实机、校园实网 `P0-A`、macOS `P0-B3` `1.x`）切机执行前请先在 `platform/windows` / `platform/macos` 分支执行 `git merge main`（同步 Wave 1+2 全部代码与 `T-023` 跨平台修复）。以下轨道 A 验收项全部保留不变。
+
 ---
 
 ## 1. 必读入口（≤4 个文件）
@@ -37,7 +40,9 @@
 
 ---
 
-## 3. 轨道 B — UI/UX 全面升级（`feat/t017-ui-polish`）
+## 3. 轨道 B — UI/UX 全面升级（`feat/t017-ui-polish` — 已由 `T-017`–`T-022` 闭环合入 `main`）
+
+> 状态：已完成并合入 `main`（5 入口 IA 替代原 6 视图拆分，详见 `docs/handoffs/T-020-5entry-ia-ui-handoff.md`、`T-022-wave2-handoff.md` 与 `T-023-crossplatform-audit-ci-polish-and-docs-handoff.md`）。
 
 严格依据 [docs/design/04-ui-polish-backlog.md](../../design/04-ui-polish-backlog.md) 推进：
 

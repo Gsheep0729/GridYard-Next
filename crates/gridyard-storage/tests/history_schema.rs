@@ -161,9 +161,10 @@ async fn five_pragmas_read_back_exactly_to_the_frozen_spec_on_every_open() {
 async fn fresh_database_is_migrated_to_latest_and_reopening_is_idempotent() {
     let dir = TempDir::new("migrate");
     let db = dir.path().join("gridyard.db");
-    assert_eq!(MIGRATIONS.len(), 1);
+    assert_eq!(MIGRATIONS.len(), 2);
     assert_eq!(MIGRATIONS[0].0, 1);
-    assert_eq!(LATEST_SCHEMA_VERSION, 1);
+    assert_eq!(MIGRATIONS[1].0, 2);
+    assert_eq!(LATEST_SCHEMA_VERSION, 2);
 
     let (storage, report) = open(dir.path());
     assert!(matches!(
@@ -187,11 +188,12 @@ async fn fresh_database_is_migrated_to_latest_and_reopening_is_idempotent() {
 
     {
         let connection = raw_open(&db);
-        assert_eq!(user_version(&connection), 1);
+        assert_eq!(user_version(&connection), 2);
         let rows = migration_rows(&connection);
-        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows.len(), 2, "{rows:?}");
         assert_eq!(rows[0].0, 1);
-        assert!(rows[0].1 > 0);
+        assert_eq!(rows[1].0, 2);
+        assert!(rows[0].1 > 0 && rows[1].1 > 0);
         assert_eq!(tables(&connection), EXPECTED_TABLES);
         assert_eq!(
             indexes(&connection),
@@ -237,7 +239,7 @@ async fn fresh_database_is_migrated_to_latest_and_reopening_is_idempotent() {
     }
     {
         let connection = raw_open(&db);
-        assert_eq!(migration_rows(&connection).len(), 1);
+        assert_eq!(migration_rows(&connection).len(), 2);
         connection.close().unwrap();
     }
     assert!(!has_snapshot(dir.path()));
@@ -379,7 +381,7 @@ async fn newer_user_version_opens_read_only_and_is_never_written_or_isolated() {
     {
         let connection = raw_open(&db);
         assert_eq!(user_version(&connection), 99);
-        assert_eq!(migration_rows(&connection).len(), 2);
+        assert_eq!(migration_rows(&connection).len(), 3);
         let chats: i64 = connection
             .query_row("SELECT COUNT(*) FROM chat_messages", [], |row| row.get(0))
             .unwrap();
@@ -394,7 +396,9 @@ async fn newer_user_version_opens_read_only_and_is_never_written_or_isolated() {
         connection
             .execute("DELETE FROM schema_migrations WHERE version = 99", [])
             .unwrap();
-        connection.pragma_update(None, "user_version", 1).unwrap();
+        connection
+            .pragma_update(None, "user_version", LATEST_SCHEMA_VERSION)
+            .unwrap();
         connection.close().unwrap();
     }
     let (storage, report) = open(dir.path());
@@ -527,5 +531,44 @@ async fn newer_version_non_wal_database_bytes_are_never_mutated() {
     let (storage, report) = open(dir.path());
     assert!(matches!(report.history, HistoryStatus::Unavailable(_)));
     assert_eq!(sha256_hex(&fs::read(&db).unwrap()), before);
+    storage.shutdown();
+}
+
+#[tokio::test]
+async fn v1_database_upgrades_losslessly_to_v2_with_snapshot_and_keeps_trust_isolated() {
+    let dir = TempDir::new("upgrade-v1-v2");
+    let db = dir.path().join("gridyard.db");
+    {
+        let connection = rusqlite::Connection::open(&db).unwrap();
+        connection
+            .execute_batch(&format!(
+                "PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; {} INSERT INTO schema_migrations (version, applied_at_ms) VALUES (1, 100); \
+                 INSERT INTO peers_cache (peer_id, display_name, last_seen_ms, last_tier) VALUES ('{PEER_A}', 'Node-A', 500, 'Tier0Direct'); \
+                 PRAGMA user_version = 1; COMMIT;",
+                MIGRATIONS[0].1
+            ))
+            .unwrap();
+        connection.close().unwrap();
+    }
+    let (storage, report) = open(dir.path());
+    assert!(matches!(
+        report.history,
+        HistoryStatus::ReadWrite { created: false }
+    ));
+    let meta = storage.history().meta().await.unwrap();
+    assert_eq!(meta.user_version, 2);
+    assert_eq!(meta.schema_migrations_max, Some(2));
+    assert!(
+        list_sorted(dir.path())
+            .iter()
+            .any(|name| name.starts_with("gridyard.db.migrate-snapshot.v1."))
+    );
+    let rows = storage.history().list_known_peer_cache(500).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].peer_id, PEER_A);
+    assert_eq!(rows[0].display_name, "Node-A");
+    assert_eq!(rows[0].alias, None);
+    assert!(rows[0].last_addrs.is_empty());
+    assert_eq!(rows[0].last_tcp_port, None);
     storage.shutdown();
 }

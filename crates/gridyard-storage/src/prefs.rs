@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `app_preferences` 封闭键集（`03` §3.4，`B2-D18`）。
 //!
-//! 写入仅接受 12 个键与各自的严格类型（serde 模型）；库中 `value_json` 只存该键的 JSON 值本身。
+//! 写入仅接受 13 个键与各自的严格类型（serde 模型）；库中 `value_json` 只存该键的 JSON 值本身。
 //! 未知键由其他版本或人工写入时**保留不删、不导出**：本模块的类型根本无法寻址它们。
 //! HTTP 兼容档开启状态不落库（`04` §1.5），因此键集中没有它。
 
@@ -25,6 +25,8 @@ pub const MAX_RESUME_TTL_HOURS: u32 = 8760;
 pub const DEFAULT_WEB_PORTAL_PORT: u16 = 8443;
 /// `web_portal_port` 下界（特权端口禁用）。
 pub const MIN_WEB_PORTAL_PORT: u16 = 1024;
+/// `listen_port` 下界（特权端口禁用）。
+pub const MIN_LISTEN_PORT: u16 = 1024;
 /// `device_name` 字节上限。
 pub const MAX_DEVICE_NAME_BYTES: usize = 64;
 /// `receive_dir` 字节上限。
@@ -86,7 +88,7 @@ string_enum! {
     }
 }
 
-/// `app_preferences` 的 12 个封闭键。
+/// `app_preferences` 的 14 个封闭键。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PreferenceKey {
@@ -114,9 +116,13 @@ pub enum PreferenceKey {
     WebPortalEnabled,
     /// Web 门户端口：`1024..=65535` 整数；不导出。
     WebPortalPort,
+    /// 稳定监听端口：`1024..=65535` 整数；无默认（首启 OS 分配后写回）；不导出。
+    ListenPort,
+    /// 在线存在性自动刷新：布尔，默认开启（`DEC-024` B14）；不导出。
+    PresenceAutoRefresh,
 }
 
-const KEY_NAMES: [&str; 12] = [
+const KEY_NAMES: [&str; 14] = [
     "receive_dir",
     "resume_quota_bytes",
     "resume_ttl_hours",
@@ -129,11 +135,13 @@ const KEY_NAMES: [&str; 12] = [
     "device_name",
     "web_portal_enabled",
     "web_portal_port",
+    "listen_port",
+    "presence_auto_refresh",
 ];
 
 impl PreferenceKey {
-    /// 全部 12 个键（`03` §3.4 表序）。
-    pub const ALL: [Self; 12] = [
+    /// 全部 14 个键（`03` §3.4 表序）。
+    pub const ALL: [Self; 14] = [
         Self::ReceiveDir,
         Self::ResumeQuotaBytes,
         Self::ResumeTtlHours,
@@ -146,6 +154,8 @@ impl PreferenceKey {
         Self::DeviceName,
         Self::WebPortalEnabled,
         Self::WebPortalPort,
+        Self::ListenPort,
+        Self::PresenceAutoRefresh,
     ];
 
     /// 键名（即数据库主键与 JSON 键）。
@@ -179,7 +189,7 @@ impl PreferenceKey {
     #[must_use]
     pub fn default_value(self) -> Option<PreferenceValue> {
         match self {
-            Self::ReceiveDir | Self::DeviceName => None,
+            Self::ReceiveDir | Self::DeviceName | Self::ListenPort => None,
             Self::ResumeQuotaBytes => Some(PreferenceValue::ResumeQuotaBytes(
                 DEFAULT_RESUME_QUOTA_BYTES,
             )),
@@ -196,6 +206,7 @@ impl PreferenceKey {
             )),
             Self::WebPortalEnabled => Some(PreferenceValue::WebPortalEnabled(false)),
             Self::WebPortalPort => Some(PreferenceValue::WebPortalPort(DEFAULT_WEB_PORTAL_PORT)),
+            Self::PresenceAutoRefresh => Some(PreferenceValue::PresenceAutoRefresh(true)),
         }
     }
 }
@@ -227,6 +238,10 @@ pub enum PreferenceValue {
     WebPortalEnabled(bool),
     /// 端口。
     WebPortalPort(u16),
+    /// 稳定监听端口（`1024..=65535`）。
+    ListenPort(u16),
+    /// 在线存在性自动刷新（布尔）。
+    PresenceAutoRefresh(bool),
 }
 
 impl PreferenceValue {
@@ -246,6 +261,8 @@ impl PreferenceValue {
             Self::DeviceName(_) => PreferenceKey::DeviceName,
             Self::WebPortalEnabled(_) => PreferenceKey::WebPortalEnabled,
             Self::WebPortalPort(_) => PreferenceKey::WebPortalPort,
+            Self::ListenPort(_) => PreferenceKey::ListenPort,
+            Self::PresenceAutoRefresh(_) => PreferenceKey::PresenceAutoRefresh,
         }
     }
 
@@ -256,13 +273,15 @@ impl PreferenceValue {
             Self::ReceiveDir(path) | Self::DeviceName(path) => Value::String(path.clone()),
             Self::ResumeQuotaBytes(bytes) => Value::String(bytes.to_string()),
             Self::ResumeTtlHours(hours) => Value::from(*hours),
-            Self::CompatPublishMode(flag) | Self::WebPortalEnabled(flag) => Value::Bool(*flag),
+            Self::CompatPublishMode(flag)
+            | Self::WebPortalEnabled(flag)
+            | Self::PresenceAutoRefresh(flag) => Value::Bool(*flag),
             Self::MaterialMode(mode) => Value::String(mode.as_str().to_owned()),
             Self::Appearance(mode) => Value::String(mode.as_str().to_owned()),
             Self::Motion(mode) => Value::String(mode.as_str().to_owned()),
             Self::UnknownRetentionPathPolicy(policy) => Value::String(policy.as_str().to_owned()),
             Self::NotificationPrivacy(privacy) => Value::String(privacy.as_str().to_owned()),
-            Self::WebPortalPort(port) => Value::from(*port),
+            Self::WebPortalPort(port) | Self::ListenPort(port) => Value::from(*port),
         }
     }
 
@@ -307,6 +326,12 @@ impl PreferenceValue {
             (PreferenceKey::WebPortalPort, _) => {
                 Self::WebPortalPort(u16::deserialize(json).map_err(StorageError::from)?)
             }
+            (PreferenceKey::ListenPort, _) => {
+                Self::ListenPort(u16::deserialize(json).map_err(StorageError::from)?)
+            }
+            (PreferenceKey::PresenceAutoRefresh, _) => {
+                Self::PresenceAutoRefresh(bool::deserialize(json).map_err(StorageError::from)?)
+            }
             (PreferenceKey::ResumeQuotaBytes, _) => {
                 return Err(StorageError::from(serde_json::Error::custom(
                     "resume_quota_bytes must be a decimal u64 string",
@@ -344,6 +369,9 @@ impl PreferenceValue {
             Self::WebPortalPort(port) if *port < MIN_WEB_PORTAL_PORT => {
                 return Err(invalid_argument("web_portal_port"));
             }
+            Self::ListenPort(port) if *port < MIN_LISTEN_PORT => {
+                return Err(invalid_argument("listen_port"));
+            }
             _ => {}
         }
         Ok(())
@@ -372,12 +400,14 @@ mod tests {
             PreferenceKey::DeviceName => PreferenceValue::DeviceName("hostname".to_owned()),
             PreferenceKey::WebPortalEnabled => PreferenceValue::WebPortalEnabled(true),
             PreferenceKey::WebPortalPort => PreferenceValue::WebPortalPort(8443),
+            PreferenceKey::ListenPort => PreferenceValue::ListenPort(35200),
+            PreferenceKey::PresenceAutoRefresh => PreferenceValue::PresenceAutoRefresh(true),
         }
     }
 
     #[test]
-    fn closed_set_has_12_keys_with_exact_names() {
-        assert_eq!(PreferenceKey::ALL.len(), 12);
+    fn closed_set_has_14_keys_with_exact_names() {
+        assert_eq!(PreferenceKey::ALL.len(), 14);
         let names: Vec<&str> = PreferenceKey::ALL.iter().map(|key| key.as_str()).collect();
         assert_eq!(
             names,
@@ -394,6 +424,8 @@ mod tests {
                 "device_name",
                 "web_portal_enabled",
                 "web_portal_port",
+                "listen_port",
+                "presence_auto_refresh",
             ]
         );
         for key in PreferenceKey::ALL {
@@ -524,6 +556,25 @@ mod tests {
             PreferenceValue::parse(PreferenceKey::WebPortalPort, &serde_json::json!("8443"))
                 .is_err()
         );
+        assert!(PreferenceValue::parse(PreferenceKey::ListenPort, &serde_json::json!(0)).is_err());
+        assert!(PreferenceValue::parse(PreferenceKey::ListenPort, &serde_json::json!(80)).is_err());
+        assert!(
+            PreferenceValue::parse(PreferenceKey::ListenPort, &serde_json::json!(1023)).is_err()
+        );
+        assert!(
+            PreferenceValue::parse(PreferenceKey::ListenPort, &serde_json::json!(65536)).is_err()
+        );
+        assert!(
+            PreferenceValue::parse(PreferenceKey::ListenPort, &serde_json::json!("35200")).is_err()
+        );
+        assert_eq!(
+            PreferenceValue::parse(PreferenceKey::ListenPort, &serde_json::json!(1024)).unwrap(),
+            PreferenceValue::ListenPort(1024)
+        );
+        assert_eq!(
+            PreferenceValue::parse(PreferenceKey::ListenPort, &serde_json::json!(65535)).unwrap(),
+            PreferenceValue::ListenPort(65535)
+        );
     }
 
     #[test]
@@ -538,6 +589,8 @@ mod tests {
         );
         assert_eq!(PreferenceKey::ReceiveDir.default_value(), None);
         assert_eq!(PreferenceKey::DeviceName.default_value(), None);
+        assert_eq!(PreferenceKey::ListenPort.default_value(), None);
+        assert!(!PreferenceKey::ListenPort.is_exported());
         assert_eq!(
             PreferenceKey::WebPortalPort.default_value(),
             Some(PreferenceValue::WebPortalPort(8443))

@@ -53,6 +53,7 @@ pub const SECRETS_VERSION: u32 = 1;
 /// `secrets.json` 读取上限（防御异常超大文件）。
 pub const MAX_SECRETS_BYTES: u64 = 65_536;
 /// `secrets.json` 的 `Unix` 权限位（规格 `03` §2 目录树：`secrets.json` 为 `0600`）。
+#[cfg(unix)]
 const SECRETS_FILE_MODE: u32 = 0o600;
 /// `PIN` 位数。
 const PIN_DIGITS: usize = 6;

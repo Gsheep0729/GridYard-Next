@@ -152,21 +152,50 @@ struct WsSessionBoot {
     view: SessionView,
 }
 
-// 取消可能发生于部分发送中：返回 false 后调用方立即 return，关闭整条 WS，绝不复用半帧流。
+enum SendOutcome {
+    Sent,
+    /// 在真正开始写入 `socket.send` 前就已观测到取消或代次变更：流仍完整，可安全发送 Close 帧。
+    AbortedBeforeWrite {
+        shutdown: bool,
+    },
+    /// `socket.send` 已开始后才被取消、超时或报错：可能处于半帧态，必须立即拆除，禁止再写。
+    StreamTornDown,
+}
+
+async fn send_close_frame(socket: &mut WebSocket, close_code: u16) {
+    let _ = tokio::time::timeout(
+        Duration::from_millis(WS_CLOSE_HANDSHAKE_MS),
+        socket.send(Message::Close(Some(CloseFrame {
+            code: close_code,
+            reason: "portal session ended".into(),
+        }))),
+    )
+    .await;
+}
+
 async fn send_frame(
     socket: &mut WebSocket,
     services: &Services,
     generation: &mut watch::Receiver<u64>,
     message: Message,
-) -> bool {
-    if services.shutdown.is_cancelled() || generation.has_changed().unwrap_or(true) {
-        return false;
+) -> SendOutcome {
+    if services.shutdown.is_cancelled() {
+        return SendOutcome::AbortedBeforeWrite { shutdown: true };
+    }
+    if generation.has_changed().unwrap_or(true) {
+        return SendOutcome::AbortedBeforeWrite { shutdown: false };
     }
     tokio::select! {
         biased;
-        _ = services.shutdown.cancelled() => false,
-        _ = generation.changed() => false,
-        result = tokio::time::timeout(Duration::from_millis(WS_CLOSE_HANDSHAKE_MS), socket.send(message)) => matches!(result, Ok(Ok(()))),
+        _ = services.shutdown.cancelled() => SendOutcome::StreamTornDown,
+        _ = generation.changed() => SendOutcome::StreamTornDown,
+        result = tokio::time::timeout(Duration::from_millis(WS_CLOSE_HANDSHAKE_MS), socket.send(message)) => {
+            if matches!(result, Ok(Ok(()))) {
+                SendOutcome::Sent
+            } else {
+                SendOutcome::StreamTornDown
+            }
+        }
     }
 }
 
@@ -182,11 +211,12 @@ async fn run_session(mut socket: WebSocket, boot: WsSessionBoot) {
     } = boot;
     let _registration = registration;
     let mut events = services.ws_events.subscribe();
+    let mut close_code = CLOSE_POLICY;
     let initial = format!(
         r#"{{"type":"session","verified":{},"session_idle_timeout_ms":"{}","session_absolute_timeout_ms":"{}"}}"#,
         view.verified, SESSION_IDLE_TIMEOUT_MS, SESSION_ABSOLUTE_TIMEOUT_MS
     );
-    if !send_frame(
+    match send_frame(
         &mut socket,
         &services,
         &mut generation,
@@ -194,9 +224,16 @@ async fn run_session(mut socket: WebSocket, boot: WsSessionBoot) {
     )
     .await
     {
-        return;
+        SendOutcome::Sent => {}
+        SendOutcome::AbortedBeforeWrite { shutdown } => {
+            if shutdown {
+                close_code = CLOSE_GOING_AWAY;
+            }
+            send_close_frame(&mut socket, close_code).await;
+            return;
+        }
+        SendOutcome::StreamTornDown => return,
     }
-    let mut close_code = CLOSE_POLICY;
     loop {
         let deadline = view
             .last_active_ms
@@ -221,9 +258,16 @@ async fn run_session(mut socket: WebSocket, boot: WsSessionBoot) {
                     "type": "certificate_changed",
                     "fingerprint": fingerprint,
                 }).to_string();
-                // 有界发送；超时即退出并拆除此 WS，绝不在取消后的半帧流上继续写。
-                if !send_frame(&mut socket, &services, &mut generation, Message::Text(text.into())).await {
-                    return;
+                // 有界发送；写入前已取消/变代则转入正常 Close 帧，写入中取消则立即拆除。
+                match send_frame(&mut socket, &services, &mut generation, Message::Text(text.into())).await {
+                    SendOutcome::Sent => {}
+                    SendOutcome::AbortedBeforeWrite { shutdown } => {
+                        if shutdown {
+                            close_code = CLOSE_GOING_AWAY;
+                        }
+                        break;
+                    }
+                    SendOutcome::StreamTornDown => return,
                 }
             }
             incoming = socket.recv() => match incoming {
@@ -256,8 +300,15 @@ async fn run_session(mut socket: WebSocket, boot: WsSessionBoot) {
             },
             event = events.recv() => match event {
                 Ok(event) if in_scope(&event.scope, &token, domain) => {
-                    if !send_frame(&mut socket, &services, &mut generation, Message::Text(event.text.into())).await {
-                        return;
+                    match send_frame(&mut socket, &services, &mut generation, Message::Text(event.text.into())).await {
+                        SendOutcome::Sent => {}
+                        SendOutcome::AbortedBeforeWrite { shutdown } => {
+                            if shutdown {
+                                close_code = CLOSE_GOING_AWAY;
+                            }
+                            break;
+                        }
+                        SendOutcome::StreamTornDown => return,
                     }
                 }
                 Ok(_) => {}
@@ -282,14 +333,7 @@ async fn run_session(mut socket: WebSocket, boot: WsSessionBoot) {
             },
         }
     }
-    let _ = tokio::time::timeout(
-        Duration::from_millis(WS_CLOSE_HANDSHAKE_MS),
-        socket.send(Message::Close(Some(CloseFrame {
-            code: close_code,
-            reason: "portal session ended".into(),
-        }))),
-    )
-    .await;
+    send_close_frame(&mut socket, close_code).await;
 }
 
 #[cfg(test)]

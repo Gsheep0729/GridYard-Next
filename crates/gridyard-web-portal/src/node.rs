@@ -1665,6 +1665,12 @@ impl Actor {
     async fn shutdown(mut self, reply: ShutdownReply) {
         let started = std::time::Instant::now();
         self.services.shutdown.cancel();
+        let generation = Arc::clone(&self.services.generation);
+        let update = generation.synchronize().await;
+        let report = self.auth.revoke_all();
+        update.push(SessionDomain::Secure, report.secure_generation);
+        update.push(SessionDomain::Compat, report.compat_generation);
+        drop(update);
         let mut first_error: Option<PortalError> = None;
         let was_compat = self.compat.is_some();
         if let Some(server) = self.compat.take()

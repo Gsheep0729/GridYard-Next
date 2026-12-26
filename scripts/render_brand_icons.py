@@ -17,9 +17,12 @@ All generated files are set to mode 0o644 (required by build_deb.py).
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import stat
 import struct
+import tempfile
+import unittest
 from pathlib import Path
 
 ICON_TARGETS: tuple[tuple[str, int], ...] = (
@@ -69,6 +72,10 @@ def file_mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
 
 
+def should_check_posix_mode() -> bool:
+    return os.name == "posix"
+
+
 def encode_ico(frames: list[tuple[int, bytes]]) -> bytes:
     header = struct.pack("<HHH", 0, 1, len(frames))
     dir_entries: list[bytes] = []
@@ -94,7 +101,8 @@ def encode_ico(frames: list[tuple[int, bytes]]) -> bytes:
     return header + b"".join(dir_entries) + b"".join(payloads)
 
 
-def verify_ico(path: Path) -> dict[str, object]:
+def verify_ico(path: Path, *, check_mode: bool | None = None) -> dict[str, object]:
+    enforce_mode = should_check_posix_mode() if check_mode is None else check_mode
     data = path.read_bytes()
     mode = file_mode(path)
     if len(data) < 6:
@@ -116,10 +124,12 @@ def verify_ico(path: Path) -> dict[str, object]:
         if ihdr["width"] != expected_size or ihdr["height"] != expected_size:
             raise ValueError(f"ICO frame #{idx} PNG mismatch in {path}")
         sizes.append(expected_size)
-    ok = sizes == list(ICO_SIZES) and mode == 0o644
+    mode_ok = (mode == 0o644) if enforce_mode else True
+    ok = sizes == list(ICO_SIZES) and mode_ok
     return {
         "present": True,
         "mode": f"0o{mode:03o}",
+        "modeCheckSkipped": not enforce_mode,
         "sizeBytes": len(data),
         "frameCount": count,
         "sizes": sizes,
@@ -135,7 +145,8 @@ def encode_icns(chunks: list[tuple[bytes, bytes]]) -> bytes:
     return b"icns" + struct.pack(">I", 8 + len(body)) + body
 
 
-def verify_icns(path: Path) -> dict[str, object]:
+def verify_icns(path: Path, *, check_mode: bool | None = None) -> dict[str, object]:
+    enforce_mode = should_check_posix_mode() if check_mode is None else check_mode
     data = path.read_bytes()
     mode = file_mode(path)
     if len(data) < 8 or data[:4] != b"icns":
@@ -162,10 +173,12 @@ def verify_icns(path: Path) -> dict[str, object]:
         found.append(ctype.decode("ascii", "replace"))
         pos += clen
     expected_names = [ctype.decode("ascii") for ctype, _ in ICNS_CHUNKS]
-    ok = found == expected_names and mode == 0o644
+    mode_ok = (mode == 0o644) if enforce_mode else True
+    ok = found == expected_names and mode_ok
     return {
         "present": True,
         "mode": f"0o{mode:03o}",
+        "modeCheckSkipped": not enforce_mode,
         "sizeBytes": len(data),
         "chunks": found,
         "sha256": sha256_file(path),
@@ -226,10 +239,13 @@ def render_icons(source: Path, out_dir: Path) -> dict[str, object]:
     return check_icons(source, out_dir)
 
 
-def check_icons(source: Path, out_dir: Path) -> dict[str, object]:
+def check_icons(
+    source: Path, out_dir: Path, *, check_mode: bool | None = None
+) -> dict[str, object]:
     if not source.is_file():
         raise FileNotFoundError(f"source SVG not found: {source}")
 
+    enforce_mode = should_check_posix_mode() if check_mode is None else check_mode
     source_sha = sha256_file(source)
     errors: list[str] = []
     entries: dict[str, dict[str, object]] = {}
@@ -241,10 +257,11 @@ def check_icons(source: Path, out_dir: Path) -> dict[str, object]:
     else:
         svg_sha = sha256_file(svg_path)
         svg_mode = file_mode(svg_path)
-        ok = svg_sha == source_sha and svg_mode == 0o644
+        svg_mode_ok = (svg_mode == 0o644) if enforce_mode else True
+        ok = svg_sha == source_sha and svg_mode_ok
         if svg_sha != source_sha:
             errors.append(f"{SVG_TARGET_NAME} SHA-256 mismatch with {source}")
-        if svg_mode != 0o644:
+        if enforce_mode and not svg_mode_ok:
             errors.append(f"{SVG_TARGET_NAME} mode is 0o{svg_mode:03o}, expected 0o644")
         entries[SVG_TARGET_NAME] = {
             "present": True,
@@ -266,7 +283,7 @@ def check_icons(source: Path, out_dir: Path) -> dict[str, object]:
         sha = sha256_file(path)
         dims_ok = ihdr["width"] == size and ihdr["height"] == size
         rgba_ok = ihdr["colorType"] == 6 and ihdr["bitDepth"] == 8
-        mode_ok = mode == 0o644
+        mode_ok = (mode == 0o644) if enforce_mode else True
         if not dims_ok:
             errors.append(
                 f"{filename} dimensions {ihdr['width']}x{ihdr['height']} != {size}x{size}"
@@ -275,7 +292,7 @@ def check_icons(source: Path, out_dir: Path) -> dict[str, object]:
             errors.append(
                 f"{filename} colorType={ihdr['colorType']} bitDepth={ihdr['bitDepth']}, expected RGBA 8-bit"
             )
-        if not mode_ok:
+        if enforce_mode and not mode_ok:
             errors.append(f"{filename} mode is 0o{mode:03o}, expected 0o644")
         entries[filename] = {
             "present": True,
@@ -295,7 +312,7 @@ def check_icons(source: Path, out_dir: Path) -> dict[str, object]:
             entries[name] = {"present": False, "status": "Fail"}
             continue
         try:
-            info = verifier(path)
+            info = verifier(path, check_mode=enforce_mode)
             entries[name] = info
             if info["status"] != "Pass":
                 errors.append(f"{name} failed verification: {info}")
@@ -307,10 +324,54 @@ def check_icons(source: Path, out_dir: Path) -> dict[str, object]:
         "sourceSvg": str(source),
         "sourceSha256": source_sha,
         "outDir": str(out_dir),
+        "modeCheckSkipped": not enforce_mode,
         "icons": entries,
         "errors": errors,
         "status": "Pass" if not errors else "Fail",
     }
+
+
+class _SelfTest(unittest.TestCase):
+    def _copy_icons(self, dst: Path) -> tuple[Path, Path]:
+        repo_root = Path(__file__).resolve().parents[1]
+        source = repo_root / "docs/design/brand/gridyard-dark.svg"
+        src_dir = repo_root / "apps/desktop-tauri/src-tauri/icons"
+        names = [SVG_TARGET_NAME, *(name for name, _ in ICON_TARGETS), ICO_NAME, ICNS_NAME]
+        for name in names:
+            shutil.copyfile(src_dir / name, dst / name)
+        return source, dst
+
+    def test_posix_rejects_0666_and_non_posix_skips_mode_only(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gy-icon-selftest-") as td:
+            source, tmp = self._copy_icons(Path(td))
+            for name in ("icon.png", SVG_TARGET_NAME, ICO_NAME, ICNS_NAME):
+                (tmp / name).chmod(0o666)
+
+            posix_report = check_icons(source, tmp, check_mode=True)
+            self.assertEqual(posix_report["status"], "Fail")
+            self.assertFalse(posix_report["modeCheckSkipped"])
+            self.assertTrue(posix_report["errors"])
+
+            win_report = check_icons(source, tmp, check_mode=False)
+            self.assertEqual(win_report["status"], "Pass")
+            self.assertTrue(win_report["modeCheckSkipped"])
+            self.assertEqual(win_report["errors"], [])
+
+    def test_non_posix_still_rejects_corrupt_svg_and_ico(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gy-icon-selftest-") as td:
+            source, tmp = self._copy_icons(Path(td))
+            (tmp / SVG_TARGET_NAME).write_text("<svg>tampered</svg>", encoding="utf-8")
+            (tmp / ICO_NAME).write_bytes(b"\x00\x00")
+            report = check_icons(source, tmp, check_mode=False)
+            self.assertEqual(report["status"], "Fail")
+            self.assertTrue(report["modeCheckSkipped"])
+            self.assertGreaterEqual(len(report["errors"]), 2)
+
+
+def run_self_test() -> int:
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(_SelfTest)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    return 0 if result.wasSuccessful() else 1
 
 
 def main() -> int:
@@ -333,9 +394,17 @@ def main() -> int:
     ap.add_argument(
         "--check",
         action="store_true",
-        help="Verify existing icons (presence, mode 0o644, RGBA dimensions, ICO/ICNS, SVG SHA-256).",
+        help="Verify existing icons (presence, POSIX mode 0o644, RGBA dimensions, ICO/ICNS, SVG SHA-256).",
+    )
+    ap.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run built-in unit tests for POSIX and simulated Windows icon checks.",
     )
     args = ap.parse_args()
+
+    if args.self_test:
+        return run_self_test()
 
     source = args.source.resolve()
     out_dir = args.out_dir.resolve()

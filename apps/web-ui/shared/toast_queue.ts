@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Pure, DOM-free bounded toast queue with deduplication, TTL expiry, and view-switch cleanup.
 
-export const TOAST_AUTO_DISMISS_MS = 2600;
+export const TOAST_AUTO_DISMISS_MS = 4000;
 export const TOAST_MAX_VISIBLE = 2;
 
 export interface ToastItem {
@@ -89,4 +89,11 @@ export function switchToastView(state: ToastQueueState, nextViewKey: string): To
     items: [],
     viewKey: nextViewKey,
   };
+}
+
+export function getVisibleToasts(
+  state: ToastQueueState,
+  alertDialogOpen: boolean,
+): readonly ToastItem[] {
+  return alertDialogOpen ? [] : state.items;
 }

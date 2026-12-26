@@ -26,14 +26,14 @@ use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER,
-    ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_SHARING_VIOLATION, GetLastError, HANDLE,
-    TRUE, WIN32_ERROR,
+    ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_SHARING_VIOLATION, FALSE, GetLastError,
+    HANDLE, WIN32_ERROR,
 };
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
 };
 use windows_sys::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
-use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
+use windows_sys::Win32::System::Threading::CreateMutexW;
 
 use crate::process_lock::{LockError, LockInner, SingleInstanceLock};
 
@@ -42,9 +42,6 @@ pub(crate) const SUPPORTED: bool = true;
 
 /// 写入 [`crate::Trace`] 的首选原语名（固定字面量）。
 pub(crate) const RENAME_PRIMITIVE: &str = "MoveFileExW(0)";
-
-/// 单实例互斥量名（会话本地命名空间 `Local\`）。
-pub(crate) const MUTEX_NAME: &str = "Local\\GridYard-Next.SingleInstance";
 
 /// `dwFlags = 0`：**不传** `MOVEFILE_REPLACE_EXISTING`（覆写既有文件）与 `MOVEFILE_COPY_ALLOWED`
 /// （跨卷时退化为「复制 + 删除」的非原子路径）。
@@ -219,8 +216,7 @@ pub(crate) fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
 
 /// 具名互斥量句柄（进程生命周期内持有）。
 ///
-/// 内部是 `Option`：`release` 取走句柄并执行 `ReleaseMutex` + `CloseHandle`，因此显式释放与
-/// `Drop` 可以安全共存（幂等，绝不会重复关闭同一句柄）。
+/// 以对象是否存在裁决互斥，句柄可以在不同线程关闭。
 #[derive(Debug)]
 pub(crate) struct OwnedMutex(Option<HANDLE>);
 
@@ -230,14 +226,12 @@ unsafe impl Send for OwnedMutex {}
 unsafe impl Sync for OwnedMutex {}
 
 impl OwnedMutex {
-    /// 释放所有权并关闭句柄；已释放时无事可做。
+    /// 关闭句柄；已释放时无事可做。
     pub(crate) fn release(&mut self) {
         let Some(handle) = self.0.take() else {
             return;
         };
         // SAFETY: 句柄来自成功的 `CreateMutexW`；`take` 保证它只在这里被释放与关闭这一次。
-        unsafe { ReleaseMutex(handle) };
-        // SAFETY: 同上；关闭之后不再使用该句柄。
         unsafe { CloseHandle(handle) };
     }
 }
@@ -248,15 +242,14 @@ impl Drop for OwnedMutex {
     }
 }
 
-/// `CreateMutexW(NULL, TRUE, "Local\GridYard-Next.SingleInstance")`；`ERROR_ALREADY_EXISTS`
+/// `CreateMutexW(NULL, FALSE, "Local\GridYard-Next.SingleInstance.<hash16>")`；`ERROR_ALREADY_EXISTS`
 /// 即另一个实例在运行（关闭刚取得的重复句柄并返回 `AnotherInstanceRunning`）。
 pub(crate) fn acquire_lock(app_data_dir: &Path) -> Result<SingleInstanceLock, LockError> {
-    // 互斥量按名字而非路径区分；`app_data_dir` 仅用于保持与其他平台一致的调用形态。
-    let _ = app_data_dir;
-    let name = wide(Path::new(MUTEX_NAME)).map_err(LockError::Io)?;
+    let mutex_name = crate::process_lock::windows_mutex_name(app_data_dir)?;
+    let name = wide(Path::new(&mutex_name))?;
     // SAFETY: `name` 是存活到调用结束、以 NUL 结尾的 UTF-16 缓冲；安全属性传空表示默认描述符且
-    // 不可继承；`bInitialOwner = TRUE` 让调用线程取得所有权；函数只返回句柄，不写 Rust 内存。
-    let handle = unsafe { CreateMutexW(std::ptr::null(), TRUE, name.as_ptr()) };
+    // 不可继承；`bInitialOwner = FALSE` 不取得线程所有权；函数只返回句柄，不写 Rust 内存。
+    let handle = unsafe { CreateMutexW(std::ptr::null(), FALSE, name.as_ptr()) };
     if handle.is_null() {
         return Err(LockError::Io(io::Error::last_os_error()));
     }
@@ -269,7 +262,7 @@ pub(crate) fn acquire_lock(app_data_dir: &Path) -> Result<SingleInstanceLock, Lo
         return Err(LockError::AnotherInstanceRunning);
     }
     Ok(SingleInstanceLock {
-        lock_path: PathBuf::from(MUTEX_NAME),
+        lock_path: PathBuf::from(mutex_name),
         inner: LockInner::NamedMutex(mutex),
     })
 }

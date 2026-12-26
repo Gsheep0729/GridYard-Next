@@ -488,7 +488,7 @@ async fn wait_for_stream_kind(tap: &OutboundTap, peer: &Hex64, kind: StreamKind)
 async fn enqueue_history_write(
     future: impl Future<Output = Result<(), gridyard_storage::StorageError>>,
 ) {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     let first_poll =
         std::future::poll_fn(|context| Poll::Ready(future.as_mut().poll(context))).await;
     if let Poll::Ready(result) = first_poll {
@@ -814,7 +814,8 @@ async fn oracle_1_to_5_real_components() {
     for (index, (app_data, peer_id, pubkey)) in endpoint_identities.into_iter().enumerate() {
         let destination = root.path().join(format!("receiver-{index}/received"));
         fs::create_dir_all(&destination).expect("create receiver destination");
-        let address = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2 + u8::try_from(index).unwrap()));
+        // macOS `lo0` only configures `127.0.0.1` by default; each endpoint has a distinct port.
+        let address = IpAddr::V4(Ipv4Addr::LOCALHOST);
         endpoints.push(
             start_endpoint(
                 app_data,
@@ -1765,21 +1766,21 @@ async fn oracle_6_to_10_core_trust_r3_relay_web_and_shutdown() {
     let mut untrusted = start_endpoint(
         root.path().join("oracle-6-10-untrusted/app"),
         root.path().join("oracle-6-10-untrusted/received"),
-        IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)),
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
         "oracle-untrusted".to_owned(),
     )
     .await;
     let mut relay_sender = start_endpoint(
         root.path().join("oracle-6-10-relay-sender/app"),
         root.path().join("oracle-6-10-relay-sender/received"),
-        IpAddr::V4(Ipv4Addr::new(127, 0, 0, 3)),
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
         "oracle-relay-sender".to_owned(),
     )
     .await;
     let mut relay_receiver = start_endpoint(
         root.path().join("oracle-6-10-relay-receiver/app"),
         root.path().join("oracle-6-10-relay-receiver/received"),
-        IpAddr::V4(Ipv4Addr::new(127, 0, 0, 4)),
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
         "oracle-relay-receiver".to_owned(),
     )
     .await;

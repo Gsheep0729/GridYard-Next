@@ -101,7 +101,7 @@ string_enum! {
 }
 
 string_enum! {
-    /// 聊天所经路径层（`chat_messages.path_tier`；中继路径禁聊，故无服务器中继与门户）。
+    /// 聊天所经路径层（`chat_messages.path_tier`；仅记录实际路径，不保存中继聊天授权）。
     pub enum ChatPathTier {
         /// 直连。
         Direct = "Tier0Direct",
@@ -370,7 +370,7 @@ pub struct TransferItem {
     /// 字节数。
     #[serde(with = "decimal_u64_string")]
     pub size_bytes: u64,
-    /// 两级 blake3 根摘要：64 位小写 hex；Web 接收项可为 `None`。
+    /// 两级 blake3 根摘要：64 位小写 hex；空目录与 Web 接收项可为 `None`。
     pub blake3_root: Option<String>,
     /// 条目状态。
     pub item_state: ItemState,
@@ -379,6 +379,12 @@ pub struct TransferItem {
 }
 
 impl TransferItem {
+    /// 原生文件即使长度为零也记录摘要。网页接收仅支持文件，不按零字节推断为目录。
+    #[must_use]
+    pub fn is_received_directory(&self, direction: SessionDirection) -> bool {
+        received_directory(direction, self.size_bytes, self.blake3_root.is_some())
+    }
+
     /// 字段级校验（镜像 DDL 的全部 `CHECK`、hex 口径与路径安全口径）。
     pub fn validate(&self) -> Result<(), StorageError> {
         check_session_id(&self.session_id)?;
@@ -432,6 +438,14 @@ impl TransferItem {
             error_code: row.get(7)?,
         })
     }
+}
+
+pub(crate) fn received_directory(
+    direction: SessionDirection,
+    size_bytes: u64,
+    has_blake3_root: bool,
+) -> bool {
+    direction == SessionDirection::Recv && size_bytes == 0 && !has_blake3_root
 }
 
 /// `transfer_items` 的查询列序（与 [`TransferItem::from_row`] 一一对应）。

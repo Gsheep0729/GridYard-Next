@@ -120,8 +120,15 @@ CREATE INDEX idx_chat_peer_time ON chat_messages(peer_id, utc_ms);
 CREATE INDEX idx_sessions_peer_time ON transfer_sessions(peer_id, created_at_ms);
 ";
 
+/// 迁移 `v2`：`peers_cache` 无损新增备注、最近地址与最近端口三列（`03` §3.2，`DEC-025`）。
+const V2_DDL: &str = "
+ALTER TABLE peers_cache ADD COLUMN alias TEXT CHECK (alias IS NULL OR length(CAST(alias AS BLOB)) <= 64);
+ALTER TABLE peers_cache ADD COLUMN last_addrs_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE peers_cache ADD COLUMN last_tcp_port INTEGER CHECK (last_tcp_port IS NULL OR (last_tcp_port BETWEEN 1 AND 65535));
+";
+
 /// 迁移常量表（`03` §3.3）：`(version, sql)`，版本严格递增。
-pub const MIGRATIONS: &[(u32, &str)] = &[(1, V1_DDL)];
+pub const MIGRATIONS: &[(u32, &str)] = &[(1, V1_DDL), (2, V2_DDL)];
 
 /// 最新迁移版本（取自 [`MIGRATIONS`] 末项）。
 pub const LATEST_SCHEMA_VERSION: u32 = MIGRATIONS[MIGRATIONS.len() - 1].0;
@@ -308,6 +315,19 @@ pub(crate) fn verify_up_to_date(connection: &Connection) -> Result<(), String> {
     if !expected_tables_present(connection).map_err(|error| error.to_string())? {
         return Err("expected tables are missing".to_owned());
     }
+    let mut statement = connection
+        .prepare("PRAGMA table_info(peers_cache)")
+        .map_err(|error| error.to_string())?;
+    let columns: Vec<String> = statement
+        .query_map([], |row| row.get(1))
+        .map_err(|error| error.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|error| error.to_string())?;
+    for required in ["alias", "last_addrs_json", "last_tcp_port"] {
+        if !columns.iter().any(|column| column == required) {
+            return Err(format!("peers_cache missing v2 column {required}"));
+        }
+    }
     Ok(())
 }
 
@@ -471,8 +491,8 @@ mod tests {
     fn ddl_applies_and_every_check_constraint_is_enforced_on_bundled_sqlite() {
         let mut connection = Connection::open_in_memory().unwrap();
         run_migrations(&mut connection, MIGRATIONS, 0, &mut |_, _| Ok(())).unwrap();
-        assert_eq!(LATEST_SCHEMA_VERSION, 1);
-        assert_eq!(read_user_version(&connection).unwrap(), 1);
+        assert_eq!(LATEST_SCHEMA_VERSION, 2);
+        assert_eq!(read_user_version(&connection).unwrap(), 2);
         verify_up_to_date(&connection).unwrap();
         assert!(expected_tables_present(&connection).unwrap());
         assert_eq!(
@@ -643,6 +663,24 @@ mod tests {
             "DELETE FROM transfer_sessions WHERE session_id = 'web'",
             &[]
         ));
+        assert!(rejected(
+            "INSERT INTO peers_cache (peer_id, display_name, last_seen_ms, alias) VALUES ('a65', 'n', 0, ?1)",
+            &[&"a".repeat(65)]
+        ));
+        assert!(rejected(
+            "INSERT INTO peers_cache (peer_id, display_name, last_seen_ms, last_tcp_port) VALUES ('p0', 'n', 0, 0)",
+            &[]
+        ));
+        assert!(rejected(
+            "INSERT INTO peers_cache (peer_id, display_name, last_seen_ms, last_tcp_port) VALUES ('p65536', 'n', 0, 65536)",
+            &[]
+        ));
+        connection
+            .execute(
+                "INSERT INTO peers_cache (peer_id, display_name, last_seen_ms, alias, last_addrs_json, last_tcp_port) VALUES ('okv2', 'n', 1, ?1, '[\"192.168.1.10\"]', 35200)",
+                rusqlite::params!["a".repeat(64)],
+            )
+            .unwrap();
     }
 
     #[test]
@@ -790,10 +828,63 @@ mod tests {
         }
         for _ in 0..2 {
             let mut connection = open(&path);
-            let outcome = bring_up_to_date(&mut connection, &dir, 1).unwrap();
+            let outcome = bring_up_to_date(&mut connection, &dir, LATEST_SCHEMA_VERSION).unwrap();
             assert_eq!(outcome, BringUp::UpToDate);
             verify_up_to_date(&connection).unwrap();
         }
+    }
+
+    #[test]
+    fn v1_to_v2_migration_snapshots_and_preserves_existing_rows() {
+        let dir = temp_dir("v1-to-v2");
+        let path = dir.join(DB_FILE_NAME);
+        {
+            let mut connection = open(&path);
+            run_migrations(&mut connection, &[(1, V1_DDL)], 0, &mut |_, _| Ok(())).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO peers_cache (peer_id, display_name, last_seen_ms, last_tier) \
+                     VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'Lab-A', 42, 'Tier0Direct')",
+                    [],
+                )
+                .unwrap();
+            assert_eq!(read_user_version(&connection).unwrap(), 1);
+        }
+        let mut connection = open(&path);
+        let outcome = bring_up_to_date(&mut connection, &dir, 1).unwrap();
+        match outcome {
+            BringUp::Migrated { snapshots } => {
+                assert_eq!(snapshots.len(), 1);
+                assert!(snapshots[0].starts_with("gridyard.db.migrate-snapshot.v1."));
+                let snap = Connection::open(dir.join(&snapshots[0])).unwrap();
+                let count: i64 = snap
+                    .query_row("SELECT COUNT(*) FROM peers_cache", [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(count, 1);
+            }
+            other => panic!("expected Migrated, got {other:?}"),
+        }
+        assert_eq!(read_user_version(&connection).unwrap(), 2);
+        let (name, seen, alias, addrs, port): (String, i64, Option<String>, String, Option<i64>) =
+            connection
+                .query_row(
+                    "SELECT display_name, last_seen_ms, alias, last_addrs_json, last_tcp_port FROM peers_cache",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                )
+                .unwrap();
+        assert_eq!(name, "Lab-A");
+        assert_eq!(seen, 42);
+        assert_eq!(alias, None);
+        assert_eq!(addrs, "[]");
+        assert_eq!(port, None);
+        assert!(matches!(
+            bring_up_to_date(&mut connection, &dir, 3),
+            Err(BringUpError::Corrupt {
+                reason: CorruptReason::SchemaInconsistent,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -822,11 +913,14 @@ mod tests {
             let mut connection = open(&path);
             run_migrations(&mut connection, MIGRATIONS, 0, &mut |_, _| Ok(())).unwrap();
             connection
-                .execute("DELETE FROM schema_migrations WHERE version = 1", [])
+                .execute(
+                    "DELETE FROM schema_migrations WHERE version = ?1",
+                    [i64::from(LATEST_SCHEMA_VERSION)],
+                )
                 .unwrap();
         }
         let mut connection = open(&path);
-        let outcome = bring_up_to_date(&mut connection, &dir, 1);
+        let outcome = bring_up_to_date(&mut connection, &dir, LATEST_SCHEMA_VERSION);
         assert!(matches!(
             outcome,
             Err(BringUpError::Corrupt {

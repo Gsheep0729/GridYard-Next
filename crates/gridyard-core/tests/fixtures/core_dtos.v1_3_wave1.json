@@ -1,0 +1,322 @@
+{
+  "schema": "gridyard.core_dto.v1_3_wave1",
+  "u64Encoding": "decimal-string",
+  "commands": [
+    {
+      "name": "rescan_peers",
+      "json": {
+        "type": "rescan_peers"
+      }
+    },
+    {
+      "name": "inquire_peer_ipv4",
+      "json": {
+        "type": "inquire_peer",
+        "address": "192.168.10.25"
+      }
+    },
+    {
+      "name": "inquire_peer_ipv6_ula",
+      "json": {
+        "type": "inquire_peer",
+        "address": "fd00::12"
+      }
+    },
+    {
+      "name": "list_known_peers",
+      "json": {
+        "type": "list_known_peers"
+      }
+    },
+    {
+      "name": "set_peer_alias_value",
+      "json": {
+        "type": "set_peer_alias",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "alias": "宿舍主机"
+      }
+    },
+    {
+      "name": "set_peer_alias_clear",
+      "json": {
+        "type": "set_peer_alias",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "alias": null
+      }
+    }
+  ],
+  "events": [
+    {
+      "name": "peer_discovered_broadcast",
+      "json": {
+        "type": "peer_discovered",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "device_name": "LAB-PC-04",
+        "tcp_port": 35200,
+        "address": "192.168.10.25",
+        "source": "broadcast"
+      }
+    },
+    {
+      "name": "peer_discovered_inquiry",
+      "json": {
+        "type": "peer_discovered",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "device_name": "LAB-PC-05",
+        "tcp_port": 35200,
+        "address": "10.0.0.15",
+        "source": "inquiry"
+      }
+    },
+    {
+      "name": "peer_discovered_presence",
+      "json": {
+        "type": "peer_discovered",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "device_name": "LAB-PC-06",
+        "tcp_port": 35200,
+        "address": "fd00::12",
+        "source": "presence"
+      }
+    },
+    {
+      "name": "discovery_state_changed_default",
+      "json": {
+        "type": "discovery_state_changed",
+        "listening": true,
+        "port_is_default": true
+      }
+    },
+    {
+      "name": "discovery_state_changed_fallback",
+      "json": {
+        "type": "discovery_state_changed",
+        "listening": true,
+        "port_is_default": false
+      }
+    },
+    {
+      "name": "inquiry_failed_no_reply",
+      "json": {
+        "type": "inquiry_failed",
+        "address": "192.168.10.25",
+        "reason": "no_reply"
+      }
+    },
+    {
+      "name": "inquiry_failed_rate_limited",
+      "json": {
+        "type": "inquiry_failed",
+        "address": "192.168.10.25",
+        "reason": "rate_limited"
+      }
+    },
+    {
+      "name": "inquiry_failed_unavailable",
+      "json": {
+        "type": "inquiry_failed",
+        "address": "192.168.10.25",
+        "reason": "discovery_unavailable"
+      }
+    },
+    {
+      "name": "known_peers_snapshot",
+      "json": {
+        "type": "known_peers_snapshot",
+        "peers": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "display_name": "LAB-PC-04",
+            "alias": "宿舍主机",
+            "visual_state": "Trusted",
+            "last_addrs": ["192.168.10.25", "fd00::12"],
+            "last_tcp_port": 35200,
+            "last_seen_ms": "1766640000000",
+            "last_tier": "Tier0Direct",
+            "presence": "online"
+          },
+          {
+            "peer_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "display_name": "peer:cccccccc",
+            "visual_state": "Revoked",
+            "last_addrs": [],
+            "presence": "unknown"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "peer_alias_updated_set",
+      "json": {
+        "type": "peer_alias_updated",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "alias": "宿舍主机"
+      }
+    },
+    {
+      "name": "peer_alias_updated_cleared",
+      "json": {
+        "type": "peer_alias_updated",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "alias": null
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "inquire_peer_public_ip",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "inquire_peer",
+        "address": "8.8.8.8"
+      }
+    },
+    {
+      "name": "inquire_peer_dns_hostname",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "inquire_peer",
+        "address": "lab.local"
+      }
+    },
+    {
+      "name": "inquire_peer_unknown_field",
+      "kind": "command",
+      "stage": "serde",
+      "json": {
+        "type": "inquire_peer",
+        "address": "192.168.10.25",
+        "extra": 1
+      }
+    },
+    {
+      "name": "set_peer_alias_too_long",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "set_peer_alias",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "alias": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "set_peer_alias_control_char",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "set_peer_alias",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "alias": "bad\nname"
+      }
+    },
+    {
+      "name": "set_peer_alias_bad_peer_id",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "set_peer_alias",
+        "peer_id": "NOTHEX",
+        "alias": "ok"
+      }
+    },
+    {
+      "name": "peer_discovered_bad_source",
+      "kind": "event",
+      "stage": "validate",
+      "json": {
+        "type": "peer_discovered",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "device_name": "LAB",
+        "tcp_port": 35200,
+        "address": "192.168.10.25",
+        "source": "mdns"
+      }
+    },
+    {
+      "name": "inquiry_failed_bad_reason",
+      "kind": "event",
+      "stage": "validate",
+      "json": {
+        "type": "inquiry_failed",
+        "address": "192.168.10.25",
+        "reason": "timeout"
+      }
+    },
+    {
+      "name": "known_peers_snapshot_bad_visual_state",
+      "kind": "event",
+      "stage": "validate",
+      "json": {
+        "type": "known_peers_snapshot",
+        "peers": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "display_name": "LAB",
+            "visual_state": "Pending",
+            "last_addrs": [],
+            "presence": "online"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "known_peers_snapshot_bad_presence",
+      "kind": "event",
+      "stage": "validate",
+      "json": {
+        "type": "known_peers_snapshot",
+        "peers": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "display_name": "LAB",
+            "visual_state": "Trusted",
+            "last_addrs": [],
+            "presence": "away"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "known_peers_snapshot_numeric_last_seen_ms",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "type": "known_peers_snapshot",
+        "peers": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "display_name": "LAB",
+            "visual_state": "Trusted",
+            "last_addrs": [],
+            "last_seen_ms": 1766640000000,
+            "presence": "online"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "known_peers_snapshot_too_many_addrs",
+      "kind": "event",
+      "stage": "validate",
+      "json": {
+        "type": "known_peers_snapshot",
+        "peers": [
+          {
+            "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "display_name": "LAB",
+            "visual_state": "Trusted",
+            "last_addrs": ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5"],
+            "presence": "online"
+          }
+        ],
+        "truncated": false
+      }
+    }
+  ]
+}

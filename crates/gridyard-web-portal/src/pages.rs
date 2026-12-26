@@ -11,7 +11,7 @@
 //! - **HTTP 兼容档**：明文档页面顶部常驻不可自动消失的红 / 琥珀警示条，披露三条风险
 //!   （非 Secure Context、明文局域网传输无加密、存在 MITM 与窃听风险），并提供
 //!   「立即关闭并切回 HTTPS」的静态入口（指向 `HTTPS` 门户地址；实际关闭须在桌面端或回环对端经
-//!   `POST /compat` 完成）。徽章恒为「明文 HTTP · 未加密」。
+//!   `POST /compat` 完成）。徽章恒为「明文 HTTP 未加密」。
 //! - 页面只提交用户意图（`PIN` / 文件 / 核验输入）并渲染脱敏状态；全部裁决在 `Rust` 后端。
 //! - `/` 响应附内容策略（`CSP`）：脚本仅同源、禁止嵌入（`frame-ancestors 'none'`）。
 
@@ -33,7 +33,7 @@ const INDEX_HTML: &str = include_str!("index.html");
 /// 徽章文案：`HTTPS` 且未核验。
 const BADGE_UNVERIFIED: &str = "加密·未核验";
 /// 徽章文案：明文兼容档。
-const BADGE_PLAINTEXT: &str = "明文 HTTP · 未加密";
+const BADGE_PLAINTEXT: &str = "明文 HTTP 未加密";
 /// 兼容档警示条（`__HTTPS_URL__` 为「切回 HTTPS」入口）。
 const COMPAT_BAR: &str = r#"<aside class="bar bar-compat" id="compat-bar" role="alert">
 <strong>警告：当前为明文 HTTP 兼容档</strong>

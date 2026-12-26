@@ -18,9 +18,9 @@ export interface R3DiagnosticModel {
   readonly guessesAllowed: false;
 }
 
-const RELAY_CHAT_DISABLED_REASON = "当前为中继路径，按开发期路径策略在线聊天仅限直连";
+const RELAY_CHAT_DISABLED_REASON = "经中继聊天需要双方在本次连接中开启。";
 const UNREACHABLE_CHAT_DISABLED_REASON =
-  "当前尚未建立直连路径，在线聊天已停用；可查看历史记录或打开 R3 诊断卡片。";
+  "当前尚未建立直连路径，在线聊天已停用；可查看历史记录或打开连接排查。";
 const UNKNOWN_TIER_META: ConnTierMeta = {
   tier: null,
   shortCode: "未知",
@@ -34,7 +34,7 @@ const CONN_TIER_MAP: Readonly<Record<ConnTier, ConnTierMeta>> = {
   0: {
     tier: 0,
     shortCode: "T0",
-    label: "直连 · 局域网/可路由",
+    label: "直连",
     isDirect: true,
     chatAllowed: true,
     disabledReason: null,
@@ -42,7 +42,7 @@ const CONN_TIER_MAP: Readonly<Record<ConnTier, ConnTierMeta>> = {
   1: {
     tier: 1,
     shortCode: "T1",
-    label: "直连 · 打洞",
+    label: "直连打洞",
     isDirect: true,
     chatAllowed: true,
     disabledReason: null,
@@ -50,7 +50,7 @@ const CONN_TIER_MAP: Readonly<Record<ConnTier, ConnTierMeta>> = {
   2: {
     tier: 2,
     shortCode: "T2",
-    label: "中继 · 临时宿主",
+    label: "经中继",
     isDirect: false,
     chatAllowed: false,
     disabledReason: RELAY_CHAT_DISABLED_REASON,
@@ -58,7 +58,7 @@ const CONN_TIER_MAP: Readonly<Record<ConnTier, ConnTierMeta>> = {
   3: {
     tier: 3,
     shortCode: "T3",
-    label: "中继 · 校内服",
+    label: "经中继",
     isDirect: false,
     chatAllowed: false,
     disabledReason: RELAY_CHAT_DISABLED_REASON,
@@ -66,7 +66,7 @@ const CONN_TIER_MAP: Readonly<Record<ConnTier, ConnTierMeta>> = {
   4: {
     tier: 4,
     shortCode: "T4",
-    label: "不可达 · 诊断",
+    label: "暂未连通",
     isDirect: false,
     chatAllowed: false,
     disabledReason: UNREACHABLE_CHAT_DISABLED_REASON,

@@ -39,6 +39,7 @@ mod schema;
 mod string_enum;
 mod trust;
 mod util;
+mod wave2_queries;
 
 pub use backup::{
     AddedSkipped, BACKUP_FILE_PREFIX, BACKUP_SCHEMA_VERSION, BackupDocument, BackupPreferences,
@@ -49,7 +50,11 @@ pub use corrupt::MAX_CORRUPT_BACKUP_ATTEMPTS;
 pub use error::{
     CorruptReason, HistoryFailure, QuarantineInfo, StorageError, TrustError, TrustRequiredDetail,
 };
-pub use history::{HistoryHandle, HistoryMeta, STORAGE_QUEUE_CAPACITY};
+pub use gridyard_fs_atomic::process_lock::{windows_directory_hash, windows_instance_hash};
+pub use history::{
+    HistoryHandle, HistoryMeta, MAX_PEER_ALIAS_BYTES, MAX_PEER_LAST_ADDRS, PeerCacheRecord,
+    PeerCacheUpsert, STORAGE_QUEUE_CAPACITY, normalize_peer_alias,
+};
 pub use model::{
     ChatDeliveryState, ChatDirection, ChatFilter, ChatMessage, ChatPathTier, DEFAULT_LIST_LIMIT,
     HistoryStats, ItemState, MAX_CHAT_BODY_BYTES, MAX_DISPLAY_NAME_BYTES, MAX_FILE_NAME_BYTES,
@@ -59,8 +64,9 @@ pub use model::{
 pub use open::HistoryStatus;
 pub use prefs::{
     Appearance, DEFAULT_RESUME_QUOTA_BYTES, DEFAULT_RESUME_TTL_HOURS, DEFAULT_WEB_PORTAL_PORT,
-    MAX_DEVICE_NAME_BYTES, MAX_RECEIVE_DIR_BYTES, MAX_RESUME_TTL_HOURS, MIN_WEB_PORTAL_PORT,
-    MaterialMode, Motion, NotificationPrivacy, PreferenceKey, PreferenceValue, RetentionPathPolicy,
+    MAX_DEVICE_NAME_BYTES, MAX_RECEIVE_DIR_BYTES, MAX_RESUME_TTL_HOURS, MIN_LISTEN_PORT,
+    MIN_WEB_PORTAL_PORT, MaterialMode, Motion, NotificationPrivacy, PreferenceKey, PreferenceValue,
+    RetentionPathPolicy,
 };
 pub use schema::{
     LATEST_SCHEMA_VERSION, MIGRATIONS, PragmaSnapshot, SPEC_BUSY_TIMEOUT_MS, SPEC_FOREIGN_KEYS,
@@ -70,6 +76,14 @@ pub use trust::{
     MAX_TMP_CREATE_ATTEMPTS, MAX_TRUST_PINS_BYTES, PinFileSchema, TRUST_PINS_VERSION,
     TRUST_QUEUE_CAPACITY, TrustBackendState, TrustEntry, TrustHandle, TrustState, TrustStatus,
     TrustVisualState,
+};
+pub use wave2_queries::{
+    MAX_CONVERSATION_PREVIEW_CHARS, MAX_PEER_TIMELINE_LIMIT, MAX_RECEIVED_FILES_LIMIT,
+    MAX_RECEIVED_FILES_QUERY_BYTES, MAX_RECENT_CONVERSATIONS_LIMIT, MAX_REMOVE_RECEIVED_RECORDS,
+    PeerTimelineEntry, PeerTimelinePage, PeerTimelineQuery, ReceivedFileCategory, ReceivedFileRow,
+    ReceivedFileSort, ReceivedFileSource, ReceivedFilesPageRows, ReceivedFilesQuery,
+    RecentConversationRecord, RecentConversationsPage, RemoveRecordsResult, TimelineKind,
+    check_lower_uuid, classify_file_category, parse_item_id,
 };
 
 /// 两个 Actor 线程的句柄（停机时取出并显式 `join`）。

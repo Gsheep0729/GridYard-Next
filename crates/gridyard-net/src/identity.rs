@@ -296,7 +296,7 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         let _ = dir;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(windows))]
     {

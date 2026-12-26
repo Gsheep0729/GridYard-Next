@@ -3,7 +3,7 @@
 //!
 //! FFI 仅存在于本模块与平台层（全仓唯一受审 unsafe crate）。Linux/macOS：对 `<app_data_dir>/gridyard.lock`
 //! 加 `flock(LOCK_EX | LOCK_NB)`，`EWOULDBLOCK` 即判定已有实例；Windows：具名互斥量
-//! `Local\GridYard-Next.SingleInstance`（`CreateMutexW`，`ERROR_ALREADY_EXISTS` 即已有实例）。
+//! `Local\GridYard-Next.SingleInstance.<hash16>`（`CreateMutexW`，`ERROR_ALREADY_EXISTS` 即已有实例）。
 //! 锁文件从不删除（避免删除与加锁之间的竞态）。锁随 [`SingleInstanceLock`] 的 `Drop` 释放。
 //!
 //! 这是由内核裁决的 OS 级互斥，不是进程内协作式应用锁：同一进程再次获取、另一个进程获取都会
@@ -19,6 +19,43 @@ use std::os::unix::fs::OpenOptionsExt;
 
 /// 锁文件名（Linux/macOS 的 flock 载体，位于 `app_data_dir` 下，从不删除）。
 pub const LOCK_FILE_NAME: &str = "gridyard.lock";
+
+/// 已规范化 Windows 目录的名称后缀。盘符路径和 UNC 路径的 verbatim 写法
+/// 与普通写法指向同一目录。只处理已有规范路径，不自行折叠相对分量。
+pub fn windows_directory_hash(canonical_dir: &str) -> String {
+    let path = canonical_dir.replace('/', r"\").to_lowercase();
+    let path = path.trim_end_matches('\\');
+    let normalized = if let Some(unc) = path.strip_prefix(r"\\?\unc\") {
+        format!(r"\\{unc}")
+    } else {
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
+    };
+    let digest = crate::sha256::sha256(normalized.as_bytes());
+    digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// 互斥量与激活管道共用同一目录解析和哈希，路径不可解析时禁止回退。
+pub fn windows_instance_hash(app_data_dir: &Path) -> io::Result<String> {
+    let canonical = app_data_dir.canonicalize()?;
+    if !canonical.metadata()?.is_dir() {
+        return Err(io::Error::other("app_data_dir is not a directory"));
+    }
+    let path = canonical
+        .to_str()
+        .ok_or_else(|| io::Error::other("invalid app_data_dir encoding"))?;
+    Ok(windows_directory_hash(path))
+}
+
+/// Windows 进程锁对象名（会话本地命名空间）。
+pub fn windows_mutex_name(app_data_dir: &Path) -> io::Result<String> {
+    Ok(format!(
+        r"Local\GridYard-Next.SingleInstance.{}",
+        windows_instance_hash(app_data_dir)?
+    ))
+}
 
 /// 进程单实例锁错误。
 #[derive(Debug)]
@@ -71,7 +108,7 @@ pub(crate) enum LockInner {
     /// Linux/macOS：持有 `flock` 的锁文件句柄；关闭即释放。
     #[cfg(unix)]
     FlockedFile(File),
-    /// Windows：具名互斥量句柄；其 `Drop` 负责 `ReleaseMutex` 与 `CloseHandle`。
+    /// Windows：具名互斥量句柄；其 `Drop` 负责 `CloseHandle`。
     #[cfg(windows)]
     NamedMutex(crate::platform::OwnedMutex),
 }

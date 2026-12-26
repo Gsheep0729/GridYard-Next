@@ -103,6 +103,34 @@ sudo apt remove gridyard-desktop
 
 > `.desktop` 启动项默认以 `env WEBKIT_DISABLE_DMABUF_RENDERER=1 /usr/bin/gridyard-desktop` 启动，符合 `DEC-003` 与 `OPEN-02` 的 Linux 渲染稳定性约定。
 
+### Wave 2 桌面壳新依赖、单一 `zbus 5.x` 校验与运行时说明
+
+`apps/desktop-tauri/src-tauri/Cargo.toml` 在 Wave 2（`DEC-026` B15/B16）引入了以下三项许可合规依赖（均为 `MIT` / `Apache-2.0` 双许可，零 `GPL`/`MPL` 新增）：
+
+- `tauri-plugin-notification = "2"`（`2.8.1`，系统通知；Linux/BSD 经 `zbus 5`，macOS/Windows 走原生通知栈）
+- `notify-rust = "=4.18.2"`（钉死 `4.18.2`，避免拉入 `zbus 6.x` 造成双版本膨胀）
+- `tauri-plugin-opener = "2"`（`2.7.3`，文件管理器定位/打开目录；Linux/BSD 经 `zbus 5.9` 调用 `org.freedesktop.FileManager1` / XDG Portal，macOS 走 `objc2-app-kit`，Windows 走 `windows 0.62`）
+
+**Linux 单一 `zbus 5.x` 校验与运行时降级**：
+
+```bash
+# 须仅出现单一 zbus v5.x（当前为 zbus v5.19.0），严禁出现 zbus v6.x 或多版本并存
+CARGO_HOME="$PWD/target/phase0/cargo-home" cargo tree --offline --locked \
+  --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml -i zbus
+```
+
+- Linux 运行时依赖桌面会话 D-Bus（`org.freedesktop.Notifications` 与 `org.freedesktop.FileManager1` / `org.freedesktop.portal.OpenURI`）；无通知守护进程或会话总线时通知静默降级、定位失败以脱敏错误返回，不中断主进程。
+- **在线预热 / CI 覆盖离线默认**：仓库根 `.cargo/config.toml` 默认设置 `offline = true`；在 CI 或联网原生主机预热新依赖与执行构建时，须显式设置 **`CARGO_NET_OFFLINE=false`**（`.github/workflows/{ci,release}.yml`、`scripts/package_windows.ps1` 与 `scripts/package_macos.sh` 已默认注入）。
+
+### `T-022` / `T-023` `.deb` 复打与校验命令
+
+```bash
+bash scripts/build_server_release.sh
+bash scripts/package_linux.sh
+sha256sum target/dist/linux/gridyard-server target/dist/linux/gridyard-desktop_*.deb target/dist/linux/sbom.json
+dpkg-deb -c target/dist/linux/gridyard-desktop_*.deb | grep -E 'usr/bin/gridyard-desktop|share/doc/gridyard-desktop|icons'
+```
+
 ---
 
 ## 6. `gridyard-server` 独立无头打包
