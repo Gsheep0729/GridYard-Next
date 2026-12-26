@@ -2,7 +2,7 @@
 
 - **任务编号**：`T-017`（多平台接续与 UI 专项任务卡；新 Agent 在任一 OS 读 `AGENTS.md` → `docs/STATUS.md` → 本卡即可接手）
 - **签发日期**：`2026-12-25`
-- **基准主线**：`main`（`6002382`）
+- **基准主线**：`main`（`033c47a`，已含 `T-027` 与 `AGENTS.md` v1.8；切机前请确认 `platform/*` 已同步最新 `origin/main`）
 - **工作分支**：
   - Windows 实跑与修复：`platform/windows`（基于 `main`）
   - macOS 实跑与修复：`platform/macos`（基于 `main`）
@@ -10,7 +10,7 @@
 - **对应交接路径**：`docs/handoffs/T-017-handoff.md`（若分 OS 执行，可在各平台分支追加 `docs/handoffs/T-017-windows-handoff.md` / `T-017-macos-handoff.md`，最终由总架构师汇总）
 
 > [!NOTE]
-> **进度注记（2026-12-25，执行单 #8 `T-023`）**：**轨道 B（UI/UX 全面升级）已由 `T-017`–`T-022` 完成并合入 `main`**（5 入口 IA、全仓 G1–G14 = `0`、Wave 1+2 联调、`T-023` 收口最后 4 项视觉 MINOR）；**轨道 A**（Windows `P0-B2`/`P0-M2` 实机、校园实网 `P0-A`、macOS `P0-B3` `1.x`）切机执行前请先在 `platform/windows` / `platform/macos` 分支执行 `git merge main`（同步 Wave 1+2 全部代码与 `T-023` 跨平台修复）。以下轨道 A 验收项全部保留不变。
+> **进度注记（2026-12-26，`T-027` 合入 & `T-028` 已签发）**：**轨道 B（UI/UX 全面升级）已由 `T-017`–`T-027` 全部完成并合入 `main`**（5 入口 IA、`DEC-028` 单文件转发/复制与群发批次重试、`DEC-016` 方案 A 双端中继聊天开关、`DEC-020` Windows 互斥量哈希隔离、Win/macOS `START-HERE` 与 `setup_*` 全量重构、全仓 `G1–G14 = 0`）；**轨道 A**（Windows `P0-B2`/`P0-M2` 实机、校园实网 `P0-A`、macOS `P0-B3` `1.x`）切机执行前请先在 `platform/windows` / `platform/macos` 分支执行 `git merge main`（或确认已由总控同步）。以下轨道 A 验收项全部保留不变。
 
 ---
 
@@ -37,6 +37,13 @@
    - 提交修复与交接单至 `platform/macos` 并推送 `origin/platform/macos`。
 3. **GitHub Actions `CI Matrix` 首跑**：
    - 检查 `.github/workflows/ci.yml` 在 `ubuntu-24.04` / `windows-latest` / `macos-latest` 的实跑结果；若存在路径、工具名或权限报错，按最小改动修复直至三端全绿。
+
+### 2026-12-26 GitHub Actions 三端 CI 实况（Run #24/#25/#26）与零返工提示
+
+- `Linux (ubuntu-24.04)`：**PASS**（#24 `8m44s` / #25 `10m50s` / #26 `9m33s`）；
+- `macOS (macos-latest)`：**PASS**（#24 `9m55s` / #25 `13m16s` / #26 `13m57s`）；
+- `Windows (windows-latest)`：Steps 1–10 全过，**仅在 Step 11 `cargo clippy --locked --workspace --all-targets -- -D warnings` 因 `crates/gridyard-web-portal/src/tls_cert.rs:209` 的 `let mut builder = fs::DirBuilder::new();`（非 Unix 下 `unused_mut`）退出 `101`**。
+- **切机零返工动作**：若切到 Windows 时 **`T-028` 已合入 `main`**，先执行 `git merge main` 即可直接获得 `tls_cert.rs:209` 与 `m2-fs-atomic/src/harness.rs:158` 修复；若 **`T-028` 尚未合入**，则在 `platform/windows` 先最小修复 `tls_cert.rs:209`（非 Unix 去除 `mut`）及按需修复 `m2-fs-atomic/src/harness.rs:158` 的 `number_of_links()`，再运行 `.\scripts\setup_windows.ps1 -InstallTools`。
 
 ---
 

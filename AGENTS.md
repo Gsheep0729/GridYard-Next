@@ -1,6 +1,6 @@
 # GridYard-Next 代理工程宪章（AGENTS.md）
 
-> **当前阶段门禁（`DEC-017` 分级解锁，2026-12-19 修订）**：本仓处于 **`Phase 0 → Phase 1-α` 过渡门**——补齐 `clippy`/`rustfmt`/`rusqlite`/`libsqlite3-sys` 并冻结 `docs/specs/` 后，即可启动 **`Phase 1-α`**（纯 Rust 核心 crate 与 Linux Web 门户）；`Phase 1-β`（桌面壳 Linux+Win 与 React 前端）须 `P0-B2` 通过并补齐 npm 离线缓存；`GA` 须闭环其余外部实机/校园实网门禁；`macOS` 与 `T3` 归 `1.x`，`T1`/`quinn`/`mdns-sd`/`keyring`/`spake2` 归 `Phase 2`。
+> **当前阶段门禁（`v1.8`，2026-12-26 更新；依 `DEC-017` 分级解锁）**：Linux 全栈软件与体验重塑（`T-010`–`T-027`）已合入 `main`；当前活跃卡为 Linux 端 **`T-028`**（`T3` 校内协调服客户端接线 + GitHub Actions 三端 CI Windows `tls_cert.rs:209` 修绿 + `P0-M2` Windows 原型修复）与跨平台实机卡 **`T-017` 轨道 A**（Windows `P0-B2`/`P0-M2` GA 硬门与校园实网 `P0-A`；`macOS` 归 `1.x`，`T1`/`quinn`/`mdns-sd`/`keyring`/`spake2` 归 `Phase 2`，门户下载 `B17` 排除）。
 
 > **UI / 交互强制阅读钩子（D5-2，2026-12-25 启用）**：修改任何用户可见界面、文案或交互流程前，必须先读 [docs/design/PRODUCT.md](docs/design/PRODUCT.md)、[docs/design/DESIGN.md](docs/design/DESIGN.md) 与唯一主审查清单 [docs/design/DESLOP_REVIEW.md](docs/design/DESLOP_REVIEW.md)；与更高层规范冲突时按 `AGENTS.md → DECISION-REGISTER → ADR-001 → docs/specs/ → PRODUCT.md → DESIGN.md` 效力顺序裁决，且 UI 任务期间禁止叠加与本 Token 体系冲突的全局设计类 Skill。
 
@@ -9,6 +9,12 @@
 1. **先读状态仪表盘**：读取 [docs/STATUS.md](docs/STATUS.md)，确认当前阶段、最新实测进度、各门禁状态、单写入者占用情况、本轮有效授权边界及**当前活跃任务卡指针**（`docs/tasks/active/T-NNN-*.md`）。
 2. **按需加载上下文**：若存在对应活跃任务卡，先通读该任务卡并严格受其白名单与验收标准约束；仅按下方路由读取与当前任务相关的规范文档，不把无关长文档全文背入上下文。
 3. **收尾交接规则**：会话结束、切换或压缩前，先将详细交接与验证证据写入 `docs/handoffs/`（任务卡模式固定写入 `docs/handoffs/T-NNN-handoff.md`），再更新 [docs/STATUS.md](docs/STATUS.md)。
+
+### 跨平台切机自动接手路由（Windows / macOS / Linux 新 Agent 直读生效）
+
+- **若当前宿主机为 Windows**：确认分支为 `platform/windows`（且已与最新 `origin/main` 同步），按顺序读取 [docs/STATUS.md](docs/STATUS.md) → [WINDOWS-START-HERE.md](WINDOWS-START-HERE.md) → [docs/tasks/active/T-017-cross-platform-bringup-and-ui-polish.md](docs/tasks/active/T-017-cross-platform-bringup-and-ui-polish.md) → [docs/handoffs/2026-12-25-cross-platform-switch-handoff.md](docs/handoffs/2026-12-25-cross-platform-switch-handoff.md)，直接按 `T-017` 轨道 A 执行 `.\scripts\setup_windows.ps1 -InstallTools`、最小修复、实机验收与交接至 `docs/handoffs/T-017-windows-handoff.md`（若 `T-028` 尚未合入且遇 `tls_cert.rs:209` `unused_mut` 或 `m2-fs-atomic/src/harness.rs:158` 编译阻断，按 `T-017` 注记先做最小修复）。
+- **若当前宿主机为 macOS**：确认分支为 `platform/macos`（且已与最新 `origin/main` 同步），按顺序读取 [docs/STATUS.md](docs/STATUS.md) → [MACOS-START-HERE.md](MACOS-START-HERE.md) → [docs/tasks/active/T-017-cross-platform-bringup-and-ui-polish.md](docs/tasks/active/T-017-cross-platform-bringup-and-ui-polish.md) → [docs/handoffs/2026-12-25-cross-platform-switch-handoff.md](docs/handoffs/2026-12-25-cross-platform-switch-handoff.md)，直接按 `T-017` 轨道 A 执行 `bash ./scripts/setup_macos.sh --install-tools`（按需 `--arch universal`）、`P0-B3`/`P0-M2` 验收与交接至 `docs/handoffs/T-017-macos-handoff.md`。
+- **若当前宿主机为 Linux**：读取 [docs/STATUS.md](docs/STATUS.md) 顶部的当前活跃任务卡指针（当前为 [docs/tasks/active/T-028-t3-server-client-ci-3os-green-and-m2-fix.md](docs/tasks/active/T-028-t3-server-client-ci-3os-green-and-m2-fix.md)），切出任务卡指定特性分支严格按卡施工，严禁在特性分支私自 `commit`/`push`/`merge`。
 
 ---
 
