@@ -43,6 +43,7 @@ mod platform;
 #[path = "platform/unsupported.rs"]
 mod platform;
 mod random;
+mod sha256;
 
 pub mod compat_journal;
 pub mod process_lock;

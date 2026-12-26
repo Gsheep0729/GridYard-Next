@@ -38,11 +38,14 @@ mod pairing_actor;
 pub mod runtime;
 pub mod shutdown;
 pub mod trust_gate;
+pub mod wave2;
 
 pub use config::{CoreConfig, WebPortalSettings};
 pub use dto::{
-    BackupSummaryDto, BackupSummaryPreferencesDto, CoreCommand, CoreEvent, DtoFile, DtoTarget,
-    WebPortalAction,
+    BackupSummaryDto, BackupSummaryPreferencesDto, BroadcastBatch, BroadcastStartResult,
+    CoreCommand, CoreEvent, DtoFile, DtoKnownPeer, DtoReceivedFile, DtoRecentConversation,
+    DtoTarget, DtoTimelineFileItem, DtoTimelineItem, MAX_KNOWN_PEERS, MAX_PEER_ALIAS_BYTES,
+    RelayInviteRoleDto, WebPortalAction,
 };
 pub use error::CoreError;
 pub use fanout::{FanoutPlan, FanoutSession, FanoutTarget, Leakage};
@@ -52,5 +55,7 @@ pub use ledger::{
 };
 pub use logging::RedactingLogSink;
 pub use pairing::{PairingAction, PairingError, PairingGate, PairingRole, SasInput};
-pub use runtime::{CORE_CHANNEL_CAPACITY, CoreHandle, CoreRequest, CoreRuntime};
+pub use runtime::{
+    CORE_CHANNEL_CAPACITY, CoreHandle, CoreRequest, CoreRuntime, DesktopStartOptions,
+};
 pub use shutdown::ShutdownReport;

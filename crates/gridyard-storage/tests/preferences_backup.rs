@@ -31,8 +31,8 @@ use gridyard_storage::{
 };
 use serde_json::{Value, json};
 
-/// `03` §3.4 表序的 12 个封闭键名。
-const FROZEN_KEYS: [&str; 12] = [
+/// `03` §3.4 表序的 14 个封闭键名。
+const FROZEN_KEYS: [&str; 14] = [
     "receive_dir",
     "resume_quota_bytes",
     "resume_ttl_hours",
@@ -45,6 +45,8 @@ const FROZEN_KEYS: [&str; 12] = [
     "device_name",
     "web_portal_enabled",
     "web_portal_port",
+    "listen_port",
+    "presence_auto_refresh",
 ];
 
 /// 其中可导出的 6 个键。
@@ -102,6 +104,8 @@ fn sample(key: PreferenceKey) -> PreferenceValue {
         PreferenceKey::DeviceName => PreferenceValue::DeviceName("token-device-9911".to_owned()),
         PreferenceKey::WebPortalEnabled => PreferenceValue::WebPortalEnabled(true),
         PreferenceKey::WebPortalPort => PreferenceValue::WebPortalPort(9443),
+        PreferenceKey::ListenPort => PreferenceValue::ListenPort(35200),
+        PreferenceKey::PresenceAutoRefresh => PreferenceValue::PresenceAutoRefresh(true),
     }
 }
 
@@ -146,7 +150,7 @@ fn collect_keys(value: &Value, out: &mut Vec<String>) {
 #[tokio::test]
 async fn twelve_keys_form_a_closed_set_that_round_trips_and_persists() {
     // 键名、顺序与可导出标记逐项等于冻结规格
-    assert_eq!(PreferenceKey::ALL.len(), 12);
+    assert_eq!(PreferenceKey::ALL.len(), 14);
     let names: Vec<&str> = PreferenceKey::ALL.iter().map(|key| key.as_str()).collect();
     assert_eq!(names, FROZEN_KEYS);
     for (index, key) in PreferenceKey::ALL.into_iter().enumerate() {
@@ -213,6 +217,7 @@ async fn twelve_keys_form_a_closed_set_that_round_trips_and_persists() {
         PreferenceValue::DeviceName("x".repeat(65)),
         PreferenceValue::DeviceName("bad\u{0001}name".to_owned()),
         PreferenceValue::WebPortalPort(1023),
+        PreferenceValue::ListenPort(1023),
     ];
     for value in invalid {
         let error = history.set_preference(value).await.unwrap_err();
@@ -246,7 +251,7 @@ async fn twelve_keys_form_a_closed_set_that_round_trips_and_persists() {
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM app_preferences", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(count, 12);
+        assert_eq!(count, 14);
         // 模拟未来版本写入的未知键
         connection
             .execute(
@@ -550,6 +555,7 @@ async fn backup_contains_zero_secrets_and_only_the_whitelisted_collections() {
                 added: 6,
                 skipped: 0
             },
+            peer_aliases: AddedSkipped::default(),
         }
     );
     let again = other_history.import_backup(document).await.unwrap();
@@ -572,6 +578,7 @@ async fn backup_contains_zero_secrets_and_only_the_whitelisted_collections() {
                 added: 0,
                 skipped: 6
             },
+            peer_aliases: AddedSkipped::default(),
         }
     );
     let re_exported = other_history.export_backup().await.unwrap();
@@ -666,4 +673,63 @@ async fn rejected_imports_never_reach_the_database() {
     );
     assert_eq!(history.stats().await.unwrap(), before);
     storage.shutdown();
+}
+
+#[tokio::test]
+async fn backup_peer_aliases_import_never_touches_trust_pins() {
+    let dir = TempDir::new("backup-aliases-trust");
+    let (storage, _) = open(dir.path());
+    storage
+        .trust()
+        .set_pin(owned(PEER_A), owned(KEY_A1), TrustState::Pending)
+        .await
+        .unwrap();
+    storage
+        .trust()
+        .set_pin(owned(PEER_A), owned(KEY_A1), TrustState::Trusted)
+        .await
+        .unwrap();
+    let trust_before = fs::read(dir.path().join("trust_pins.json")).unwrap();
+    storage
+        .history()
+        .set_peer_alias(
+            owned(PEER_A),
+            Some("实验室主机".to_owned()),
+            "peer:a".to_owned(),
+            1_700_000_000_000,
+        )
+        .await
+        .unwrap();
+    let exported = storage.history().export_backup().await.unwrap();
+    assert_eq!(
+        exported.peer_aliases.get(PEER_A).map(String::as_str),
+        Some("实验室主机")
+    );
+    let parsed = BackupDocument::parse(&exported.to_json_bytes().unwrap()).unwrap();
+    storage.shutdown();
+
+    let other_dir = TempDir::new("backup-aliases-dst");
+    let (other, _) = open(other_dir.path());
+    let trust_empty = fs::read(other_dir.path().join("trust_pins.json")).unwrap();
+    let report = other.history().import_backup(parsed).await.unwrap();
+    assert_eq!(
+        report.peer_aliases,
+        AddedSkipped {
+            added: 1,
+            skipped: 0
+        }
+    );
+    assert_eq!(
+        fs::read(other_dir.path().join("trust_pins.json")).unwrap(),
+        trust_empty
+    );
+    assert_eq!(other.trust().inspect().await.unwrap().len(), 0);
+    assert_eq!(
+        fs::read(dir.path().join("trust_pins.json")).unwrap(),
+        trust_before
+    );
+    let rows = other.history().list_known_peer_cache(10).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].alias.as_deref(), Some("实验室主机"));
+    other.shutdown();
 }

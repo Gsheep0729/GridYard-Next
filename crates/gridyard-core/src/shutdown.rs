@@ -369,7 +369,7 @@ mod tests {
     #[tokio::test]
     async fn drain_network_ok_within_budget_reports_no_error() {
         let started = Instant::now();
-        let mut shutdown = Box::pin(async {
+        let mut shutdown = std::pin::pin!(async {
             tokio::time::sleep(Duration::from_millis(5)).await;
             Ok::<(), NetError>(())
         });
@@ -388,8 +388,9 @@ mod tests {
     #[tokio::test]
     async fn drain_network_over_budget_maps_to_explicit_core_error() {
         let started = Instant::now();
-        let mut shutdown =
-            Box::pin(async { Err::<(), NetError>(NetError::io("network_drain_exceeded_budget")) });
+        let mut shutdown = std::pin::pin!(async {
+            Err::<(), NetError>(NetError::io("network_drain_exceeded_budget"))
+        });
         let (failure, elapsed) = drain_network(None, Some(shutdown.as_mut()), started).await;
         let error = failure.expect("over-budget must not be reported as success");
         assert_eq!(error.detail, "network_drain_exceeded_budget");
@@ -404,8 +405,9 @@ mod tests {
     #[tokio::test]
     async fn drain_network_blocking_not_joined_maps_to_explicit_core_error() {
         let started = Instant::now();
-        let mut shutdown =
-            Box::pin(async { Err::<(), NetError>(NetError::io("blocking_tasks_not_joined")) });
+        let mut shutdown = std::pin::pin!(async {
+            Err::<(), NetError>(NetError::io("blocking_tasks_not_joined"))
+        });
         let (failure, elapsed) = drain_network(None, Some(shutdown.as_mut()), started).await;
         let error = failure.expect("blocking orphan must not be reported as success");
         assert_eq!(error.detail, "blocking_tasks_not_joined");
@@ -440,7 +442,7 @@ mod tests {
             }
         }
         let started = Instant::now();
-        let mut shutdown = Box::pin(PanicOnPoll);
+        let mut shutdown = std::pin::pin!(PanicOnPoll);
         let (failure, elapsed) = drain_network(
             Some(Ok::<(), NetError>(())),
             Some(shutdown.as_mut()),

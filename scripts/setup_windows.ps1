@@ -1,12 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# Turnkey Windows bootstrap, verification, and packaging script for GridYard-Next.
-# Compatible with Windows PowerShell 5.1 and PowerShell 7+.
-#
-# Usage examples:
-#   .\scripts\setup_windows.ps1 -CheckOnly
-#   .\scripts\setup_windows.ps1 -InstallTools
-#   .\scripts\setup_windows.ps1 -InstallTools -SkipInstaller
-
+# ASCII source for both Windows PowerShell 5.1 and PowerShell 7. Run from any folder.
 [CmdletBinding()]
 param(
     [switch]$CheckOnly,
@@ -16,345 +9,218 @@ param(
     [switch]$SkipInstaller
 )
 
-$ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$Desktop = Join-Path $Root 'apps\desktop-tauri\src-tauri'
+$ReportDir = Join-Path $Root 'target\dist\windows'
+$Report = Join-Path $ReportDir 'windows-verify-report.txt'
+$Utf8 = New-Object System.Text.UTF8Encoding($false)
+$Missing = New-Object 'System.Collections.Generic.List[string]'
+$PreviousOffline = $env:CARGO_NET_OFFLINE
+$PreviousTarget = $env:CARGO_TARGET_DIR
+$ExitStatus = 1
+$Step = 'prerequisites'
 
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..")).Path
-$DistDir = Join-Path $RepoRoot "target\dist\windows"
-$ReportPath = Join-Path $DistDir "windows-verify-report.txt"
-$Results = New-Object System.Collections.Generic.List[string]
-$MissingHard = New-Object System.Collections.Generic.List[string]
-$MissingTools = New-Object System.Collections.Generic.List[string]
-$HadFailure = $false
-
-function Add-Report {
-    param([string]$Line)
-    Write-Host $Line
-    [void]$Results.Add($Line)
-}
-
-function Restore-EnvVar {
-    param([string]$Name, [AllowNull()][string]$Value)
-    if ($null -eq $Value -or $Value -eq "") {
-        Remove-Item "Env:$Name" -ErrorAction SilentlyContinue
-    } else {
-        Set-Item "Env:$Name" -Value $Value
+function Find-GyPython {
+    # A Windows app-execution alias can be discoverable without a working Python.
+    foreach ($exe in @('py', 'python', 'python3')) {
+        if (-not (Get-Command $exe -CommandType Application -ErrorAction SilentlyContinue)) { continue }
+        $flags = @('-I')
+        if ($exe -eq 'py') { $flags = @('-3', '-I') }
+        try {
+            $null = & $exe @flags '-c' 'import sys; sys.exit(sys.version_info < (3, 10))' 2>$null
+            if ($LASTEXITCODE -eq 0) { return @{ File = $exe; Flags = $flags } }
+        } catch { continue }
     }
+    return $null
 }
 
-function Test-CommandExists {
-    param([string]$Name)
-    return ($null -ne (Get-Command $Name -ErrorAction SilentlyContinue))
+function Write-GyReceipt([string]$Text) {
+    Write-Host $Text
+    [IO.File]::AppendAllText($Report, $Text + [Environment]::NewLine, $Utf8)
 }
 
-function Get-WebView2Version {
-    $clientId = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-    $keys = @(
-        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$clientId",
-        "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$clientId",
-        "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$clientId"
-    )
-    foreach ($k in $keys) {
-        if (Test-Path $k) {
-            $item = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
-            if ($null -ne $item -and $null -ne $item.pv -and [string]$item.pv -ne "0.0.0.0") {
-                return [string]$item.pv
+function Test-GyTool([string]$Name) {
+    return $null -ne (Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue)
+}
+
+function Test-GyRequirement([string]$Name, [bool]$Ready) {
+    if ($Ready) { Write-GyReceipt "[OK] $Name" }
+    else { $Missing.Add($Name); Write-GyReceipt "[MISSING] $Name" }
+}
+
+function Invoke-GyTool([string]$File, [string[]]$Arguments) {
+    $script:Step = "$([IO.Path]::GetFileName($File)) $($Arguments[0])"
+    & $File @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$File exited with $LASTEXITCODE" }
+}
+
+function Get-GyWebViewVersion {
+    # Evergreen Runtime can be registered per machine (including WOW64) or per user.
+    foreach ($base in @('HKLM:\SOFTWARE\WOW6432Node', 'HKLM:\SOFTWARE', 'HKCU:\SOFTWARE')) {
+        $clients = Join-Path $base 'Microsoft\EdgeUpdate\Clients'
+        foreach ($entry in (Get-ChildItem -LiteralPath $clients -ErrorAction SilentlyContinue)) {
+            if ($entry.GetValue('name') -like '*WebView2*') {
+                $version = [string]$entry.GetValue('pv')
+                if ($version -and $version -ne '0.0.0.0') { return $version }
             }
         }
     }
-    return $null
+    foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
+        if (-not $base) { continue }
+        $exe = Get-ChildItem -Path (Join-Path $base 'Microsoft\EdgeWebView\Application\*\msedgewebview2.exe') -File -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($exe) { return $exe.Directory.Name }
+    }
 }
 
-function Get-PythonCommand {
-    if (Test-CommandExists "py") {
-        return @("py", "-3")
-    }
-    if (Test-CommandExists "python") {
-        return @("python")
-    }
-    return $null
+function Test-GyInstallerTool([string]$Name, [string]$Exe, [string]$Cache) {
+    $cached = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "tauri\$Cache\$Exe") -File -ErrorAction SilentlyContinue
+    if ((Test-GyTool $Exe) -or $cached) { Write-GyReceipt "[OK] $Name (PATH or Tauri cache)" }
+    else { Write-GyReceipt "[INFO] $Name not detected. Tauri CLI may download it on the first installer build." }
 }
 
-function Invoke-Step {
-    param(
-        [string]$Name,
-        [string]$WorkDir,
-        [scriptblock]$Action
-    )
-    Write-Host ""
-    Write-Host "==> $Name"
-    Push-Location $WorkDir
-    try {
-        $global:LASTEXITCODE = 0
-        & $Action
-        if ($LASTEXITCODE -ne 0) {
-            throw "Command exited with code $LASTEXITCODE"
+function Test-GyDependencyTree([switch]$Shell) {
+    $options = @('tree', '--locked', '-e', 'normal', '--prefix', 'none')
+    if ($Shell) { $options += @('--depth', '1') }
+    $tree = @(Invoke-GyTool 'cargo' $options)
+    if (-not $tree.Count) { throw 'cargo tree returned no dependencies' }
+    if ($Shell) {
+        foreach ($plugin in @('tauri-plugin-dialog','tauri-plugin-notification','tauri-plugin-opener')) {
+            if (-not ($tree -match "^$plugin v2\.")) { throw "Missing desktop plugin $plugin v2" }
+            Write-GyReceipt "[OK] $plugin v2"
         }
-        Add-Report ("[PASS] {0}" -f $Name)
-        return $true
-    } catch {
-        Add-Report ("[FAIL] {0}: {1}" -f $Name, $_.Exception.Message)
-        $script:HadFailure = $true
-        return $false
-    } finally {
-        Pop-Location
+    } else {
+        if ($tree -match '^(tauri|wry|tao|webkit2gtk|gtk|electron)(-|\s)') { throw 'Unexpected GUI dependency in root' }
+        Write-GyReceipt '[PASS] ROOT_TREE_ZERO_GUI_OK'
     }
 }
 
-New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
-Add-Report ("GridYard-Next Windows Verification Report ({0})" -f (Get-Date -Format "o"))
-Add-Report ("RepoRoot: {0}" -f $RepoRoot)
-Add-Report ("OS: {0}" -f [System.Environment]::OSVersion.VersionString)
-Add-Report ("PSVersion: {0}" -f $PSVersionTable.PSVersion.ToString())
-Add-Report ""
-Add-Report "--- Environment Check ---"
-
-if (Test-CommandExists "git") {
-    $gitVer = (git --version) -join " "
-    $headSha = (git -C $RepoRoot rev-parse --short HEAD) -join ""
-    $branch = (git -C $RepoRoot branch --show-current) -join ""
-    Add-Report ("[OK] git: {0} (branch={1}, HEAD={2})" -f $gitVer, $branch, $headSha)
-} else {
-    Add-Report "[MISSING] git -> winget install Git.Git"
-    [void]$MissingHard.Add("git")
-}
-
-# Check MSVC C++ Build Tools (via vswhere or link.exe)
-$vsWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-$msvcFound = $false
-if (Test-CommandExists "cl") {
-    $msvcFound = $true
-    Add-Report "[OK] MSVC cl.exe found on PATH"
-} elseif (Test-Path $vsWhere) {
-    $vsPath = (& $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath) -join ""
-    if (-not [string]::IsNullOrWhiteSpace($vsPath)) {
-        $msvcFound = $true
-        Add-Report ("[OK] Visual Studio C++ Build Tools: {0}" -f $vsPath)
+[IO.Directory]::CreateDirectory($ReportDir) | Out-Null
+[IO.File]::WriteAllText($Report, '', $Utf8)
+Push-Location -LiteralPath $Root
+try {
+    $env:CARGO_NET_OFFLINE = 'false'
+    Write-GyReceipt "GridYard Windows $(Get-Date -Format o) / $([Environment]::OSVersion.VersionString) / PowerShell $($PSVersionTable.PSVersion)"
+    if ($env:OS -ne 'Windows_NT') { $ExitStatus = 2; throw 'Run on Windows x64' }
+    foreach ($tool in @('git','node','npm.cmd','rustup','cargo','rustc')) {
+        Test-GyRequirement $tool (Test-GyTool $tool)
     }
-}
-if (-not $msvcFound) {
-    Add-Report "[MISSING] MSVC C++ Build Tools -> winget install Microsoft.VisualStudio.2022.BuildTools --override '--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'"
-    [void]$MissingHard.Add("msvc-build-tools")
-}
-
-# Check Rust toolchain
-if ((Test-CommandExists "rustc") -and (Test-CommandExists "cargo")) {
-    $rustcVer = (rustc --version) -join " "
-    $cargoVer = (cargo --version) -join " "
-    Add-Report ("[OK] Rust: {0} / {1}" -f $rustcVer, $cargoVer)
-    if ($rustcVer -match "rustc\s+(\d+)\.(\d+)") {
-        $maj = [int]$Matches[1]
-        $min = [int]$Matches[2]
-        if (($maj -lt 1) -or (($maj -eq 1) -and ($min -lt 100))) {
-            Add-Report "[WARN] Rust < 1.100 detected (root workspace requires edition 2024 / rust-version 1.100); run: rustup update stable"
-            [void]$MissingTools.Add("rust-update")
+    if (Test-GyTool 'git') { Write-GyReceipt "Revision $(Invoke-GyTool 'git' @('rev-parse','--short','HEAD'))" }
+    $python = Find-GyPython
+    Test-GyRequirement 'Python 3.10+ (isolated mode)' ($null -ne $python)
+    if ($null -ne $python) {
+        $Py = $python.File
+        $PyFlags = $python.Flags
+        Write-GyReceipt "$(Invoke-GyTool $Py ($PyFlags + @('--version')))"
+    }
+    if (Test-GyTool 'node') {
+        $nodeVersion = Invoke-GyTool 'node' @('--version')
+        Test-GyRequirement "Node.js 22+ ($nodeVersion)" ([int]($nodeVersion.TrimStart('v').Split('.')[0]) -ge 22)
+    }
+    $msvc = Test-GyTool 'cl.exe'
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if ((-not $msvc) -and (Test-Path -LiteralPath $vswhere)) {
+        $vs = Invoke-GyTool $vswhere @('-latest','-products','*','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath')
+        $msvc = -not [string]::IsNullOrWhiteSpace($vs)
+    }
+    Test-GyRequirement 'VS Build Tools with C++ x64' $msvc
+    $webView = Get-GyWebViewVersion
+    Test-GyRequirement "WebView2 Runtime $webView (installer skips runtime)" ([bool]$webView)
+    Test-GyInstallerTool 'WiX' 'candle.exe' 'WixTools*'
+    Test-GyInstallerTool 'WiX' 'light.exe' 'WixTools*'
+    Test-GyInstallerTool 'NSIS' 'makensis.exe' 'NSIS*'
+    Write-GyReceipt "Optional cargo-tauri available: $(Test-GyTool 'cargo-tauri')"
+    Write-GyReceipt 'One instance per canonical data directory: Local\GridYard-Next.SingleInstance.<hash16>'
+    if (Test-GyTool 'rustc') {
+        $rust = Invoke-GyTool 'rustc' @('-vV')
+        Test-GyRequirement 'x86_64-pc-windows-msvc' ([bool]($rust -match '^host: x86_64-pc-windows-msvc$'))
+        Write-GyReceipt $rust[0]
+        Test-GyRequirement 'Rust >= 1.100' ($rust[0] -match '^rustc (\d+\.\d+\.\d+)' -and [version]$Matches[1] -ge [version]'1.100.0')
+    }
+    if ($InstallTools -and -not $CheckOnly -and $Missing.Count -eq 0) {
+        Invoke-GyTool 'rustup' @('component','add','clippy','rustfmt')
+        if (-not (Test-GyTool 'cargo-deny')) { Invoke-GyTool 'cargo' @('install','cargo-deny','--locked') }
+        if (-not (Test-GyTool 'tsc.cmd')) { Invoke-GyTool 'npm.cmd' @('install','-g','typescript@5') }
+        if (-not ((Test-GyTool 'license-checker.cmd') -or (Test-GyTool 'license-checker-rseidelsohn.cmd'))) {
+            Invoke-GyTool 'npm.cmd' @('install','-g','license-checker-rseidelsohn')
         }
     }
-    $clippyOk = $false
-    $rustfmtOk = $false
-    if (Test-CommandExists "rustup") {
-        $comps = (rustup component list --installed) -join "`n"
-        $clippyOk = $comps -match "clippy"
-        $rustfmtOk = $comps -match "rustfmt"
-    }
-    if ($clippyOk) { Add-Report "[OK] rustup component: clippy" } else { Add-Report "[MISSING] clippy -> rustup component add clippy"; [void]$MissingTools.Add("clippy") }
-    if ($rustfmtOk) { Add-Report "[OK] rustup component: rustfmt" } else { Add-Report "[MISSING] rustfmt -> rustup component add rustfmt"; [void]$MissingTools.Add("rustfmt") }
-} else {
-    Add-Report "[MISSING] rustc/cargo -> winget install Rustlang.Rustup"
-    [void]$MissingHard.Add("rust")
-}
-
-# Check Node.js / npm
-if ((Test-CommandExists "node") -and (Test-CommandExists "npm")) {
-    $nodeVer = (node --version) -join " "
-    Add-Report ("[OK] Node.js: {0}" -f $nodeVer)
-} else {
-    Add-Report "[MISSING] node/npm -> winget install OpenJS.NodeJS.LTS"
-    [void]$MissingHard.Add("node")
-}
-
-# Check Python 3
-$pyCmd = Get-PythonCommand
-if ($null -ne $pyCmd) {
-    $pyExe = $pyCmd[0]
-    $pyArgs = @()
-    if ($pyCmd.Count -gt 1) { $pyArgs = $pyCmd[1..($pyCmd.Count - 1)] }
-    $pyVer = (& $pyExe @pyArgs --version) -join " "
-    Add-Report ("[OK] Python: {0}" -f $pyVer)
-} else {
-    Add-Report "[MISSING] python3 -> winget install Python.Python.3.12"
-    [void]$MissingHard.Add("python3")
-}
-
-# Check WebView2 Runtime
-$wv2 = Get-WebView2Version
-if ($null -ne $wv2) {
-    Add-Report ("[OK] WebView2 Runtime: {0}" -f $wv2)
-} else {
-    Add-Report "[WARN] WebView2 Runtime not detected (required to run desktop app; webviewInstallMode is 'skip') -> winget install Microsoft.EdgeWebView2Runtime"
-}
-
-# Check CLI audit / build tools
-if (Test-CommandExists "cargo-deny") {
-    Add-Report "[OK] cargo-deny found"
-} else {
-    Add-Report "[MISSING] cargo-deny -> cargo install cargo-deny --locked"
-    [void]$MissingTools.Add("cargo-deny")
-}
-if ((Test-CommandExists "tsc") -or (Test-CommandExists "tsc.cmd") -or (Test-Path (Join-Path $RepoRoot "apps\web-ui\node_modules\.bin\tsc.cmd"))) {
-    Add-Report "[OK] tsc (TypeScript) found"
-} else {
-    Add-Report "[MISSING] tsc -> npm install -g typescript@5"
-    [void]$MissingTools.Add("typescript")
-}
-if ((Test-CommandExists "license-checker") -or (Test-CommandExists "license-checker-rseidelsohn")) {
-    Add-Report "[OK] license-checker(-rseidelsohn) found"
-} else {
-    Add-Report "[MISSING] license-checker-rseidelsohn -> npm install -g license-checker-rseidelsohn"
-    [void]$MissingTools.Add("license-checker-rseidelsohn")
-}
-if (Test-CommandExists "cargo-tauri") {
-    Add-Report "[OK] cargo-tauri found (NSIS/MSI installer build enabled)"
-} else {
-    Add-Report "[INFO] cargo-tauri not installed (optional; portable zip always works). Install with: cargo install tauri-cli --version '^2' --locked"
-}
-
-if ($InstallTools -and ($MissingHard.Count -eq 0)) {
-    Add-Report ""
-    Add-Report "--- Installing missing Rust/npm CLI tools ---"
-    if ($MissingTools -contains "rust-update") {
-        Invoke-Step "rustup update stable" $RepoRoot { rustup update stable } | Out-Null
-    }
-    if (($MissingTools -contains "clippy") -or ($MissingTools -contains "rustfmt")) {
-        Invoke-Step "rustup component add clippy rustfmt" $RepoRoot { rustup component add clippy rustfmt } | Out-Null
-    }
-    if ($MissingTools -contains "cargo-deny") {
-        Invoke-Step "cargo install cargo-deny --locked" $RepoRoot { cargo install cargo-deny --locked } | Out-Null
-    }
-    if (($MissingTools -contains "typescript") -or ($MissingTools -contains "license-checker-rseidelsohn")) {
-        Invoke-Step "npm install -g typescript@5 license-checker-rseidelsohn" $RepoRoot { npm install -g typescript@5 license-checker-rseidelsohn } | Out-Null
-    }
-}
-
-if ($CheckOnly) {
-    Add-Report ""
-    Add-Report "CheckOnly completed; no build or packaging steps executed."
-    [System.IO.File]::WriteAllLines($ReportPath, $Results, (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host ("Report saved to: {0}" -f $ReportPath)
-    if ($MissingHard.Count -gt 0) { exit 2 }
-    exit 0
-}
-
-if ($MissingHard.Count -gt 0) {
-    Add-Report ""
-    Add-Report ("[BLOCKED] Install missing core prerequisites first: {0}" -f ($MissingHard -join ", "))
-    [System.IO.File]::WriteAllLines($ReportPath, $Results, (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host ("Report saved to: {0}" -f $ReportPath)
-    exit 2
-}
-
-Add-Report ""
-Add-Report "--- Verification & Build ---"
-$WebUiDir = Join-Path $RepoRoot "apps\web-ui"
-$TauriDir = Join-Path $RepoRoot "apps\desktop-tauri\src-tauri"
-$CoreTarget = Join-Path $RepoRoot "target\p1"
-$TauriTarget = Join-Path $RepoRoot "target\p1-tauri"
-$pyExe = $pyCmd[0]
-$pyPrefix = @()
-if ($pyCmd.Count -gt 1) { $pyPrefix = $pyCmd[1..($pyCmd.Count - 1)] }
-
-# 1. Scripts & brand icon checks
-Invoke-Step "Verify brand icons (PNG/SVG/ICO/ICNS)" $RepoRoot {
-    & $pyExe @pyPrefix scripts\render_brand_icons.py --check
-} | Out-Null
-
-Invoke-Step "SBOM script self-test" $RepoRoot {
-    & $pyExe @pyPrefix scripts\generate_sbom.py --self-test
-} | Out-Null
-
-# 2. Frontend checks
-Invoke-Step "apps/web-ui npm ci + typecheck + build --check-portal" $WebUiDir {
-    npm ci
-    if ($LASTEXITCODE -ne 0) { throw "npm ci failed ($LASTEXITCODE)" }
-    node scripts\typecheck.mjs
-    if ($LASTEXITCODE -ne 0) { throw "typecheck failed ($LASTEXITCODE)" }
-    node scripts\build.mjs --check-portal
-    if ($LASTEXITCODE -ne 0) { throw "build --check-portal failed ($LASTEXITCODE)" }
-    if (-not $SkipTests) {
-        node --test tests\*.test.mjs ..\..\crates\gridyard-web-portal\tests\panel_fingerprint.test.mjs
-    }
-} | Out-Null
-
-# 3. Root core 7 crates (includes Windows fs-atomic, single_instance, plan.rs \\.\CON, host.rs ipconfig)
-Invoke-Step "Root workspace fmt + clippy + test + cargo-deny" $RepoRoot {
-    $prev = $env:CARGO_TARGET_DIR
-    try {
-        $env:CARGO_TARGET_DIR = $CoreTarget
-        cargo fmt --all -- --check
-        if ($LASTEXITCODE -ne 0) { throw "cargo fmt failed" }
-        cargo clippy --workspace --all-targets -- -D warnings
-        if ($LASTEXITCODE -ne 0) { throw "workspace clippy failed" }
-        cargo clippy -p gridyard-fs-atomic --features audit-guard --all-targets -- -D warnings
-        if ($LASTEXITCODE -ne 0) { throw "fs-atomic audit-guard clippy failed" }
-        cargo clippy -p gridyard-net --features audit-guard --all-targets -- -D warnings
-        if ($LASTEXITCODE -ne 0) { throw "net audit-guard clippy failed" }
-        cargo clippy -p gridyard-web-portal --features test-util --all-targets -- -D warnings
-        if ($LASTEXITCODE -ne 0) { throw "web-portal test-util clippy failed" }
-        if (-not $SkipTests) {
-            cargo test --workspace
-            if ($LASTEXITCODE -ne 0) { throw "workspace tests failed" }
+    if (Test-GyTool 'rustup') {
+        $installed = Invoke-GyTool 'rustup' @('component','list','--installed')
+        foreach ($component in @('clippy','rustfmt')) {
+            Test-GyRequirement $component ([bool]($installed -match "^$component-"))
         }
-        cargo deny --locked check licenses
-    } finally {
-        Restore-EnvVar -Name "CARGO_TARGET_DIR" -Value $prev
     }
-} | Out-Null
-
-# 4. Desktop Tauri shell
-Invoke-Step "Desktop Tauri shell fmt + clippy + test + cargo-deny" $TauriDir {
-    $prev = $env:CARGO_TARGET_DIR
-    try {
-        $env:CARGO_TARGET_DIR = $TauriTarget
-        cargo fmt -- --check
-        if ($LASTEXITCODE -ne 0) { throw "desktop fmt failed" }
-        cargo clippy --all-targets -- -D warnings
-        if ($LASTEXITCODE -ne 0) { throw "desktop clippy failed" }
-        if (-not $SkipTests) {
-            cargo test
-            if ($LASTEXITCODE -ne 0) { throw "desktop tests failed" }
+    Test-GyRequirement 'cargo-deny' (Test-GyTool 'cargo-deny')
+    Test-GyRequirement 'TypeScript' (Test-GyTool 'tsc.cmd')
+    Test-GyRequirement 'license-checker' ((Test-GyTool 'license-checker.cmd') -or (Test-GyTool 'license-checker-rseidelsohn.cmd'))
+    if ($Missing.Count) {
+        $ExitStatus = 2
+        throw "Missing prerequisites. See WINDOWS-START-HERE.md ($($Missing -join ', '))"
+    }
+    if ($CheckOnly) {
+        Write-GyReceipt '[PASS] Prerequisites only. No install, tests or package.'
+    } else {
+        if ($SkipTests) { Write-GyReceipt '[SKIP] Frontend and Rust test suites' }
+        Invoke-GyTool $Py ($PyFlags + @('scripts\render_brand_icons.py','--check'))
+        Invoke-GyTool $Py ($PyFlags + @('scripts\render_brand_icons.py','--self-test'))
+        Invoke-GyTool $Py ($PyFlags + @('scripts\generate_sbom.py','--self-test'))
+        Push-Location -LiteralPath (Join-Path $Root 'apps\web-ui')
+        try {
+            Invoke-GyTool 'npm.cmd' @('ci')
+            if ($Root -match '[\s&()]') { Invoke-GyTool 'tsc.cmd' @('-p','tsconfig.json') }
+            else { Invoke-GyTool 'node' @('scripts/typecheck.mjs') }
+            Invoke-GyTool 'node' @('scripts/build.mjs','--check-portal')
+            if (-not $SkipTests) {
+                $testFiles = @(Get-ChildItem -LiteralPath tests -File -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName })
+                if (-not $testFiles.Count) { throw 'No frontend tests found' }
+                Invoke-GyTool 'node' (@('--test') + $testFiles + '..\..\crates\gridyard-web-portal\tests\panel_fingerprint.test.mjs')
+            }
+        } finally { Pop-Location }
+        Write-GyReceipt '[PASS] Frontend and embedded portal parity'
+        $env:CARGO_TARGET_DIR = Join-Path $Root 'target\p1'
+        Test-GyDependencyTree
+        Invoke-GyTool 'cargo' @('fmt','--all','--','--check')
+        Invoke-GyTool 'cargo' @('clippy','--locked','--workspace','--all-targets','--','-D','warnings')
+        foreach ($package in @('gridyard-fs-atomic','gridyard-net','gridyard-web-portal')) {
+            $feature = if ($package -eq 'gridyard-web-portal') { 'test-util' } else { 'audit-guard' }
+            Invoke-GyTool 'cargo' @('clippy','--locked','-p',$package,'--features',$feature,'--all-targets','--','-D','warnings')
         }
-        cargo deny --locked check licenses
-    } finally {
-        Restore-EnvVar -Name "CARGO_TARGET_DIR" -Value $prev
+        if (-not $SkipTests) { Invoke-GyTool 'cargo' @('test','--locked','--workspace') }
+        Invoke-GyTool 'cargo' @('deny','--locked','check','licenses')
+        Write-GyReceipt '[PASS] Root workspace'
+        Push-Location -LiteralPath $Desktop
+        try {
+            $env:CARGO_TARGET_DIR = Join-Path $Root 'target\p1-tauri'
+            Test-GyDependencyTree -Shell
+            Invoke-GyTool 'cargo' @('fmt','--','--check')
+            Invoke-GyTool 'cargo' @('clippy','--locked','--all-targets','--','-D','warnings')
+            if (-not $SkipTests) { Invoke-GyTool 'cargo' @('test','--locked') }
+            Invoke-GyTool 'cargo' @('deny','--locked','check','licenses')
+        } finally { Pop-Location }
+        Write-GyReceipt '[PASS] Desktop shell'
+        $env:CARGO_TARGET_DIR = $PreviousTarget
+        if ($SkipPackage) {
+            Write-GyReceipt '[SKIP] Package'
+            Invoke-GyTool $Py ($PyFlags + @('scripts\generate_sbom.py','--online','--output','target\windows-verify-sbom.json','--check-licenses'))
+        } else {
+            $Step = 'package_windows.ps1'
+            & (Join-Path $PSScriptRoot 'package_windows.ps1') -SkipTests -SkipInstaller:$SkipInstaller
+            Write-GyReceipt '[PASS] Package (see SHA256SUMS.txt for actual artifacts)'
+        }
+        Write-GyReceipt 'Manual checks remain: WebView2 / notifications / Explorer / P0-B2 / P0-M2 / P0-A.'
     }
-} | Out-Null
-
-# 5. Windows packaging
-if ($SkipPackage) {
-    Add-Report "[SKIP] scripts/package_windows.ps1 (skipped by -SkipPackage)"
-} elseif ($HadFailure) {
-    Add-Report "[SKIP] scripts/package_windows.ps1 (skipped due to earlier test/check failures)"
-} else {
-    $pkgArgs = @()
-    if ($SkipTests) { $pkgArgs += "-SkipTests" }
-    if ($SkipInstaller) { $pkgArgs += "-SkipInstaller" }
-    Invoke-Step "Package Windows artifacts (scripts/package_windows.ps1)" $RepoRoot {
-        & (Join-Path $ScriptDir "package_windows.ps1") @pkgArgs
-    } | Out-Null
+    $ExitStatus = 0
+} catch {
+    $failure = if ($ExitStatus -eq 2) { 'BLOCKED' } else { 'FAIL' }
+    Write-GyReceipt "[$failure] $Step (status $ExitStatus)"
+    Write-Warning $_.Exception.Message
+} finally {
+    Pop-Location
+    $env:CARGO_TARGET_DIR = $PreviousTarget
+    $env:CARGO_NET_OFFLINE = $PreviousOffline
+    Write-Host "Report: $Report"
 }
-
-Add-Report ""
-Add-Report "--- Next Steps (P0-B2 & P0-M2 Field Verification) ---"
-Add-Report "1. Check outputs in: target\dist\windows\"
-Add-Report "2. Run P0-M2 (Windows fs_atomic) per docs/phase0/workspace/prototypes/m2-fs-atomic/README.md -> save windows.json"
-Add-Report "3. Run P0-B2 manual GUI checklist using docs/phase0/field-kit/b2-windows-manual.template.json"
-Add-Report "4. Attach target\dist\windows\windows-verify-report.txt when reporting results back"
-
-[System.IO.File]::WriteAllLines($ReportPath, $Results, (New-Object System.Text.UTF8Encoding($false)))
-Write-Host ""
-Write-Host ("==> Full report written to: {0}" -f $ReportPath)
-if ($HadFailure) {
-    exit 1
-}
-exit 0
+exit $ExitStatus

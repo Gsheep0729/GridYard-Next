@@ -2,6 +2,8 @@
 
 > **当前阶段门禁（`DEC-017` 分级解锁，2026-12-19 修订）**：本仓处于 **`Phase 0 → Phase 1-α` 过渡门**——补齐 `clippy`/`rustfmt`/`rusqlite`/`libsqlite3-sys` 并冻结 `docs/specs/` 后，即可启动 **`Phase 1-α`**（纯 Rust 核心 crate 与 Linux Web 门户）；`Phase 1-β`（桌面壳 Linux+Win 与 React 前端）须 `P0-B2` 通过并补齐 npm 离线缓存；`GA` 须闭环其余外部实机/校园实网门禁；`macOS` 与 `T3` 归 `1.x`，`T1`/`quinn`/`mdns-sd`/`keyring`/`spake2` 归 `Phase 2`。
 
+> **UI / 交互强制阅读钩子（D5-2，2026-12-25 启用）**：修改任何用户可见界面、文案或交互流程前，必须先读 [docs/design/PRODUCT.md](docs/design/PRODUCT.md)、[docs/design/DESIGN.md](docs/design/DESIGN.md) 与唯一主审查清单 [docs/design/DESLOP_REVIEW.md](docs/design/DESLOP_REVIEW.md)；与更高层规范冲突时按 `AGENTS.md → DECISION-REGISTER → ADR-001 → docs/specs/ → PRODUCT.md → DESIGN.md` 效力顺序裁决，且 UI 任务期间禁止叠加与本 Token 体系冲突的全局设计类 Skill。
+
 ## 每次新会话启动顺序（Startup Protocol）
 
 1. **先读状态仪表盘**：读取 [docs/STATUS.md](docs/STATUS.md)，确认当前阶段、最新实测进度、各门禁状态、单写入者占用情况、本轮有效授权边界及**当前活跃任务卡指针**（`docs/tasks/active/T-NNN-*.md`）。
@@ -25,6 +27,8 @@
 - **红队 B1–B6 与 R1–R3/C1 问题闭环对照与遗留条件** → 读 [docs/reviews/B1-B6-closure-matrix.md](docs/reviews/B1-B6-closure-matrix.md)
 - **独立黑盒验收边界与 10 项破坏性故障注入用例** → 读 [tests/e2e-oracle/README.md](tests/e2e-oracle/README.md)
 - **Batch 2 协议细节与 Phase 1 开发卡（Phase 0 通过后解锁）** → 读 [docs/specs/README.md](docs/specs/README.md)
+- **产品心智、5 入口 IA、找人漏斗与失败优先契约** → 读 [docs/design/PRODUCT.md](docs/design/PRODUCT.md)
+- **视觉防线、G1–G14 门禁、Anti-Patterns 与唯一审查主清单** → 读 [docs/design/DESIGN.md](docs/design/DESIGN.md) 与 [docs/design/DESLOP_REVIEW.md](docs/design/DESLOP_REVIEW.md)
 - **原创双许可、第三方依赖与 SBOM 合规门禁** → 读 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
 ---

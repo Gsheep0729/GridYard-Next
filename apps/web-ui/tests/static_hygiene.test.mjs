@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webUiRoot = resolve(here, "..");
@@ -74,7 +74,7 @@ describe("apps/web-ui static hygiene & design red lines", () => {
         const stripped = file.endsWith(".ts") || file.endsWith(".tsx")
           ? text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")
           : text;
-        const isBundledJs = file.includes("/dist/") && file.endsWith(".js");
+        const isBundledJs = file.replaceAll("\\", "/").includes("/dist/") && file.endsWith(".js");
         const bad = findExternalUrls(stripped, isBundledJs);
         assert.deepEqual(bad, [], `external URL(s) found in ${file}: ${bad.join(", ")}`);
       }
@@ -170,25 +170,104 @@ describe("apps/web-ui static hygiene & design red lines", () => {
     assert.match(desktopCss, /:root\[data-reduced-motion="true"\]\s+\.gy-btn:active:not\(:disabled\)/);
   });
 
-  it("uses the official mono brand path and dark inline favicon without currentColor or external links", () => {
+  it("G6: enforces single icon data source (icons_data.ts), identical icon sets, official brand paths, and dark inline favicon", async () => {
     const mono = readFileSync(resolve(webUiRoot, "../../docs/design/brand/gridyard-mono.svg"), "utf8");
+    const iconsDataPath = resolve(webUiRoot, "shared/icons_data.ts");
+    assert.ok(existsSync(iconsDataPath), "missing shared/icons_data.ts");
+    const iconsDataSrc = readFileSync(iconsDataPath, "utf8");
     const sharedIcons = readFileSync(resolve(webUiRoot, "shared/icons.ts"), "utf8");
     const desktopIcons = readFileSync(resolve(webUiRoot, "desktop/icons.tsx"), "utf8");
     const portalIcons = readFileSync(resolve(webUiRoot, "portal/icons.ts"), "utf8");
     const desktopHtml = readFileSync(resolve(webUiRoot, "desktop/index.html"), "utf8");
     const portalHtml = readFileSync(resolve(webUiRoot, "portal/index.html"), "utf8");
+
+    // Pure data module: zero DOM or React dependencies.
+    assert.equal(/\bdocument\./.test(iconsDataSrc), false, "icons_data.ts must not access DOM");
+    assert.equal(/from\s+["']react["']/.test(iconsDataSrc), false, "icons_data.ts must not import React");
     assert.match(mono, /viewBox="0 0 256 256"/);
-    assert.match(sharedIcons, /viewBox.*0 0 256 256/);
-    assert.match(sharedIcons, /currentColor/);
-    assert.match(desktopIcons, /viewBox.*0 0 256 256/);
+    assert.match(iconsDataSrc, /0 0 256 256/);
+    assert.match(iconsDataSrc, /0 0 24 24/);
+    assert.match(iconsDataSrc, /DEFAULT_ICON_STROKE_WIDTH\s*=\s*1\.6/);
+    assert.match(iconsDataSrc, /currentColor/);
+    assert.match(sharedIcons, /from "\.\/icons_data\.js"/);
+    assert.match(desktopIcons, /from "\.\.\/shared\/icons_data\.js"/);
     assert.match(portalIcons, /createIcon/);
-    const monoPaths = [...mono.matchAll(/<path d="([^"]+)"/g)].map((match) => match[1]);
-    assert.equal(monoPaths.length, 2);
-    for (const path of monoPaths) {
-      assert.ok(path !== undefined);
-      assert.equal(sharedIcons.includes(`d: "${path}"`), true);
-      assert.equal(desktopIcons.includes(`d="${path}"`), true);
+
+    // No inline SVG path literals outside shared/icons_data.ts and favicon data-URI lines.
+    const allUiFiles = [
+      ...walk(resolve(webUiRoot, "shared"), (p) => /\.tsx?$/.test(p)),
+      ...walk(resolve(webUiRoot, "desktop"), (p) => /\.(tsx?|html)$/.test(p)),
+      ...walk(resolve(webUiRoot, "portal"), (p) => /\.(tsx?|html)$/.test(p)),
+    ];
+    for (const file of allUiFiles) {
+      if (file === iconsDataPath) continue;
+      const content = readFileSync(file, "utf8");
+      const lines = content.split("\n");
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i] ?? "";
+        if (file.endsWith(".html") && line.includes('rel="icon"') && line.includes("data:image/svg+xml,")) {
+          continue;
+        }
+        assert.equal(
+          /\bd\s*=\s*["']|\bd\s*:\s*["']/.test(line),
+          false,
+          `inline SVG path literal forbidden outside icons_data.ts: ${file}:${i + 1}`,
+        );
+      }
     }
+
+    // Verify icon name sets match across shared and desktop, and regular icons use default 24x24 / 1.6.
+    const { build } = await import("esbuild");
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const tmp = mkdtempSync(resolve(tmpdir(), "gy-icons-check-"));
+    try {
+      const dataOut = resolve(tmp, "icons_data.mjs");
+      const deskOut = resolve(tmp, "desktop_icons.mjs");
+      await build({
+        entryPoints: [iconsDataPath],
+        bundle: true,
+        format: "esm",
+        platform: "node",
+        target: ["node22"],
+        outfile: dataOut,
+        logLevel: "silent",
+      });
+      await build({
+        entryPoints: [resolve(webUiRoot, "desktop/icons.tsx")],
+        bundle: true,
+        format: "esm",
+        platform: "node",
+        target: ["node22"],
+        jsx: "automatic",
+        outfile: deskOut,
+        logLevel: "silent",
+      });
+      const dataMod = await import(pathToFileURL(dataOut).href);
+      const deskMod = await import(pathToFileURL(deskOut).href);
+      assert.deepEqual([...deskMod.DESKTOP_ICON_NAMES], [...dataMod.ICON_NAMES]);
+      assert.equal(dataMod.DEFAULT_ICON_VIEWBOX, "0 0 24 24");
+      assert.equal(dataMod.BRAND_ICON_VIEWBOX, "0 0 256 256");
+      assert.equal(dataMod.DEFAULT_ICON_STROKE_WIDTH, 1.6);
+      assert.equal(Object.keys(dataMod.ICONS_DATA).length, dataMod.ICON_NAMES.length);
+      for (const name of dataMod.ICON_NAMES) {
+        const def = dataMod.ICONS_DATA[name];
+        if (name === "brand") {
+          assert.equal(def.viewBox, "0 0 256 256");
+          assert.equal(def.strokeWidth, 0);
+        } else {
+          assert.equal(def.viewBox ?? dataMod.DEFAULT_ICON_VIEWBOX, "0 0 24 24", `${name} viewBox`);
+          assert.equal(def.strokeWidth ?? dataMod.DEFAULT_ICON_STROKE_WIDTH, 1.6, `${name} strokeWidth`);
+        }
+      }
+      const monoPaths = [...mono.matchAll(/<path d="([^"]+)"/g)].map((match) => match[1]);
+      assert.equal(monoPaths.length, 2);
+      const brandPaths = (dataMod.ICONS_DATA.brand.paths ?? []).map((p) => p.d);
+      assert.deepEqual(brandPaths, monoPaths);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+
     for (const [label, html] of [["desktop", desktopHtml], ["portal", portalHtml]]) {
       const iconMatch = html.match(/rel="icon"[^>]+href="(data:image\/svg\+xml,[^"]+)"/);
       assert.ok(iconMatch !== null && iconMatch[1] !== undefined, `${label} missing inline SVG favicon`);
@@ -196,5 +275,25 @@ describe("apps/web-ui static hygiene & design red lines", () => {
       assert.equal(iconMatch[1].includes("%23FAFAFA"), true, `${label} favicon must use dark-variant white mark`);
       assert.equal(iconMatch[1].includes("%2318181B"), true, `${label} favicon must use dark squircle background`);
     }
+  });
+
+  it("G14: preserves required portal declarations and matches embedded crate assets byte-for-byte", () => {
+    const portalDistDir = resolve(webUiRoot, "dist/portal");
+    const portalCrateDir = resolve(webUiRoot, "../../crates/gridyard-web-portal/src");
+    const distHtmlBuf = readFileSync(resolve(portalDistDir, "index.html"));
+    const distJsBuf = readFileSync(resolve(portalDistDir, "panel.js"));
+    const distHtml = distHtmlBuf.toString("utf8");
+    const distJs = distJsBuf.toString("utf8");
+
+    assert.equal(distHtml.includes("本地桌面端即本次 Web 互传终点"), true);
+    assert.equal(distHtml.includes("警告：当前为明文 HTTP 兼容模式（未加密）"), true);
+    assert.equal(distHtml.includes("以明文在局域网内传输，无加密"), true);
+    assert.equal(distHtml.includes("错 5 次锁定 60 秒"), true);
+    assert.equal(distHtml.includes("已锁定 60 秒"), true);
+    assert.equal(distHtml.includes("安全"), false);
+    assert.equal(distJs.includes("安全"), false);
+
+    assert.equal(Buffer.compare(distHtmlBuf, readFileSync(resolve(portalCrateDir, "index.html"))), 0);
+    assert.equal(Buffer.compare(distJsBuf, readFileSync(resolve(portalCrateDir, "panel.js"))), 0);
   });
 });

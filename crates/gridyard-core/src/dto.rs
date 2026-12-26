@@ -14,15 +14,60 @@
 //! 共享夹具：`tests/fixtures/core_dtos.v1.json`（每个命令与事件至少一条样本 + 负向样本），由集成测试
 //! 做双向断言（夹具 → `Rust` → 与夹具结构相等），供 `Phase 1-β` 的 `zod` 契约做同一夹具的对向校验。
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 #[cfg(windows)]
 use std::path::Prefix;
 use std::path::{Component, Path};
 
 use gridyard_proto::error_code::ErrorCode;
+use gridyard_storage::{
+    MAX_PEER_TIMELINE_LIMIT, MAX_RECEIVED_FILES_LIMIT, MAX_RECEIVED_FILES_QUERY_BYTES,
+    MAX_RECENT_CONVERSATIONS_LIMIT, MAX_REMOVE_RECEIVED_RECORDS, PreferenceKey, PreferenceValue,
+    ReceivedFileCategory, ReceivedFileSort, ReceivedFileSource, TimelineKind, check_lower_uuid,
+    parse_item_id,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::Value as JsonValue;
 
 use crate::error::CoreError;
+
+/// `known_peers_snapshot` 返回的硬上限（`DEC-025`）。
+pub const MAX_KNOWN_PEERS: usize = 500;
+/// `set_peer_alias` 允许的最大 UTF-8 字节数（`DEC-025`）。
+pub const MAX_PEER_ALIAS_BYTES: usize = 64;
+
+/// 已配对设备摘要（`visual_state` 唯一取自 `trust_pins.json`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DtoKnownPeer {
+    /// 对端标识（64 位小写 hex）。
+    pub peer_id: String,
+    /// 对端自称展示名。
+    pub display_name: String,
+    /// 本地用户备注（`≤ 64 B` UTF-8）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    /// 权威信任视觉态：`Trusted` | `Revoked` | `MismatchLocked`。
+    pub visual_state: String,
+    /// 最近地址列表（最多 4 个私网/链路本地/ULA/回环 IP 字面量）。
+    pub last_addrs: Vec<String>,
+    /// 最近端口（`1..=65535`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tcp_port: Option<u16>,
+    /// 最近可见时刻（Unix 纪元毫秒，十进制字符串）。
+    #[serde(
+        with = "gridyard_proto::json_scalar::u64_decimal_opt",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_seen_ms: Option<u64>,
+    /// 最近可达路径层。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tier: Option<String>,
+    /// 在线状态：`online` | `recently_seen` | `unknown`。
+    pub presence: String,
+}
 
 /// 建连目标（`IP` 字面量 + 端口；前端不得提交主机名）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +100,14 @@ pub struct DtoFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WebPortalAction {
+    /// 按需启动门户（`DEC-026` B7；可选指定端口）。
+    Start {
+        /// 目标端口（`1024..=65535`，缺省沿用开发覆盖或持久化 `web_portal_port`）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<u16>,
+    },
+    /// 按需停止门户并立即撤销会话、`≤500 ms` 清理 `.part`（`DEC-026` B7）。
+    Stop,
     /// 一键吊销全部 Web 会话。
     RevokeSessions,
     /// 一键换 `PIN`。
@@ -78,6 +131,230 @@ pub enum WebPortalAction {
         /// `<host>.local`。
         host_local_name: Option<String>,
     },
+}
+
+/// B9 本机私有中继邀请角色枚举（`DEC-026`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RelayInviteRoleDto {
+    /// 发送端角色。
+    Sender,
+    /// 接收端角色。
+    Receiver,
+}
+
+/// B4 传输会话时间线条目内文件子项（脱敏，无绝对路径）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DtoTimelineFileItem {
+    /// 会话内文件索引（JSON 整数）。
+    pub file_index: u32,
+    /// 相对路径。
+    pub rel_path: String,
+    /// 避让后的最终文件名。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_name: Option<String>,
+    /// 字节数（十进制字符串）。
+    #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+    pub size_bytes: u64,
+    /// 条目状态（`saved` | `failed` | `incomplete`）。
+    pub item_state: String,
+}
+
+/// B4 统一时间线封闭枚举条目（`DEC-025`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DtoTimelineItem {
+    /// 聊天消息条目。
+    Chat {
+        /// 消息 UUID。
+        msg_id: String,
+        /// `send` | `recv`。
+        direction: String,
+        /// 正文。
+        body: String,
+        /// `sent` | `delivered`（绝无 `read`）。
+        delivery_state: String,
+        /// 路径层。
+        path_tier: String,
+        /// 时间戳（Unix 毫秒，十进制字符串）。
+        #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+        timestamp_ms: u64,
+    },
+    /// 传输会话条目。
+    Transfer {
+        /// 会话 ID（32-hex）。
+        session_id: String,
+        /// `send` | `recv` | `web_recv`。
+        direction: String,
+        /// 四硬终态之一。
+        terminal_state: String,
+        /// 路径层。
+        transport_tier: String,
+        /// 总文件数（十进制字符串）。
+        #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+        total_files: u64,
+        /// 已保存文件数（十进制字符串）。
+        #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+        saved_files: u64,
+        /// 失败文件数（十进制字符串）。
+        #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+        failed_files: u64,
+        /// 创建时刻（十进制字符串）。
+        #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+        created_at_ms: u64,
+        /// 结束时刻（十进制字符串）。
+        #[serde(
+            with = "gridyard_proto::json_scalar::u64_decimal_opt",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        finished_at_ms: Option<u64>,
+        /// 现存子条目。
+        items: Vec<DtoTimelineFileItem>,
+    },
+}
+
+/// B4 最近会话摘要 DTO（`DEC-025`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DtoRecentConversation {
+    /// 对端 64-hex ID。
+    pub peer_id: String,
+    /// 最近活动时刻（十进制字符串）。
+    #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+    pub last_activity_ms: u64,
+    /// `chat` | `transfer`。
+    pub last_kind: String,
+    /// 脱敏预览摘要（无路径、无分隔符）。
+    pub last_preview: String,
+    /// 本端未查看入站聊天条数（十进制字符串）。
+    #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+    pub unread_count: u64,
+}
+
+/// B18 已收文件脱敏 DTO（绝不含绝对路径）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DtoReceivedFile {
+    /// 稳定定位键：`<session_id>:<file_index>`。
+    pub item_id: String,
+    /// 32-hex 会话 ID。
+    pub session_id: String,
+    /// 文件索引（JSON 整数）。
+    pub file_index: u32,
+    /// 展示文件名。
+    pub file_name: String,
+    /// 接收目录内相对路径。
+    pub rel_path: String,
+    /// `p2p` | `web_portal`。
+    pub source_kind: String,
+    /// 对端 64-hex ID（`web_portal` 为 `null`）。
+    pub peer_id: Option<String>,
+    /// 展示来源名（`web_portal` 恒 `"手机网页上传"`）。
+    pub source_label: String,
+    /// 具体分类（非 `all`）。
+    pub category: String,
+    /// 文件大小（十进制字符串）。
+    #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+    pub size_bytes: u64,
+    /// 保存时刻（十进制字符串）。
+    #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
+    pub saved_at_ms: u64,
+    /// 接收目录边界内只读磁盘存在性结论。
+    pub exists_on_disk: bool,
+}
+
+/// 带批次的命令仍使用原有 broadcast_files 标签，禁止额外的线标签。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum BroadcastTag {
+    #[serde(rename = "broadcast_files")]
+    Files,
+}
+
+/// DEC-028b 的增量请求，保留旧版 Rust BroadcastFiles 字段构造方式。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BroadcastBatch {
+    #[serde(rename = "type")]
+    tag: BroadcastTag,
+    /// 同批次重试时复用的本地 ID。
+    pub batch_id: String,
+    /// 首次选择或重试的目标。
+    pub targets: Vec<DtoTarget>,
+    /// 同一批次保持不变的原始路径。
+    pub sources: Vec<String>,
+}
+
+/// 单个目标的启动结果，不代表对端已保存。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BroadcastStartResult {
+    /// 接收方标识。
+    pub peer_id: String,
+    /// Net 已确认分配传输会话。
+    pub started: bool,
+    /// 已启动目标的真实传输 ID。
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub session_id: Option<String>,
+    /// 仅在未启动时返回规范错误码。
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub code: Option<ErrorCode>,
+}
+
+fn is_nonzero_hex32(value: &str) -> bool {
+    gridyard_proto::json_scalar::SessionId::from_hex(value).is_some_and(|id| !id.is_zero())
+}
+
+fn read_batch_id<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    let value = String::deserialize(de)?;
+    if !is_nonzero_hex32(&value) {
+        return Err(serde::de::Error::custom("invalid batch id"));
+    }
+    Ok(value)
+}
+
+fn read_broadcast_results<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Vec<BroadcastStartResult>, D::Error> {
+    let results = Vec::<BroadcastStartResult>::deserialize(de)?;
+    let mut seen = std::collections::HashSet::new();
+    if !(1..=crate::fanout::FANOUT_MAX_SELECTED).contains(&results.len())
+        || results.iter().any(|row| {
+            validate_peer_id(&row.peer_id).is_err()
+                || !seen.insert(&row.peer_id)
+                || !match (&row.session_id, &row.code) {
+                    (Some(id), None) => row.started && is_nonzero_hex32(id),
+                    (None, Some(code)) => !row.started && code.is_canonical(),
+                    _ => false,
+                }
+        })
+    {
+        return Err(serde::de::Error::custom("invalid broadcast results"));
+    }
+    Ok(results)
+}
+
+fn read_policy_peer<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    let peer = String::deserialize(de)?;
+    validate_peer_id(&peer).map_err(serde::de::Error::custom)?;
+    Ok(peer)
+}
+
+fn read_policy_generation<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u64, D::Error> {
+    let generation = read_connection_generation(de)?;
+    if generation == 0 {
+        return Err(serde::de::Error::custom("zero connection generation"));
+    }
+    Ok(generation)
+}
+
+fn read_connection_generation<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u64, D::Error> {
+    let raw = String::deserialize(de)?;
+    raw.parse::<u64>()
+        .ok()
+        .filter(|n| n.to_string() == raw)
+        .ok_or_else(|| serde::de::Error::custom("invalid connection generation"))
 }
 
 /// 前端提交的用户意图。
@@ -149,7 +426,7 @@ pub enum CoreCommand {
         /// 会话标识。
         session_id: String,
     },
-    /// 直连路径发送聊天（中继路径后端回 `ChatRelayForbidden`）。
+    /// 发送聊天（中继连接尚未双向同意时后端回 `ChatRelayForbidden`）。
     SendChat {
         /// 对端。
         target: DtoTarget,
@@ -208,8 +485,111 @@ pub enum CoreCommand {
     },
     /// 导出只读零秘密业务备份摘要（经 `gridyard-storage::HistoryHandle` 读取持久化计数）。
     ExportBackupSummary,
+    /// 触发一次有界 UDP 双脉冲重扫（`2` 脉冲、`200 ms` 间隔）。
+    RescanPeers,
+    /// 只输私网/回环 IP 字面量发起单播询问（严禁公网与 DNS）。
+    InquirePeer {
+        /// 私网/回环 IPv4 或 IPv6 字面量。
+        address: String,
+    },
+    /// 查询已知（已配对/已钉扎）设备快照（上限 `500` 条）。
+    ListKnownPeers,
+    /// 设置或清除已配对设备的本地备注（`≤ 64 B` UTF-8，无控制字符）。
+    SetPeerAlias {
+        /// 对端标识（64 位小写 hex）。
+        peer_id: String,
+        /// 备注文本（`None` 或空串清除为 `NULL`）。
+        alias: Option<String>,
+    },
+    /// B14：对近 30 天活跃前 20 台已配对设备执行单脉冲存在性探测（多余字段由 serde 拒收）。
+    RefreshPresence {},
+    /// B4：按复合游标分页读取单个对端的统一时间线。
+    LoadPeerTimeline {
+        /// 对端 64-hex ID。
+        peer_id: String,
+        /// 游标时间戳（十进制字符串）。
+        #[serde(
+            with = "gridyard_proto::json_scalar::u64_decimal_opt",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        before_ms: Option<u64>,
+        /// 游标种类：`chat` | `transfer`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_kind: Option<String>,
+        /// 游标 ID（32-hex 或小写 UUID）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_id: Option<String>,
+        /// 页大小（`1..=100`）。
+        limit: u32,
+    },
+    /// B4：读取最近有持久化互动的会话列表。
+    ListRecentConversations {
+        /// 页大小（`1..=50`）。
+        limit: u32,
+    },
+    /// B4：将本端某对端会话的未读内存水位推进至当前时刻（无回执事件、不发对端已读）。
+    MarkConversationRead {
+        /// 对端 64-hex ID。
+        peer_id: String,
+    },
+    /// B11：读取全部 14 个封闭偏好键快照。
+    GetPreferences,
+    /// B11：严格校验并写入单一偏好键（非法键/值显式拒为 `ProtocolViolation`）。
+    SetPreference {
+        /// 封闭 14 键之一。
+        key: String,
+        /// 严格类型 JSON 值。
+        value: JsonValue,
+    },
+    /// B18：查询已完整保存的接收文件分页。
+    ListReceivedFiles {
+        /// 可选检索词。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        /// 7 值封闭分类。
+        category: String,
+        /// 3 值封闭来源。
+        source: String,
+        /// `source == "peer"` 时必填。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peer_id: Option<String>,
+        /// 3 值封闭排序。
+        sort: String,
+        /// 游标排序键。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_sort_key: Option<String>,
+        /// 游标项 ID。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_item_id: Option<String>,
+        /// 页大小（`1..=100`）。
+        limit: u32,
+    },
+    /// B18：移除指定已收文件索引行（单批 `≤ 100`，零磁盘删除）。
+    RemoveReceivedRecords {
+        /// 项 ID 列表（`<32hex>:<u32>`）。
+        item_ids: Vec<String>,
+    },
+    /// B18：清除确定磁盘缺失的已收文件索引行（零磁盘删除）。
+    ClearMissingReceivedRecords,
     /// 四阶段有序停机。
     Shutdown,
+    /// 仅允许本次受信的中继连接聊天。
+    SetRelayChatPolicy {
+        /// 当前设备。
+        peer_id: String,
+        /// 连接代次，非文件传输 ID。
+        #[serde(
+            serialize_with = "gridyard_proto::json_scalar::u64_decimal::serialize",
+            deserialize_with = "read_connection_generation"
+        )]
+        session_id: u64,
+        /// 本端显式选择。
+        allow: bool,
+    },
+    /// 严格使用原标签且必须携带 batch_id，放在最后由 serde 兼容旧调用。
+    #[serde(untagged)]
+    BroadcastBatch(BroadcastBatch),
 }
 
 /// 只读零秘密业务备份摘要偏好子集（仅封闭非秘密字段）。
@@ -252,6 +632,20 @@ pub struct BackupSummaryDto {
 }
 
 impl CoreCommand {
+    /// 构造带本机批次 ID 的群发请求。
+    pub fn broadcast_batch(
+        batch_id: String,
+        targets: Vec<DtoTarget>,
+        sources: Vec<String>,
+    ) -> Self {
+        Self::BroadcastBatch(BroadcastBatch {
+            tag: BroadcastTag::Files,
+            batch_id,
+            targets,
+            sources,
+        })
+    }
+
     /// 全部命令的 `type` 标签（与枚举变体一一对应，供契约夹具与前端查表）。
     pub const TAGS: &'static [&'static str] = &[
         "start_pairing",
@@ -276,7 +670,21 @@ impl CoreCommand {
         "web_portal",
         "set_compat_publish_mode",
         "export_backup_summary",
+        "rescan_peers",
+        "inquire_peer",
+        "list_known_peers",
+        "set_peer_alias",
+        "refresh_presence",
+        "load_peer_timeline",
+        "list_recent_conversations",
+        "mark_conversation_read",
+        "get_preferences",
+        "set_preference",
+        "list_received_files",
+        "remove_received_records",
+        "clear_missing_received_records",
         "shutdown",
+        "set_relay_chat_policy",
     ];
 
     /// 该命令的 `type` 标签（穷尽匹配：新增变体而忘记登记 `TAGS` 时编译失败）。
@@ -290,7 +698,8 @@ impl CoreCommand {
             Self::RevokeTrust { .. } => "revoke_trust",
             Self::RepairTrustStore => "repair_trust_store",
             Self::SendFiles { .. } => "send_files",
-            Self::BroadcastFiles { .. } => "broadcast_files",
+            Self::BroadcastFiles { .. } | Self::BroadcastBatch(_) => "broadcast_files",
+            Self::SetRelayChatPolicy { .. } => "set_relay_chat_policy",
             Self::AcceptTransfer { .. } => "accept_transfer",
             Self::RejectTransfer { .. } => "reject_transfer",
             Self::CancelTransfer { .. } => "cancel_transfer",
@@ -305,6 +714,19 @@ impl CoreCommand {
             Self::WebPortal { .. } => "web_portal",
             Self::SetCompatPublishMode { .. } => "set_compat_publish_mode",
             Self::ExportBackupSummary => "export_backup_summary",
+            Self::RescanPeers => "rescan_peers",
+            Self::InquirePeer { .. } => "inquire_peer",
+            Self::ListKnownPeers => "list_known_peers",
+            Self::SetPeerAlias { .. } => "set_peer_alias",
+            Self::RefreshPresence {} => "refresh_presence",
+            Self::LoadPeerTimeline { .. } => "load_peer_timeline",
+            Self::ListRecentConversations { .. } => "list_recent_conversations",
+            Self::MarkConversationRead { .. } => "mark_conversation_read",
+            Self::GetPreferences => "get_preferences",
+            Self::SetPreference { .. } => "set_preference",
+            Self::ListReceivedFiles { .. } => "list_received_files",
+            Self::RemoveReceivedRecords { .. } => "remove_received_records",
+            Self::ClearMissingReceivedRecords => "clear_missing_received_records",
             Self::Shutdown => "shutdown",
         }
     }
@@ -337,6 +759,9 @@ pub enum CoreEvent {
         tcp_port: u16,
         /// 观察到的来源地址。
         address: String,
+        /// 可选发现来源：`broadcast` | `inquiry` | `presence`（向后兼容旧夹具可缺省）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
     },
     /// 对端信任视觉态变化：`Untrusted` | `Pending` | `Trusted` | `Revoked` | `MismatchLocked`。
     TrustChanged {
@@ -524,7 +949,7 @@ pub enum CoreEvent {
     ChatFailed {
         /// 消息标识（尚未生成时可缺省）。
         msg_id: Option<String>,
-        /// 规范错误码（中继路径为 `ChatRelayForbidden`）。
+        /// 规范错误码（未获双向同意的中继连接为 `ChatRelayForbidden`）。
         code: String,
     },
     /// `R3` 诊断报告。
@@ -632,6 +1057,120 @@ pub enum CoreEvent {
         #[serde(with = "gridyard_proto::json_scalar::u64_decimal")]
         orphan_tasks: u64,
     },
+    /// UDP 发现监听状态（诚实上报是否绑定在默认端口 `35100`）。
+    DiscoveryStateChanged {
+        /// 是否正在监听。
+        listening: bool,
+        /// 是否绑定在默认发现端口 `35100`。
+        port_is_default: bool,
+    },
+    /// 单播询问失败（封闭 4 值枚举，不新增错误码）。
+    InquiryFailed {
+        /// 目标 IP 字面量。
+        address: String,
+        /// 原因：`no_reply` | `invalid_address` | `rate_limited` | `discovery_unavailable`。
+        reason: String,
+    },
+    /// 已知（已配对/已钉扎）设备快照（硬上限 `500`）。
+    KnownPeersSnapshot {
+        /// 设备列表（按 `last_seen_ms DESC, peer_id ASC`）。
+        peers: Vec<DtoKnownPeer>,
+        /// 是否因超过 `500` 上限而截断。
+        truncated: bool,
+    },
+    /// 设备备注已落库更新。
+    PeerAliasUpdated {
+        /// 对端标识（64 位小写 hex）。
+        peer_id: String,
+        /// 规范化后的备注（清除时为 `None`）。
+        alias: Option<String>,
+    },
+    /// B4：单对端统一时间线分页快照。
+    PeerTimelinePage {
+        /// 对端 64-hex ID。
+        peer_id: String,
+        /// 时间线条目（按时间倒序）。
+        items: Vec<DtoTimelineItem>,
+        /// 是否仍有更早记录。
+        has_more: bool,
+        /// 下一页游标时间戳（十进制字符串）。
+        next_before_ms: Option<String>,
+        /// 下一页游标种类。
+        next_before_kind: Option<String>,
+        /// 下一页游标 ID。
+        next_before_id: Option<String>,
+    },
+    /// B4：最近会话列表快照。
+    RecentConversationsSnapshot {
+        /// 最近会话摘要。
+        conversations: Vec<DtoRecentConversation>,
+        /// 是否被截断。
+        truncated: bool,
+    },
+    /// B11：14 键封闭偏好快照。
+    PreferencesSnapshot {
+        /// 固定包含全部 14 个封闭键。
+        values: BTreeMap<String, JsonValue>,
+    },
+    /// B11：单个偏好已生效并落库。
+    PreferenceUpdated {
+        /// 偏好键名。
+        key: String,
+        /// 规范化值。
+        value: JsonValue,
+    },
+    /// B18：已收文件分页快照。
+    ReceivedFilesPage {
+        /// 当前页文件行。
+        items: Vec<DtoReceivedFile>,
+        /// 是否仍有更多记录。
+        has_more: bool,
+        /// 下一页排序键。
+        next_before_sort_key: Option<String>,
+        /// 下一页项 ID。
+        next_before_item_id: Option<String>,
+        /// 总匹配数（十进制字符串）。
+        total_matched: String,
+    },
+    /// B18：移除/清除失效记录回执（零磁盘删除）。
+    ReceivedRecordsRemoved {
+        /// 已移除项 ID。
+        removed_item_ids: Vec<String>,
+        /// 跳过项 ID。
+        skipped_item_ids: Vec<String>,
+    },
+    /// B7：门户已停止（含幂等 `stop`）。
+    WebPortalStopped,
+    /// B9：本机桌面窗口私有事件，承载宿主打出的 `GYR1-` 整串邀请（严禁写日志或 Toast）。
+    RelayInviteIssued {
+        /// 角色枚举。
+        role: RelayInviteRoleDto,
+        /// `GYR1-` 整串邀请码。
+        invite_code: String,
+    },
+    /// 当前中继连接的授权状态。
+    RelayChatPolicyChanged {
+        /// 对端设备。
+        #[serde(deserialize_with = "read_policy_peer")]
+        peer_id: String,
+        /// 该连接的 conn_gen。
+        #[serde(
+            serialize_with = "gridyard_proto::json_scalar::u64_decimal::serialize",
+            deserialize_with = "read_policy_generation"
+        )]
+        session_id: u64,
+        /// 本端看到的协商结果。
+        state: gridyard_net::api::RelayChatState,
+    },
+    /// 本机群发逐目标的启动回执，禁止进入对端报文。
+    BroadcastStartReport {
+        /// 本机批次标识。
+        #[serde(deserialize_with = "read_batch_id")]
+        batch_id: String,
+        /// 与本次请求中的目标一一对应。
+        #[serde(deserialize_with = "read_broadcast_results")]
+        results: Vec<BroadcastStartResult>,
+    },
     /// 需呈现给用户的错误。
     Error {
         /// 规范错误码。
@@ -677,6 +1216,20 @@ impl CoreEvent {
         "web_portal_compat_changed",
         "shutting_down",
         "shutdown_finished",
+        "discovery_state_changed",
+        "inquiry_failed",
+        "known_peers_snapshot",
+        "peer_alias_updated",
+        "peer_timeline_page",
+        "recent_conversations_snapshot",
+        "preferences_snapshot",
+        "preference_updated",
+        "received_files_page",
+        "received_records_removed",
+        "web_portal_stopped",
+        "relay_invite_issued",
+        "relay_chat_policy_changed",
+        "broadcast_start_report",
         "error",
     ];
 
@@ -715,6 +1268,20 @@ impl CoreEvent {
             Self::WebPortalCompatChanged { .. } => "web_portal_compat_changed",
             Self::ShuttingDown => "shutting_down",
             Self::ShutdownFinished { .. } => "shutdown_finished",
+            Self::DiscoveryStateChanged { .. } => "discovery_state_changed",
+            Self::InquiryFailed { .. } => "inquiry_failed",
+            Self::KnownPeersSnapshot { .. } => "known_peers_snapshot",
+            Self::PeerAliasUpdated { .. } => "peer_alias_updated",
+            Self::PeerTimelinePage { .. } => "peer_timeline_page",
+            Self::RecentConversationsSnapshot { .. } => "recent_conversations_snapshot",
+            Self::PreferencesSnapshot { .. } => "preferences_snapshot",
+            Self::PreferenceUpdated { .. } => "preference_updated",
+            Self::ReceivedFilesPage { .. } => "received_files_page",
+            Self::ReceivedRecordsRemoved { .. } => "received_records_removed",
+            Self::WebPortalStopped => "web_portal_stopped",
+            Self::RelayInviteIssued { .. } => "relay_invite_issued",
+            Self::RelayChatPolicyChanged { .. } => "relay_chat_policy_changed",
+            Self::BroadcastStartReport { .. } => "broadcast_start_report",
             Self::Error { .. } => "error",
         }
     }
@@ -745,6 +1312,41 @@ impl CoreCommand {
                 }
                 Ok(())
             }
+            Self::SetRelayChatPolicy {
+                peer_id,
+                session_id,
+                ..
+            } => {
+                validate_peer_id(peer_id)?;
+                if *session_id == 0 {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "connection generation",
+                    ));
+                }
+                Ok(())
+            }
+            Self::BroadcastBatch(BroadcastBatch {
+                batch_id,
+                targets,
+                sources,
+                ..
+            }) => {
+                let mut seen = std::collections::HashSet::new();
+                if !is_nonzero_hex32(batch_id)
+                    || !(1..=crate::fanout::FANOUT_MAX_SELECTED).contains(&targets.len())
+                    || targets.iter().any(|target| !seen.insert(&target.peer_id))
+                {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "invalid broadcast batch",
+                    ));
+                }
+                for target in targets {
+                    validate_target(target)?;
+                }
+                validate_sources(sources)
+            }
             Self::BroadcastFiles { targets, sources } => {
                 if targets.is_empty() {
                     return Err(CoreError::new(
@@ -766,7 +1368,164 @@ impl CoreCommand {
             | Self::StopRelayHost
             | Self::SetCompatPublishMode { .. }
             | Self::ExportBackupSummary
+            | Self::RescanPeers
+            | Self::ListKnownPeers
+            | Self::RefreshPresence {}
+            | Self::GetPreferences
+            | Self::ClearMissingReceivedRecords
             | Self::Shutdown => Ok(()),
+            Self::MarkConversationRead { peer_id } => validate_peer_id(peer_id),
+            Self::LoadPeerTimeline {
+                peer_id,
+                before_ms,
+                before_kind,
+                before_id,
+                limit,
+            } => {
+                validate_peer_id(peer_id)?;
+                if *limit == 0 || *limit > MAX_PEER_TIMELINE_LIMIT {
+                    return Err(CoreError::new(ErrorCode::ProtocolViolation, "limit"));
+                }
+                match (before_ms, before_kind.as_deref(), before_id.as_deref()) {
+                    (None, None, None) => Ok(()),
+                    (Some(_), Some(kind_str), Some(id)) => {
+                        let kind = TimelineKind::parse(kind_str).ok_or_else(|| {
+                            CoreError::new(ErrorCode::ProtocolViolation, "before_kind")
+                        })?;
+                        match kind {
+                            TimelineKind::Transfer => validate_session_id(id),
+                            TimelineKind::Chat => check_lower_uuid(id, "before_id").map_err(|_| {
+                                CoreError::new(ErrorCode::ProtocolViolation, "before_id")
+                            }),
+                        }
+                    }
+                    _ => Err(CoreError::new(ErrorCode::ProtocolViolation, "cursor")),
+                }
+            }
+            Self::ListRecentConversations { limit } => {
+                if *limit == 0 || *limit > MAX_RECENT_CONVERSATIONS_LIMIT {
+                    return Err(CoreError::new(ErrorCode::ProtocolViolation, "limit"));
+                }
+                Ok(())
+            }
+            Self::SetPreference { key, value } => {
+                let parsed_key = PreferenceKey::parse(key).ok_or_else(|| {
+                    CoreError::new(ErrorCode::ProtocolViolation, "preference key")
+                })?;
+                PreferenceValue::parse(parsed_key, value).map_err(|_| {
+                    CoreError::new(ErrorCode::ProtocolViolation, parsed_key.as_str())
+                })?;
+                Ok(())
+            }
+            Self::ListReceivedFiles {
+                query,
+                category,
+                source,
+                peer_id,
+                sort,
+                before_sort_key,
+                before_item_id,
+                limit,
+            } => {
+                if *limit == 0 || *limit > MAX_RECEIVED_FILES_LIMIT {
+                    return Err(CoreError::new(ErrorCode::ProtocolViolation, "limit"));
+                }
+                if let Some(q) = query
+                    && (q.len() > MAX_RECEIVED_FILES_QUERY_BYTES || q.contains('\0'))
+                {
+                    return Err(CoreError::new(ErrorCode::ProtocolViolation, "query"));
+                }
+                if ReceivedFileCategory::parse(category).is_none() {
+                    return Err(CoreError::new(ErrorCode::ProtocolViolation, "category"));
+                }
+                let parsed_source = ReceivedFileSource::parse(source)
+                    .ok_or_else(|| CoreError::new(ErrorCode::ProtocolViolation, "source"))?;
+                match parsed_source {
+                    ReceivedFileSource::All | ReceivedFileSource::WebPortal => {
+                        if peer_id.is_some() {
+                            return Err(CoreError::new(ErrorCode::ProtocolViolation, "peer_id"));
+                        }
+                    }
+                    ReceivedFileSource::Peer => {
+                        let pid = peer_id.as_deref().ok_or_else(|| {
+                            CoreError::new(ErrorCode::ProtocolViolation, "peer_id")
+                        })?;
+                        validate_peer_id(pid)?;
+                    }
+                }
+                let parsed_sort = ReceivedFileSort::parse(sort)
+                    .ok_or_else(|| CoreError::new(ErrorCode::ProtocolViolation, "sort"))?;
+                match (before_sort_key.as_deref(), before_item_id.as_deref()) {
+                    (None, None) => Ok(()),
+                    (Some(k), Some(item_id)) => {
+                        parse_item_id(item_id).map_err(|_| {
+                            CoreError::new(ErrorCode::ProtocolViolation, "before_item_id")
+                        })?;
+                        match parsed_sort {
+                            ReceivedFileSort::TimeDesc | ReceivedFileSort::SizeDesc => {
+                                if k.is_empty()
+                                    || !k.bytes().all(|b| b.is_ascii_digit())
+                                    || (k.len() > 1 && k.starts_with('0'))
+                                    || k.parse::<u64>().is_err()
+                                {
+                                    return Err(CoreError::new(
+                                        ErrorCode::ProtocolViolation,
+                                        "before_sort_key",
+                                    ));
+                                }
+                            }
+                            ReceivedFileSort::NameAsc => {
+                                if k.is_empty() || k.contains('\0') {
+                                    return Err(CoreError::new(
+                                        ErrorCode::ProtocolViolation,
+                                        "before_sort_key",
+                                    ));
+                                }
+                            }
+                        }
+                        Ok(())
+                    }
+                    _ => Err(CoreError::new(ErrorCode::ProtocolViolation, "cursor")),
+                }
+            }
+            Self::RemoveReceivedRecords { item_ids } => {
+                if item_ids.is_empty() || item_ids.len() > MAX_REMOVE_RECEIVED_RECORDS {
+                    return Err(CoreError::new(ErrorCode::ProtocolViolation, "item_ids"));
+                }
+                for item_id in item_ids {
+                    parse_item_id(item_id)
+                        .map_err(|_| CoreError::new(ErrorCode::ProtocolViolation, "item_id"))?;
+                }
+                Ok(())
+            }
+            Self::InquirePeer { address } => {
+                let ip = address.parse::<std::net::IpAddr>().map_err(|_| {
+                    CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "inquire address must be a private or loopback IP literal",
+                    )
+                })?;
+                if !is_lan_or_loopback(ip) {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "inquire address must be a private or loopback IP literal",
+                    ));
+                }
+                Ok(())
+            }
+            Self::SetPeerAlias { peer_id, alias } => {
+                validate_peer_id(peer_id)?;
+                if let Some(text) = alias
+                    && (text.chars().any(char::is_control)
+                        || text.trim().len() > MAX_PEER_ALIAS_BYTES)
+                {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "peer alias must be <= 64 UTF-8 bytes without control chars",
+                    ));
+                }
+                Ok(())
+            }
             Self::AcceptTransfer { session_id }
             | Self::RejectTransfer { session_id, .. }
             | Self::CancelTransfer { session_id, .. }
@@ -813,6 +1572,18 @@ impl CoreCommand {
 
 fn validate_portal_action(action: &WebPortalAction) -> Result<(), CoreError> {
     match action {
+        WebPortalAction::Start { port } => {
+            if let Some(p) = port
+                && !(1024..=u16::MAX).contains(p)
+            {
+                return Err(CoreError::new(
+                    ErrorCode::ProtocolViolation,
+                    "web portal port",
+                ));
+            }
+            Ok(())
+        }
+        WebPortalAction::Stop => Ok(()),
         WebPortalAction::ChangePort { port } => {
             if (1024..=u16::MAX).contains(port) {
                 Ok(())
@@ -920,7 +1691,7 @@ fn validate_sources(sources: &[String]) -> Result<(), CoreError> {
 }
 
 /// 绝对路径、不含 `..`、无空前缀（符号链接在真正读取时由传输层拒绝）。
-fn is_safe_absolute_source(path: &Path) -> bool {
+pub(crate) fn is_safe_absolute_source(path: &Path) -> bool {
     if !path.is_absolute() {
         return false;
     }
@@ -929,11 +1700,28 @@ fn is_safe_absolute_source(path: &Path) -> bool {
         #[cfg(windows)]
         Component::Prefix(prefix) => match prefix.kind() {
             Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => drive.is_ascii_alphabetic(),
-            Prefix::UNC(server, share) => !server.is_empty() && !share.is_empty(),
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                !server.is_empty() && !share.is_empty()
+            }
             _ => false,
         },
         _ => false,
     })
+}
+
+pub(crate) fn is_lan_or_loopback(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => {
+            if v6.is_loopback() {
+                return true;
+            }
+            if let Some(mapped) = v6.to_ipv4() {
+                return mapped.is_loopback() || mapped.is_private() || mapped.is_link_local();
+            }
+            v6.is_unique_local() || (v6.segments()[0] & 0xffc0 == 0xfe80)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -996,11 +1784,42 @@ mod tests {
 
     #[test]
     fn every_variant_has_at_least_one_fixture_sample() {
-        const V1_2_INCREMENTAL: &[&str] = &["set_compat_publish_mode", "export_backup_summary"];
+        const V1_2_INCREMENTAL: &[&str] = &[
+            "set_compat_publish_mode",
+            "export_backup_summary",
+            "rescan_peers",
+            "inquire_peer",
+            "list_known_peers",
+            "set_peer_alias",
+            "refresh_presence",
+            "load_peer_timeline",
+            "list_recent_conversations",
+            "mark_conversation_read",
+            "get_preferences",
+            "set_preference",
+            "list_received_files",
+            "remove_received_records",
+            "clear_missing_received_records",
+            "set_relay_chat_policy",
+        ];
         const V1_2_EVENT_INCREMENTAL: &[&str] = &[
             "transfer_started",
             "peer_connection_changed",
             "trust_mismatch_detected",
+            "discovery_state_changed",
+            "inquiry_failed",
+            "known_peers_snapshot",
+            "peer_alias_updated",
+            "peer_timeline_page",
+            "recent_conversations_snapshot",
+            "preferences_snapshot",
+            "preference_updated",
+            "received_files_page",
+            "received_records_removed",
+            "web_portal_stopped",
+            "relay_invite_issued",
+            "relay_chat_policy_changed",
+            "broadcast_start_report",
         ];
         for tag in CoreCommand::TAGS {
             if V1_2_INCREMENTAL.contains(tag) {
@@ -1025,8 +1844,8 @@ mod tests {
             );
         }
         let listed = |tags: &'static [&'static str]| -> usize { tags.len() };
-        assert_eq!(listed(CoreCommand::TAGS), 23);
-        assert_eq!(listed(CoreEvent::TAGS), 32);
+        assert_eq!(listed(CoreCommand::TAGS), 37);
+        assert_eq!(listed(CoreEvent::TAGS), 46);
     }
 
     #[test]
@@ -1173,6 +1992,18 @@ mod tests {
             assert_ne!(key, "bearer");
             assert_ne!(key, "exporter");
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_forward_accepts_canonical_unc_but_rejects_device_paths() {
+        assert!(is_safe_absolute_source(Path::new(
+            r"\\?\UNC\host\share\dir\file.txt"
+        )));
+        assert!(!is_safe_absolute_source(Path::new(r"\\.\PhysicalDrive0")));
+        assert!(!is_safe_absolute_source(Path::new(
+            r"\\?\GLOBALROOT\Device\Harddisk0"
+        )));
     }
 
     #[test]

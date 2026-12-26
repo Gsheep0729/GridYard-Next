@@ -1,7 +1,8 @@
 # 03 — SQLite 存储、信任库隔离、业务备份与跨平台原子发布（Storage, Trust Pins & fs-atomic）
 
-- **文档状态**：**`FROZEN (v1.1, 2026-12-20)`** —— `gridyard-storage` 与 `gridyard-fs-atomic`（`T-010`）的唯一实现依据，亦是 `gridyard-core` / `gridyard-web-portal`（`T-011`）调用二者时的契约（v1.1 合入 `DEC-022` 与 Wave 4 安全加固勘误）。
-- **依据来源**：`AGENTS.md` §2.2、§2.3、§2.5；`docs/decisions/DECISION-REGISTER.md` v2.1（`DEC-007`/`008`/`009`/`017`/`018`/`020`/`022`）；`docs/adr/ADR-001-architecture.md` v1.4（§1.2、§4 模块 4–5）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D16`–`D19`）；`docs/design/03-screens-and-security-ux-spec.md` §7.1；升格对象 `docs/handoffs/spec-drafts/03-storage-sqlite-and-backup.draft.md`；`P0-M2`/`M6` 实测收据与 `T-010` Wave 1/4 实测。
+- **文档状态**：**`FROZEN (v1.4, 2026-12-26)`** —— `gridyard-storage` 与 `gridyard-fs-atomic`（`T-010`）的唯一实现依据，亦是 `gridyard-core` / `gridyard-web-portal`（`T-011`）调用二者时的契约（v1.3 合入 `DEC-024`–`DEC-027` Wave 2：`B4`/`B18` 复用既有三表与 FIFO 只读查询、硬删 `transfer_items` 零磁盘副作用、`app_preferences` 扩为 **14 键**［新增 `presence_auto_refresh`］、`B11` 严格校验显式 `ProtocolViolation`、`B7` 门户启停与端口落库、`B15` 两档通知脱敏矩阵与 `B16` 只读路径解析；迁移表保持 `LATEST_SCHEMA_VERSION = 2` 与导出白名单 6 键不变）。
+- **v1.4 增量**：§8 冻结按目录派生的 Windows 单实例名称，§3 明确已收记录的路径授权条件。
+- **依据来源**：`AGENTS.md` §2.2、§2.3、§2.5；`docs/decisions/DECISION-REGISTER.md` v2.5（`DEC-007`/`008`/`009`/`017`/`018`/`020`/`022`/`024`–`028`）；`docs/adr/ADR-001-architecture.md` v1.5（§1.2、§4 模块 4–5）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D16`–`D19`）；`docs/design/03-screens-and-security-ux-spec.md` §7.1；升格对象 `docs/handoffs/spec-drafts/03-storage-sqlite-and-backup.draft.md`；`P0-M2`/`M6` 实测收据与 `T-010` Wave 1/4 实测。
 - **变更控制**：表结构、迁移策略、PRAGMA、隔离命名、信任库格式与 `fs-atomic` API 签名的变更，必须先在 `DECISION-REGISTER.md` 登记并取得用户确认。
 - **关联规格**：错误码见 `02`；`.part` 生命周期与续传语义见 `01` §11。
 
@@ -20,7 +21,7 @@
 | `busy_timeout` | `5000`（ms） | 每连接 |
 | `wal_autocheckpoint` | `1000`（页） | 每连接 |
 
-- **FIFO 单写 Actor**：历史库仅由一个 `StorageActor` 访问；`Connection` 由 Actor 在**专用阻塞线程**上独占持有，Tokio 侧经有界 `tokio::sync::mpsc::channel(STORAGE_QUEUE_CAPACITY = 512)` 投递命令、以 `oneshot` 回传结果。**严禁**以 `Arc<Mutex<AppState>>` 贯穿异步 IO，**严禁**跨 `.await` 持有 `std::sync::Mutex`。读查询同样经 Actor 命令串行，不另开读连接。Unix 下新建或既有 `gridyard.db` 及其 `-wal`/`-shm` 侧车均收紧为 `0600`。
+- **FIFO 单写 Actor**：历史库仅由一个 `StorageActor` 访问；`Connection` 由 Actor 在**专用阻塞线程**上独占持有，Tokio 侧经有界 `tokio::sync::mpsc::channel(STORAGE_QUEUE_CAPACITY = 512)` 投递命令、以 `oneshot` 回传结果。**严禁**以 `Arc<Mutex<AppState>>` 贯穿异步 IO，**严禁**跨 `.await` 持有 `std::sync::Mutex`。读查询（含 Wave 2 `B4`/`B18` 全部只读分页与聚合查询）同样经 Actor 命令串行，不另开读连接。Unix 下新建或既有 `gridyard.db` 及其 `-wal`/`-shm` 侧车均收紧为 `0600`。
 - **受理语义**：写命令在被 Actor 成功提交（事务 `COMMIT` 返回）后才回执成功；未获回执的命令视为未受理，停机时不得虚报已落库。
 - **事务边界（`DEC-008`）**：成功才落库——未获发送成功写出或对端保存终态前不虚造完成历史；聊天发送失败仅留 UI 失败态、不落库。单条目发布成功与会话终态各走独立短事务；`transfer_items` 更新绝不回滚已完成兄弟项。
 
@@ -111,12 +112,28 @@ CREATE INDEX idx_sessions_peer_time ON transfer_sessions(peer_id, created_at_ms)
 ```
 
 - `UNIQUE(session_id, file_index)` 的自动索引已覆盖 `(session_id, file_index)` 查询，不再重复建索引。`transfer_sessions` 仅在硬终态或成功节点落库（`DEC-008`；可续传在途态 `Interrupted` 不归档为 `terminal_state`，见 `01` §11 / `DEC-022`）。
+- **DDL 增量（迁移 `v2`，`DEC-025` Wave 1 / `B3` `peers_cache v1 → v2`）**：保留既有 `v1` 四列（`peer_id`、`display_name`、`last_seen_ms`、`last_tier`），无损新增以下三列：
+
+```sql
+ALTER TABLE peers_cache ADD COLUMN alias TEXT CHECK (alias IS NULL OR length(CAST(alias AS BLOB)) <= 64);
+ALTER TABLE peers_cache ADD COLUMN last_addrs_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE peers_cache ADD COLUMN last_tcp_port INTEGER CHECK (last_tcp_port IS NULL OR (last_tcp_port BETWEEN 1 AND 65535));
+```
+
+  - `alias` 校验：`trim()` 后 UTF-8 `≤ 64 B`（`MAX_PEER_ALIAS_BYTES = 64`）、禁控制字符与 `\0`；传 `None` 或裁剪后空串存 `NULL`；
+  - `last_addrs_json` 最多保存 `4` 个私网/链路本地/ULA IP 字面量（按 `01` 附录 A.4 优先级与近期成功连接维护）；
+  - **写入门禁**：仅在 `PairingCompleted`、`TrustChanged`、`PeerConnectionChanged` 及已配对设备的 `PeerDiscovered` 时 `upsert`，**严禁写入未认证发现候选**。
+- **Wave 2 查询与记录删除口径（`B4`/`B18`/`B16`，不新增 SQL 表、不修改列结构、`LATEST_SCHEMA_VERSION` 保持 `2`）**：
+  - `B4` 复用 `transfer_sessions`/`transfer_items`/`chat_messages` 三表与既有索引，`HistoryHandle::list_peer_timeline` 在 Actor 内两路各取 `LIMIT limit + 1` 后按 `(ts DESC, kind_rank DESC, stable_id DESC)` 归并（`transfer=1 > chat=0`）；`list_recent_conversations`（`limit ≤ 50`）仅聚合 `peer_id IS NOT NULL`，未读为 `CoreRuntime` 内存 `last_viewed_ms` 水位之后的入站聊天数（重启归 `0`，不改 `delivery_state`、绝无 `read` 态）。
+  - `B18` `list_received_files`（`limit ≤ 100`）仅取 `direction IN ('recv','web_recv') AND item_state = 'saved' AND terminal_state = 'PeerSaved'`（排除 `send`）；来源展示名仅关联 `peers_cache`（`web_portal` 恒为 `"手机网页上传"`，`p2p` 回退 `alias → display_name → peer:<前8位>`，绝不把 P2P 回退成 `"手机网页上传"`）。`(item_state, session_id)` 索引非必需，仅留作后续另行评审的 `v3` 可选优化。
+  - `B18` `RemoveReceivedRecords`/`ClearMissingReceivedRecords` **仅执行 `DELETE FROM transfer_items WHERE session_id = ? AND file_index = ? AND item_state = 'saved'` 独立短事务**；严禁删除父 `transfer_sessions` 行（遵守 `ON DELETE RESTRICT`，不改写 `saved_files`/`terminal_state`），**严禁调用 `remove_file`/`remove_dir`/`remove_dir_all` 触碰任何磁盘文件**。
+  - `B16` 只读解析 `direction`（仅 `recv`/`web_recv`）、`item_state = 'saved'`、`rel_path` 父目录与单段 `final_name`，不做写库或 `create_dir_all`。同一记录用于 `DEC-028a` 时还须父会话 `terminal_state=PeerSaved`、`exists_on_disk=true`，操作时重查当前接收目录与磁盘，见 `04` §2。
 
 ### 3.3 迁移策略
 
-- 迁移为常量表 `MIGRATIONS: &[(version: u32, sql: &str)]`，`PRAGMA user_version` 必须等于 `schema_migrations` 的最大 `version`。
-- 启动：`user_version == 0` 且库为空 → 单事务内应用全部迁移；`user_version < 最新` → 严格前向、逐版本一事务；`user_version > 最新` → 降级只读打开（不迁移、不写），传输与信任不受影响。
-- **迁移前快照**：执行更高版本迁移前先 `VACUUM INTO` 生成 `gridyard.db.migrate-snapshot.v<from>.<ts_ms>`；快照失败或任一迁移失败 → 中止并 fail-closed（`HistoryStoreCorrupt`），绝不静默丢表。
+- 迁移为常量表 `MIGRATIONS: &[(version: u32, sql: &str)]`（Wave 1 升为 `&[(1, V1_DDL), (2, V2_DDL)]`，`LATEST_SCHEMA_VERSION = 2`），`PRAGMA user_version` 必须等于 `MAX(schema_migrations.version)`。
+- 启动：`user_version == 0` 且库为空 → 单事务内应用全部迁移；`user_version < 最新` → 严格前向、逐版本一事务（`v1 → v2` 执行前先校验并完成双校验 `PRAGMA user_version == MAX(schema_migrations.version) == 2`）；`user_version > 最新` → 降级只读打开（不迁移、不写），传输与信任不受影响。
+- **迁移前快照**：执行更高版本迁移前先 `VACUUM INTO` 生成 `gridyard.db.migrate-snapshot.v<from>.<ts_ms>`（如 `v1 → v2` 生成 `gridyard.db.migrate-snapshot.v1.<ts_ms>`）；快照失败或任一迁移失败 → 中止并 fail-closed（`HistoryStoreCorrupt`），绝不静默丢表。
 
 ### 3.4 `app_preferences` 封闭键集（`B2-D18`）
 
@@ -134,15 +151,19 @@ CREATE INDEX idx_sessions_peer_time ON transfer_sessions(peer_id, created_at_ms)
 | `device_name` | string（≤ 64 B） | 主机名 | 否 |
 | `web_portal_enabled` | boolean | `false` | 否 |
 | `web_portal_port` | 整数（`1024..=65535`） | `8443` | 否 |
+| `listen_port` | 整数（`1024..=65535`，`MIN_LISTEN_PORT = 1024`） | 无（首启 OS 分配后落库；冲突沿 `LISTEN_FALLBACK_PORTS = 8` 回退并写回；`GY_LISTEN_PORT` 仅作开发调试覆盖） | 否 |
+| `presence_auto_refresh` | boolean（严格 `bool`，拒 `"true"`/`1`） | `true`（`DEC-024` B14 默认开启；关闭仅停自动轮询，手动刷新仍可用） | 否 |
 
-- 写入仅接受上表键与类型（严格 serde 模型）；**未知键保留不删、不导出**。HTTP 兼容档开启状态不落库（`04` §1.5）。
+- **14 键封闭集与 `B11` 严格校验口径（`DEC-025` Wave 2）**：无 DDL 变更、`LATEST_SCHEMA_VERSION` 保持 `2`，导出白名单仍为 **6 键**。写入仅接受上表 14 键与严格 JSON 类型（`resume_quota_bytes` 须十进制字符串，`resume_ttl_hours` `1..=8760` 与两端口 `1024..=65535` 须 JSON 整数，字符串与数字绝不互换）；**非法键（含 `http_compat_enabled`）/类型/超范围在命令边界显式拒绝并返回 `ProtocolViolation`，绝不静默回退默认值**；`receive_dir` 转调 `SetReceiveDir` 同一校验（门户运行中禁改）；`compat_publish_mode`/`web_portal_enabled` 先执行运行时 handler 成功再落库、落库失败回滚并返回 `HistoryStoreCorrupt`；`listen_port` 仅落库下次启动生效；只读库拒写统一返回 `HistoryStoreCorrupt`。**未知旧键保留不删、不导出**。HTTP 兼容档开启状态不落库（`04` §1.5）。
+- **`B7` 门户启停持久化规则（`DEC-026` Wave 2）**：启动读取 `web_portal_enabled`（默认 `false`）与 `web_portal_port`（默认 `8443`），仅 `enabled == true` 且 `receive_dir` 已配置且无 `GY_DISABLE_PORTAL` 时初始监听；`Start` 成功写回 `enabled=true`（仅显式带 `port` 时写回 `web_portal_port`，`GY_PORTAL_PORT` 覆盖不写回）；`ChangePort` 运行态换绑成功写回、停止态仅写回不隐式拉起；`Stop` 写回 `enabled=false` 并保留端口值。
+- **`B15` 通知脱敏矩阵（`DEC-027` Wave 2）**：`hide_content`（默认）标题固定 `"GridYard"`，正文仅通用占位（`"收到文件传输请求"`/`"收到新消息"`）；`show_sender_and_count` 仅可带 `device_name` 与文件数/未读数。两档均禁文件名/清单、聊天正文、64-hex 或 16+16 hex 指纹、6 位 PIN、绝对路径、群发其他接收方名及「安全」字样。读取失败回落 `hide_content`。
 
 ## 4. 损坏库三元组同序号隔离（`B2-D17`）
 
 - **触发**：打开失败（`SQLITE_CORRUPT`/`SQLITE_NOTADB`）、启动 `PRAGMA quick_check` 不返回 `ok`、迁移失败。
 - **命名**：同一事件的三个文件共用同一 `ts_ms`（Unix 毫秒）与 `seq`：`gridyard.db.corrupt.<ts_ms>.<seq>`、`gridyard.db-wal.corrupt.<ts_ms>.<seq>`、`gridyard.db-shm.corrupt.<ts_ms>.<seq>`；`seq` 起点取进程级原子递增计数器 `CORRUPT_BACKUP_SEQ`。
 - **流程**：关闭连接 → 依次经无覆盖原子发布隔离主库、`-wal`、`-shm`（不存在的副文件跳过）→ `sync_dir` → 重建空库并迁移。遇 `Collision` 时三元组**整体**递增 `seq` 重试，至多 `MAX_CORRUPT_BACKUP_ATTEMPTS = 1024` 次，绝不覆盖历史隔离文件。
-- **fail-closed**：任一步失败即整体中止——不删除任何原文件、不重建、上报 `HistoryStoreCorrupt`，历史不可用但传输与信任照常。隔离文件不自动回收，由用户在设置页手动清理。若上一次隔离在主库改名之后中断（主库已不存在而 `-wal`/`-shm` 原地残留），下次打开新建空库前必须先经无覆盖发布将残留侧车另行隔离并在打开报告上报（绝不交给 SQLite 静默删除；隔离失败即 fail-closed）。
+- **fail-closed**：任一步失败即整体中止——不删除任何原文件、不重建、上报 `HistoryStoreCorrupt`，历史不可用但传输与信任照常（Wave 2 `B4`/`B18` 历史库不可用或只读降级时只读查询返回空页并附去重 `HistoryStoreCorrupt` 事件，绝不阻塞实时收发与 `trust_pins.json` 校验）。隔离文件不自动回收，由用户在设置页手动清理。若上一次隔离在主库改名之后中断（主库已不存在而 `-wal`/`-shm` 原地残留），下次打开新建空库前必须先经无覆盖发布将残留侧车另行隔离并在打开报告上报（绝不交给 SQLite 静默删除；隔离失败即 fail-closed）。
 - **绝不触碰 `trust_pins.json`**（Oracle #10）：隔离与重建全程不读不写信任库。
 
 ## 5. `trust_pins.json` 物理隔离与原子写
@@ -165,12 +186,12 @@ CREATE INDEX idx_sessions_peer_time ON transfer_sessions(peer_id, created_at_ms)
 
 | 分类 | 内容 |
 | :--- | :--- |
-| **导出白名单** | `transfer_sessions`、`transfer_items`、`chat_messages`、`app_preferences` 导出白名单键（§3.4）、`schema_version` |
-| **强制黑名单（严禁导出）** | Ed25519 私钥、身份密钥、`trust_pins.json`、Web PIN/Token（`secrets.json`）、门户 TLS 私钥、`.part`/`.part.meta`、临时文件、`peers_cache`（仅本机展示缓存） |
+| **导出白名单** | `transfer_sessions`、`transfer_items`、`chat_messages`、`app_preferences` 导出白名单键（§3.4）、`peer_aliases`（可选映射 `BTreeMap<PeerIdHex64, String>`，`DEC-025` Wave 1 同步启用，`#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]`，仅导出非空备注）、`schema_version` |
+| **强制黑名单（严禁导出）** | Ed25519 私钥、身份密钥、`trust_pins.json`、Web PIN/Token（`secrets.json`）、门户 TLS 私钥、`.part`/`.part.meta`、临时文件、`peers_cache` 瞬时展示列（`display_name`/`last_seen_ms`/`last_tier`/`last_addrs_json`/`last_tcp_port`） |
 
-- 导出文件 `gridyard-backup-<utc_ms>.json`：`{ "schema_version": 1, "exported_at_ms": "<u64s>", "transfer_sessions": [...], "transfer_items": [...], "chat_messages": [...], "app_preferences": { ... } }`；由 Storage Actor 在一致性快照上生成。
-- UI 必须以红/琥珀警示框明示：“业务备份导出仅包含历史记录与偏好设置，**不包含**本机私钥、身份密钥与信任库（`trust_pins.json`）。在新设备导入后，所有设备需重新核验完整 64 位指纹并配对。”
-- **导入防御**：文件上限 `MAX_BACKUP_IMPORT_BYTES = 67,108,864`（64 MiB）；`schema_version == 1`；全量经严格模型解析（未知字段拒收）；`session_id`/`peer_id`/`blake3_root` 必须是合法小写 hex；`rel_path`/`final_name` 仅作历史展示，**绝不**据此写磁盘；出现敏感键名（`pin`、`token`、`secret`、`private_key`、`spki`、`pins`）即整体拒收；导入在单事务内按主键追加，冲突跳过。
+- 导出文件 `gridyard-backup-<utc_ms>.json`：`{ "schema_version": 1, "exported_at_ms": "<u64s>", "transfer_sessions": [...], "transfer_items": [...], "chat_messages": [...], "app_preferences": { ... }, "peer_aliases": { ... } }`（`peer_aliases` 为空时省略）；由 Storage Actor 在一致性快照上生成。
+- UI 必须以红/琥珀警示框明示：“业务备份导出仅包含历史记录、备注与偏好设置，**不包含**本机私钥、身份密钥与信任库（`trust_pins.json`）。在新设备导入后，所有设备需重新核验完整 64 位指纹并配对。”
+- **导入防御**：文件上限 `MAX_BACKUP_IMPORT_BYTES = 67,108,864`（64 MiB）；`schema_version == 1`；全量经严格模型解析（未知字段拒收）；`session_id`/`peer_id`/`blake3_root` 必须是合法小写 hex；`peer_aliases` 逐项校验键为合法 64 位小写 hex、值为 `trim()` 后 UTF-8 `≤ 64 B` 且不含控制字符与 `\0`（绝不触碰 `trust_pins.json`）；`rel_path`/`final_name` 仅作历史展示，**绝不**据此写磁盘；出现敏感键名（`pin`、`token`、`secret`、`private_key`、`spki`、`pins`）即整体拒收；导入在单事务内按主键追加，冲突跳过。
 
 ## 7. `gridyard-fs-atomic` 契约（`DEC-007` / `DEC-020`）
 
@@ -221,8 +242,10 @@ CREATE INDEX idx_sessions_peer_time ON transfer_sessions(peer_id, created_at_ms)
 ## 8. OS 级进程单实例锁（`DEC-020` ④）
 
 - 由 `gridyard-storage` 在打开历史库与信任库**之前**获取，进程生命周期内持有；FFI 实现落在 `gridyard-fs-atomic`。
-- Linux：对 `<app_data_dir>/gridyard.lock` 执行 `flock(LOCK_EX | LOCK_NB)`，`EWOULDBLOCK` 即判定已有实例；Windows：命名互斥量 `Local\GridYard-Next.SingleInstance`（`CreateMutexW`，`ERROR_ALREADY_EXISTS` 即已有实例；`Local\` 作用域为当前登录会话，`M9`）。两种情形均返回 `AnotherInstanceRunning`。
+- Linux：对 `<app_data_dir>/gridyard.lock` 执行 `flock(LOCK_EX | LOCK_NB)`，`EWOULDBLOCK` 即判定已有实例；Windows：命名互斥量 `Local\GridYard-Next.SingleInstance.<hash16>`（`CreateMutexW`，`ERROR_ALREADY_EXISTS` 即已有实例；`Local\` 作用域为当前登录会话，`M9`）。两种情形均返回 `AnotherInstanceRunning`。
 - 锁文件从不删除（避免删除与加锁之间的竞态）。
+
+- Windows 以已存在的 `app_data_dir` 的规范路径为输入。统一斜杠为反斜杠，折叠大小写与末尾分隔符，等价的 verbatim 盘符或 UNC 表示须同名。`hash16` 是归一化路径 UTF-8 字节的 SHA-256 摘要前 16 位小写十六进制。激活管道与互斥量共享目录隔离口径。相同目录跨进程或进程内二开均互斥，不同目录可并行。目录缺失或无法解析须报错，禁回退到全局固定名。
 
 ## 9. 四阶段有序停机（`TaskTracker`）
 
@@ -249,3 +272,4 @@ CREATE INDEX idx_sessions_peer_time ON transfer_sessions(peer_id, created_at_ms)
 | `keyring` 存储与迁移（私钥入 OS 钥匙串） | `Phase 2` | `keyring` 离线缓存与许可审查 |
 | 业务备份导入/导出 UI | `Phase 1-β`（WP-08） | npm 离线缓存就绪 + `tsc 7.0.2` 兼容性核验 |
 | 隔离文件与迁移快照的自动回收策略 | GA | 参数锁定门禁；在此之前仅手动清理 |
+| 门户按需启停与持久化端口接线（`DEC-026` B7） | `Phase 1-β`（Wave 2） | 默认关闭、`stop` 撤会话且 `≤500 ms` 清 `.part` 集成测试通过 |

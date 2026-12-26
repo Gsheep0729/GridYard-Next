@@ -1,76 +1,90 @@
-# Windows 切机实测与打包启动单（`platform/windows`）
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+# Windows 10/11 x64 · 从源码到首次互传
 
-> 本分支基于 `main @ 6002382` 派生，已提前完成跨平台代码预修（`plan.rs` Windows 保留名测试、`Cargo.toml` 显式 `io-util`、`typecheck.mjs`、`generate_sbom.py`、`icon.ico`、`tauri.conf.json` 与 `package_windows.ps1`）。切换至 Windows 后无需再配置开发 Agent，直接按下面 3 行执行即可完成**环境检测 → 全栈测试 → Windows 出包**。
+适用于含 T-027 的检出目录。以 `git rev-parse --short HEAD` 记录实测版本。旧平台分支若没有下列开关或文件，先确认拿到的是同一份源码。用普通账户从仓库根目录运行。
 
----
-
-## 1. 一键开始（3 行命令）
-
-```powershell
-git fetch origin
-git checkout platform/windows
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass; .\scripts\setup_windows.ps1 -InstallTools
-```
-
-> 若仅先检查环境缺项（不安装、不构建）：`.\scripts\setup_windows.ps1 -CheckOnly`
-> 若仅产出便携 `.zip` 与 `gridyard-server.exe`（跳过 NSIS/MSI）：加 `-SkipInstaller`
-
----
-
-## 2. 首次切换前置依赖（若 `-CheckOnly` 提示缺失）
-
-用管理员或普通终端执行（按缺项选择）：
+## 1. 检查、构建与启动
 
 ```powershell
-winget install Git.Git
-winget install Rustlang.Rustup
-winget install OpenJS.NodeJS.LTS
-winget install Python.Python.3.12
-winget install Microsoft.EdgeWebView2Runtime
-winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+.\scripts\setup_windows.ps1 -CheckOnly
+.\scripts\setup_windows.ps1 -InstallTools
 ```
 
-可选（用于生成 `.exe` NSIS 安装包与 `.msi`）：
+第一条只检测并写摘要。第二条在基础环境齐备时补装缺少的 Rust 组件、cargo-deny、全局 TypeScript 5 和 license-checker-rseidelsohn，然后执行验证和打包。后续直接运行 `.\scripts\setup_windows.ps1`。可用 Windows PowerShell 5.1 或 PowerShell 7，遵循单位的脚本执行策略。
+
+| 检查项 | 缺失时处理 |
+|---|---|
+| Git、Rust ≥ 1.100 | 安装 Git 和 rustup，运行 `rustup update stable`，用 `rustc -vV` 确认 host 为 `x86_64-pc-windows-msvc`。 |
+| Visual Studio 2022 Build Tools | 在 Visual Studio Installer 勾选「使用 C++ 的桌面开发」、MSVC x64 工具和 Windows SDK。检测用 `vswhere.exe` 或开发者终端里的 `cl.exe`。 |
+| Node.js、Python | 建议 Node 22 LTS 配 npm、Python 3.12（最低 3.10）。重开终端，用 `node -v`、`py -3 -I -V` 检查。没有 `py` 时可用 `python -I`。 |
+| WebView2 Evergreen Runtime | 用系统安装渠道补齐。安装包的 `webviewInstallMode=skip` 不会代装。 |
+| NSIS 和 WiX | 仅需便携包可用 `-SkipInstaller`。制作安装包先装 `cargo install tauri-cli --version "^2" --locked`，首次运行可能下载工具到 Tauri 缓存。构建机需允许获取对应依赖。 |
+
+脚本仅在构建进程中设 `CARGO_NET_OFFLINE=false`。首次开发构建需要依赖源，应用局域网通信不依赖公网。验证覆盖图标、SBOM、前端类型与门户字节一致性、Node 测试、根仓零 GUI、三组 feature、两个 Rust 工作区的格式、clippy、测试和许可，以及桌面 dialog、notification、opener 三插件。`-SkipPackage` 只验不打包，`-SkipTests` 会跳过测试，不作验收凭证。退出 0 表示所选步骤通过，2 表示缺环境，1 表示执行失败。
+
+产物位于 `target\dist\windows\`。按本轮 `SHA256SUMS.txt` 选取文件，忽略目录里未列出的旧包。独立 `gridyard-server.exe` 无须为两台设备的直连启动。需要确保 NSIS 与 MSI 均出包时，运行 `.\scripts\package_windows.ps1 -RequireInstaller`。
 
 ```powershell
-cargo install tauri-cli --version "^2" --locked
+$dist = Resolve-Path 'target\dist\windows'
+$names = Get-Content -LiteralPath "$dist\SHA256SUMS.txt" -Encoding UTF8 | ForEach-Object {
+    $hash, $name = $_ -split '  ', 2
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $dist $name)).Hash -ne $hash) { throw "校验失败 $name" }
+    $name
+}
+$zip = $names | Where-Object { $_ -like '*-portable.zip' }
+$run = Join-Path $env:TEMP ("gy-" + [guid]::NewGuid().ToString('N'))
+Expand-Archive -LiteralPath (Join-Path $dist $zip) -DestinationPath $run
+$env:GY_APP_DATA_DIR = Join-Path $run 'profile-a'
+$env:GY_RECEIVE_DIR = Join-Path $run 'received'
+New-Item -ItemType Directory -Path $env:GY_RECEIVE_DIR | Out-Null
+Start-Process -FilePath (Join-Path $run 'gridyard-desktop.exe')
 ```
 
-> `setup_windows.ps1 -InstallTools` 会自动补齐 `clippy`、`rustfmt`、`cargo-deny`、`typescript@5` 与 `license-checker-rseidelsohn`，不会擅自安装重型 Visual Studio 组件。
+在同一窗口再次执行最后一行应唤回原窗口。并行启动第二个配置时，将 `GY_APP_DATA_DIR` 和 `GY_RECEIVE_DIR` 分别改为新目录（例如 `profile-b` 和 `received-b`），并为 `GY_LISTEN_PORT`、`GY_DISCO_PORT` 指定两个空闲高端口，避免端口占用干扰测试。用第二个配置再次启动，应只唤回它自己的窗口。互斥量 `Local\GridYard-Next.SingleInstance.<hash16>` 与激活管道按规范目录隔离。仅为本次测试设置的环境变量随终端退出而失效。便携包含 SBOM、双许可与第三方声明。试点包未作发布签名，来源不明或系统阻止时停止并记录提示。
 
----
+## 2. 首轮人工验收
 
-## 3. 脚本执行内容与产物位置
+- 在 WebView2 检查 1280×800 和 760×540，自动材质应为 `balanced`，出现显示问题可在「设置」切到纯色。确认常用和附近、中文输入法预编辑、通知拒绝后的托盘计数、关闭隐藏和二开唤回。防火墙只按授权放行专用网络。
+- 用中文和空格文件名从资源管理器拖入未配对会话，核对配对码后再发送。检查已读行、离线发送保稿、实时来信与导航未读数同步。「文件管理」可定位、转发或复制已保存文件的路径，移走测试文件后应显示失效。清记录不得删文件。
+- 群发给两台已配对设备，其中一台暂时不可达。确认逐台结果，恢复连接后仅重试未启动设备，第一台不应重复收到。用第三台设备开启临时中继，双端逐一开启聊天，核对等待态、标题和输入框徽章、关闭以及重连复位。手机传文件默认关闭。
+- **P0-B2** 按 [现场工具箱 §4](docs/phase0/field-kit/README.md) 单独构建原型，填 [W-WEB-01 至 W-PKG-01](docs/phase0/field-kit/b2-windows-manual.template.json)。要求非管理员实测 NSIS、便携包、冷启毫秒和空闲 RSS。交回 `target/phase0/field-reports/b2-windows-manual.json`。
+- **P0-M2 暂受阻**。独立原型 [harness.rs 第 158 行](docs/phase0/workspace/prototypes/m2-fs-atomic/src/harness.rs#L158) 将 `MetadataExt::number_of_links()` 与整数比较。Rust 1.101 的该 API 仅在 nightly 可用，返回 `Option<u32>`。若编译失败，保留命令、`rustc -vV`、首个诊断与退出码，标记实机门禁 `Blocked`。不要跳过硬链接计数检查或代填报告。此项不影响产品构建与 P0-B2。原型修订后在全新测试目录按 [Windows full](docs/phase0/workspace/prototypes/m2-fs-atomic/README.md) 运行，保留 100/100/200 次无覆盖验证原始 `windows.json`，交回 `target/phase0/m2-platform-reports/`。
+- **P0-A** 按 [现场工具箱 §3](docs/phase0/field-kit/README.md) 仅在获准设备间记录 NET-01 至 NET-06 的现场事实，合并六份报告交回 `target/phase0/field-reports/p0-a-survey.json`。无对应现场时标 Blocked。
 
-运行成功后，所有产物与完整文本报告位于 `target\dist\windows\`：
+### 在独立副本构建 P0-B2 原型
 
-| 产物 | 说明 |
-| :--- | :--- |
-| `windows-verify-report.txt` | 环境版本 + 每步 `PASS`/`FAIL`/`SKIP` 收据 |
-| `gridyard-server.exe` | 独立无头协调目录与盲中继服务端 |
-| `gridyard-desktop_0.1.0_windows-x64-portable.zip` | 免安装便携包（含 `sbom.json`、`THIRD_PARTY_NOTICES.md`、`LICENSE-MIT`、`LICENSE-APACHE`） |
-| `*.exe` / `*.msi`（若已装 `cargo-tauri`） | NSIS / MSI 安装包（`webviewInstallMode: skip`，不强连外网下载） |
-| `sbom.json` + `SHA256SUMS.txt` | 统一 SBOM 与全部产物校验和 |
+从仓库根目录另开 PowerShell，确认已安装 Tauri CLI 2 和 TypeScript。产品构建不会生成原型的 `dist`。以下步骤只在 `target` 内准备副本，给 Windows 资源编译器补齐 ICO，并让输出目录与便携包契约一致。沿用当前账户的常规 Cargo 缓存，不沿用 M2 临时环境。
 
----
+```powershell
+$ErrorActionPreference = 'Stop'
+$env:CARGO_NET_OFFLINE = 'false'
+$base = Join-Path $PWD 'target\phase0'
+$env:CARGO_TARGET_DIR = Join-Path $base 'b2-tauri-target'
+$probe = Join-Path $base ("b2-src-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $probe -Force | Out-Null
+foreach ($part in 'frontend', 'tsconfig.json', 'src-tauri') {
+    Copy-Item -LiteralPath "docs\phase0\workspace\prototypes\b1-tauri-linux\$part" -Destination $probe -Recurse
+}
+Copy-Item -LiteralPath 'apps\desktop-tauri\src-tauri\icons\icon.ico' -Destination "$probe\src-tauri\icons\icon.ico"
+Push-Location -LiteralPath $probe
+try {
+    tsc.cmd -p tsconfig.json
+    if ($LASTEXITCODE) { throw '原型前端编译失败' }
+    Copy-Item -LiteralPath frontend\index.html -Destination dist\index.html
+    cargo tauri build --config src-tauri/tauri.windows.conf.json
+    if ($LASTEXITCODE) { throw '原型打包失败' }
+} finally { Pop-Location }
+Compress-Archive -LiteralPath "$env:CARGO_TARGET_DIR\release\gridyard-p0-b1-tauri-linux.exe" -DestinationPath "$base\gridyard-p0-b2-portable.zip" -Force
+```
 
-## 4. Windows 常见提示与实测注意项
+原型按自身配置使用 WebView2 引导器。测量产品时另记产品版本和运行环境，不混用两份收据。
 
-1. **SmartScreen / 未签名提示**：默认产出未签名试跑包，双击时点「更多信息 → 仍要运行」仅限本地验收。
-2. **Windows Defender 防火墙**：首次开启 P2P 或局域网 Web 门户时，仅勾选**专用网络（Private）**放行；不要放行公用网络。
-3. **杀软短暂文件锁定（`ERROR_SHARING_VIOLATION`）**：`gridyard-fs-atomic` 已实现 `MoveFileExW(..., 0)` + 有界重试，测试期间如遇杀软拦截，请在 `windows-verify-report.txt` 附日志。
-4. **单实例命名管道**：Windows 端按「用户名 + 数据目录」隔离管道名（`single_instance.rs`），验证二次打开时请使用同一个 `GY_APP_DATA_DIR`。
-5. **WebView2 运行时**：`tauri.conf.json` 已按零公网原则设为 `webviewInstallMode: { "type": "skip" }`；Win11 一般自带 WebView2，旧版 Win10 需手动预装。
+## 3. 一键收集反馈
 
----
+```powershell
+@('复现步骤与实际结果（请补充）', '预期结果（请补充）', '首次失败及退出码（请补充）') +
+    (Get-Content -LiteralPath 'target\dist\windows\windows-verify-report.txt' -Encoding UTF8) |
+    Set-Content -LiteralPath 'target\windows-feedback.txt' -Encoding UTF8
+```
 
-## 5. `P0-B2` 与 `P0-M2` 实机验收（GA 门禁）
-
-1. 按 [docs/phase0/field-kit/README.md](docs/phase0/field-kit/README.md) 第 4 节执行：
-   - `P0-M2`（`windows.json`）→ 拷回 Linux `target/phase0/m2-platform-reports/windows.json`；
-   - `P0-B2`（复制 `docs/phase0/field-kit/b2-windows-manual.template.json` 实测 `W-WEB-01..W-PKG-01`，普通非管理员账户运行）→ 拷回 Linux `target/phase0/field-reports/b2-windows-manual.json`。
-2. **回传方式**：若在 Windows 发现需要修复的代码或测试断言，直接在本分支提交并推送：
-   ```powershell
-   git push origin platform/windows
-   ```
-   回到主开发机后再由总架构师复审合入 `main`；**切勿直接强推 `main`**。
+补充失败命令的首段错误、系统显示比例与是否复现。分享前去除个人路径、设备地址、正文、配对码和邀请。不要附应用数据目录、数据库、密钥或完整环境变量。

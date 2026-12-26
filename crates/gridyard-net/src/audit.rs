@@ -250,6 +250,8 @@ pub enum Fault {
     /// 本端下一条 `SessionOpen` / `SessionAccept` 把 `chat_relay_policy` 宣告为 `Allow`（模拟 GA 版或
     /// 违规对端；接收端必须按 `Forbid` 处理并记脱敏日志，规格 `01` §12）。
     AdvertiseChatRelayAllow,
+    /// 下一条中继链路模拟旧版端点，Hello 不宣告每会话聊天协商能力。
+    LegacyRelayHello,
 }
 
 #[derive(Default)]
@@ -529,6 +531,7 @@ fn fault_kind(fault: &Fault) -> &'static str {
         Fault::ChatAckInsteadOfMsg => "chat_ack_instead_of_msg",
         Fault::DataRateLimit { .. } => "data_rate_limit",
         Fault::AdvertiseChatRelayAllow => "advertise_chat_relay_allow",
+        Fault::LegacyRelayHello => "legacy_relay_hello",
     }
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! 内部小工具：文件名常量、时钟、随机名、目录落盘与输入校验（不含不安全代码、无新增依赖）。
 
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Component, Path};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -96,7 +96,7 @@ pub(crate) fn path_exists(path: &Path) -> io::Result<bool> {
 #[cfg(unix)]
 pub(crate) fn restrict_to_owner(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    let _ = fs::set_permissions(path, Permissions::from_mode(0o600));
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
 }
 
 #[cfg(not(unix))]

@@ -83,6 +83,8 @@ pub fn make_writable(dir: &Path) -> std::io::Result<()> {
         writable.set_mode(0o755);
         fs::set_permissions(dir, writable)?;
     }
+    #[cfg(not(unix))]
+    let _ = dir;
     Ok(())
 }
 

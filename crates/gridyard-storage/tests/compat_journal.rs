@@ -46,7 +46,10 @@ fn startup_scan_reports_interrupted_compat_publishes_and_never_deletes_user_file
     let completed = intent(2, "done.pdf", &receive);
     let pending = intent(3, "pending.pdf", &receive);
     let journal = storage.compat_journal().unwrap();
-    assert_eq!(journal.path, dir.path().join(JOURNAL));
+    assert_eq!(
+        journal.path,
+        dir.path().canonicalize().unwrap().join(JOURNAL)
+    );
     for record in [&interrupted, &completed, &pending] {
         journal.record(record).unwrap();
     }

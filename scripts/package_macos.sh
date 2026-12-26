@@ -3,7 +3,7 @@
 # End-to-end macOS build & packaging script (bash 3.2+ compatible).
 # Produces under target/dist/macos/:
 #   - gridyard-server (release headless coordinator / blind relay)
-#   - GridYard_<version>_<arch>.dmg (unsigned pilot bundle unless CODESIGN_IDENTITY is set)
+#   - GridYard_<version>_<arch>.dmg (ad-hoc pilot bundle unless CODESIGN_IDENTITY is set)
 #   - sbom.json + SHA256SUMS.txt
 
 set -euo pipefail
@@ -20,7 +20,7 @@ usage() {
 Usage: scripts/package_macos.sh [--arch arm64|x64|universal] [--out-dir <path>] [--skip-tests] [--dry-run] [--help]
 
 Optional signing environment variables:
-  CODESIGN_IDENTITY   Apple Developer ID Application identity (ad-hoc unsigned if omitted)
+  CODESIGN_IDENTITY   Apple Developer ID Application identity (ad-hoc if omitted, no notarization)
   GY_TAURI_TARGET_DIR Override desktop shell target dir (default: target/p1-tauri)
   CARGO_TARGET_DIR    Override core workspace target dir (default: target/p1)
 EOF
@@ -74,129 +74,117 @@ case "${ARCH}" in
     ;;
 esac
 
-TAURI_DIR="${REPO_ROOT}/apps/desktop-tauri/src-tauri"
-CORE_TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target/p1}"
-TAURI_TARGET_DIR="${GY_TAURI_TARGET_DIR:-${REPO_ROOT}/target/p1-tauri}"
-VERSION="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "${TAURI_DIR}/tauri.conf.json")"
-SBOM_PATH="${OUT_DIR}/sbom.json"
-DMG_PATH="${OUT_DIR}/GridYard_${VERSION}_${ARCH}.dmg"
-SERVER_OUT="${OUT_DIR}/gridyard-server"
-
-echo "==> GridYard macOS packaging pipeline"
-echo "    VERSION     = ${VERSION}"
-echo "    ARCH        = ${ARCH} (${RUST_TARGETS})"
-echo "    OUT_DIR     = ${OUT_DIR}"
-echo "    SIGNING     = ${CODESIGN_IDENTITY:-<unsigned pilot build>}"
-echo "    SKIP_TESTS  = ${SKIP_TESTS}"
-
-if [ "${DRY_RUN}" -eq 1 ]; then
-  echo "[dry-run] (cd ${REPO_ROOT}/apps/web-ui && npm ci && node scripts/typecheck.mjs && node scripts/build.mjs --check-portal)"
-  echo "[dry-run] python3 ${REPO_ROOT}/scripts/render_brand_icons.py --check"
-  echo "[dry-run] python3 ${REPO_ROOT}/scripts/generate_sbom.py --online --output ${SBOM_PATH} --check-licenses"
-  echo "[dry-run] build gridyard-server & gridyard-desktop-tauri for: ${RUST_TARGETS}"
-  echo "[dry-run] assemble GridYard.app + Contents/Resources/{sbom.json,THIRD_PARTY_NOTICES.md,LICENSE-MIT,LICENSE-APACHE} -> ${DMG_PATH}"
+# Resolve relative overrides once, before entering either Cargo workspace.
+absolute_path() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$PWD" "$1" ;; esac; }
+[[ -n "$OUT_DIR" ]] || { echo 'error: empty output path' >&2; exit 2; }
+OUT_DIR="$(absolute_path "$OUT_DIR")"
+TAURI_DIR="$REPO_ROOT/apps/desktop-tauri/src-tauri"
+CORE_TARGET_DIR="$(absolute_path "${CARGO_TARGET_DIR:-$REPO_ROOT/target/p1}")"
+TAURI_TARGET_DIR="$(absolute_path "${GY_TAURI_TARGET_DIR:-$REPO_ROOT/target/p1-tauri}")"
+VERSION="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$TAURI_DIR/tauri.conf.json")"
+DMG="GridYard_${VERSION}_${ARCH}.dmg"
+export CARGO_NET_OFFLINE="${CARGO_NET_OFFLINE:-false}"
+SBOM_MODE=--online
+if [[ "$CARGO_NET_OFFLINE" == true ]]; then SBOM_MODE=--offline; fi
+echo "==> GridYard macOS $VERSION ($RUST_TARGETS) -> $OUT_DIR"
+if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+  echo 'Developer ID signing requested. This script does not notarize.'
+else
+  echo 'Local pilot only: ad-hoc code signing, no Developer ID or notarization.'
+fi
+if ((DRY_RUN)); then
+  echo "[dry-run] npm ci, typecheck, portal parity, skip tests=$SKIP_TESTS"
+  echo "[dry-run] python3 -I scripts/render_brand_icons.py --check"
+  echo "[dry-run] python3 -I scripts/generate_sbom.py $SBOM_MODE --output sbom.json --check-licenses"
+  echo "[dry-run] build and verify desktop (--features tauri/custom-protocol) and server: $RUST_TARGETS"
+  echo "[dry-run] codesign and verify GridYard.app + gridyard-server, hdiutil create/verify $DMG, SHA256SUMS.txt"
   exit 0
 fi
+if [[ "$(uname -s)" != Darwin ]]; then echo 'error: macOS required (or use --dry-run)' >&2; exit 1; fi
+xcode-select -p >/dev/null
+xcrun --sdk macosx --show-sdk-path >/dev/null
+for tool in hdiutil codesign lipo plutil shasum; do
+  command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 2; }
+done
+cd "$REPO_ROOT"
+mkdir -p "$OUT_DIR"
+stage="$(mktemp -d "$OUT_DIR/.package.XXXXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+app="$stage/image/GridYard.app"
+binary="$app/Contents/MacOS/gridyard-desktop"
+resources="$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$resources"
 
-if [ "$(uname -s)" != "Darwin" ]; then
-  echo "error: scripts/package_macos.sh must run on macOS (detected $(uname -s)). Use GitHub Actions release.yml or --dry-run." >&2
-  exit 1
-fi
-
-mkdir -p "${OUT_DIR}"
-
-echo "==> [1/6] Frontend check, build, and tests"
+echo '==> Verify frontend, icons and software inventory'
 (
-  cd "${REPO_ROOT}/apps/web-ui"
+  cd apps/web-ui
   npm ci
   node scripts/typecheck.mjs
   node scripts/build.mjs --check-portal
-  if [ "${SKIP_TESTS}" -eq 0 ]; then
+  if ((!SKIP_TESTS)); then
     node --test tests/*.test.mjs ../../crates/gridyard-web-portal/tests/panel_fingerprint.test.mjs
   fi
 )
+python3 -I scripts/render_brand_icons.py --check
+python3 -I scripts/generate_sbom.py "$SBOM_MODE" --output "$stage/sbom.json" --check-licenses
 
-echo "==> [2/6] Verify cross-platform brand icons (PNG/SVG/ICO/ICNS)"
-python3 "${REPO_ROOT}/scripts/render_brand_icons.py" --check
-
-echo "==> [3/6] Unified SBOM generation and license checks"
-python3 "${REPO_ROOT}/scripts/generate_sbom.py" --online --output "${SBOM_PATH}" --check-licenses
-
-echo "==> [4/6] Build gridyard-server (release)"
-if [ "${ARCH}" = "universal" ]; then
-  rustup target add aarch64-apple-darwin x86_64-apple-darwin
-  (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${CORE_TARGET_DIR}" cargo build --release -p gridyard-server --locked --target aarch64-apple-darwin)
-  (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${CORE_TARGET_DIR}" cargo build --release -p gridyard-server --locked --target x86_64-apple-darwin)
-  lipo -create -output "${SERVER_OUT}" \
-    "${CORE_TARGET_DIR}/aarch64-apple-darwin/release/gridyard-server" \
-    "${CORE_TARGET_DIR}/x86_64-apple-darwin/release/gridyard-server"
-else
-  rustup target add "${RUST_TARGETS}"
-  (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${CORE_TARGET_DIR}" cargo build --release -p gridyard-server --locked --target "${RUST_TARGETS}")
-  cp -f "${CORE_TARGET_DIR}/${RUST_TARGETS}/release/gridyard-server" "${SERVER_OUT}"
-fi
-chmod 0755 "${SERVER_OUT}"
-
-echo "==> [5/6] Build GridYard.app (release)"
-APP_STAGE="${OUT_DIR}/dmg-stage"
-APP_DIR="${APP_STAGE}/GridYard.app"
-rm -rf "${APP_STAGE}"
-mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
-
-if [ "${ARCH}" = "universal" ]; then
-  (cd "${TAURI_DIR}" && CARGO_TARGET_DIR="${TAURI_TARGET_DIR}" cargo build --release --locked --target aarch64-apple-darwin)
-  (cd "${TAURI_DIR}" && CARGO_TARGET_DIR="${TAURI_TARGET_DIR}" cargo build --release --locked --target x86_64-apple-darwin)
-  lipo -create -output "${APP_DIR}/Contents/MacOS/gridyard-desktop" \
-    "${TAURI_TARGET_DIR}/aarch64-apple-darwin/release/gridyard-desktop-tauri" \
-    "${TAURI_TARGET_DIR}/x86_64-apple-darwin/release/gridyard-desktop-tauri"
-else
-  (cd "${TAURI_DIR}" && CARGO_TARGET_DIR="${TAURI_TARGET_DIR}" cargo build --release --locked --target "${RUST_TARGETS}")
-  cp -f "${TAURI_TARGET_DIR}/${RUST_TARGETS}/release/gridyard-desktop-tauri" "${APP_DIR}/Contents/MacOS/gridyard-desktop"
-fi
-chmod 0755 "${APP_DIR}/Contents/MacOS/gridyard-desktop"
-
-cp -f "${TAURI_DIR}/icons/icon.icns" "${APP_DIR}/Contents/Resources/icon.icns"
-cp -f "${SBOM_PATH}" "${APP_DIR}/Contents/Resources/sbom.json"
-cp -f "${REPO_ROOT}/THIRD_PARTY_NOTICES.md" "${APP_DIR}/Contents/Resources/THIRD_PARTY_NOTICES.md"
-cp -f "${REPO_ROOT}/LICENSE-MIT" "${APP_DIR}/Contents/Resources/LICENSE-MIT"
-cp -f "${REPO_ROOT}/LICENSE-APACHE" "${APP_DIR}/Contents/Resources/LICENSE-APACHE"
-
-cat > "${APP_DIR}/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>GridYard</string>
-  <key>CFBundleDisplayName</key><string>GridYard</string>
-  <key>CFBundleIdentifier</key><string>com.gridyard.desktop</string>
-  <key>CFBundleVersion</key><string>${VERSION}</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-  <key>CFBundleExecutable</key><string>gridyard-desktop</string>
-  <key>CFBundleIconFile</key><string>icon</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>12.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSLocalNetworkUsageDescription</key><string>GridYard discovers and transfers files directly with devices on your local network.</string>
-</dict>
-</plist>
-EOF
-
-if [ -n "${CODESIGN_IDENTITY:-}" ]; then
-  echo "==> Signing GridYard.app with Developer ID"
-  codesign --force --options runtime --deep --sign "${CODESIGN_IDENTITY}" "${APP_DIR}"
-else
-  echo "==> Ad-hoc signing (unsigned pilot build — local testing only)"
-  codesign --force --deep --sign - "${APP_DIR}" || true
-fi
-
-echo "==> [6/6] Create DMG and SHA256SUMS.txt"
-ln -s /Applications "${APP_STAGE}/Applications"
-rm -f "${DMG_PATH}"
-hdiutil create -volname "GridYard ${VERSION}" -srcfolder "${APP_STAGE}" -ov -format UDZO "${DMG_PATH}"
-rm -rf "${APP_STAGE}"
-
-(
-  cd "${OUT_DIR}"
-  shasum -a 256 "gridyard-server" "$(basename "${DMG_PATH}")" "sbom.json" > SHA256SUMS.txt
-  cat SHA256SUMS.txt
+server_slices=()
+desktop_slices=()
+cpus=()
+for target in $RUST_TARGETS; do
+  echo "==> Build $target"
+  rustup target add "$target"
+  CARGO_TARGET_DIR="$CORE_TARGET_DIR" cargo build --release --locked -p gridyard-server --target "$target"
+  # Match the production mode selected by 'cargo tauri build' for each slice.
+  (cd "$TAURI_DIR" && CARGO_TARGET_DIR="$TAURI_TARGET_DIR" cargo build --release --locked --features tauri/custom-protocol --target "$target")
+  server_slices+=("$CORE_TARGET_DIR/$target/release/gridyard-server")
+  desktop_slices+=("$TAURI_TARGET_DIR/$target/release/gridyard-desktop-tauri")
+  if [[ "$target" == aarch64-* ]]; then cpus+=(arm64); else cpus+=(x86_64); fi
+done
+assemble() {
+  local dest="$1"
+  shift
+  if [[ $# -eq 1 ]]; then cp "$1" "$dest"; else lipo -create "$@" -output "$dest"; fi
+  chmod 0755 "$dest"
+  lipo -info "$dest"
+  lipo "$dest" -verify_arch "${cpus[@]}"
+}
+assemble "$stage/gridyard-server" "${server_slices[@]}"
+assemble "$binary" "${desktop_slices[@]}"
+cp "$TAURI_DIR/icons/icon.icns" "$stage/sbom.json" THIRD_PARTY_NOTICES.md LICENSE-MIT LICENSE-APACHE "$resources/"
+python3 -I - "$TAURI_DIR/tauri.conf.json" "$app/Contents/Info.plist" <<'PY'
+import json, plistlib, sys
+from pathlib import Path
+conf = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+info = dict(
+    CFBundleName=conf["productName"], CFBundleDisplayName=conf["productName"],
+    CFBundleIdentifier=conf["identifier"], CFBundleVersion=conf["version"],
+    CFBundleShortVersionString=conf["version"], CFBundleExecutable="gridyard-desktop",
+    CFBundleIconFile="icon", CFBundlePackageType="APPL", NSHighResolutionCapable=True,
+    LSMinimumSystemVersion=conf["bundle"]["macOS"]["minimumSystemVersion"],
+    NSLocalNetworkUsageDescription="GridYard 需要在本地网络查找设备、聊天和收发文件。",
 )
+Path(sys.argv[2]).write_bytes(plistlib.dumps(info))
+PY
+plutil -lint "$app/Contents/Info.plist"
+# lipo changes executable bytes. Sign only after both slices and all resources are final.
+for item in "$stage/gridyard-server" "$app"; do
+  if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+    codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$item"
+  else
+    codesign --force --sign - "$item"
+  fi
+  codesign --verify --strict --all-architectures --verbose=2 "$item"
+done
+ln -s /Applications "$stage/image/Applications"
+hdiutil create -volname "GridYard $VERSION" -srcfolder "$stage/image" -format UDZO "$stage/$DMG"
+if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+  codesign --force --timestamp --sign "$CODESIGN_IDENTITY" "$stage/$DMG"
+  codesign --verify --verbose=2 "$stage/$DMG"
+fi
+hdiutil verify "$stage/$DMG"
+(cd "$stage" && shasum -a 256 gridyard-server "$DMG" sbom.json > SHA256SUMS.txt)
+for file in gridyard-server "$DMG" sbom.json SHA256SUMS.txt; do
+  mv -f "$stage/$file" "$OUT_DIR/$file"
+done
+(cd "$OUT_DIR" && shasum -a 256 -c SHA256SUMS.txt)

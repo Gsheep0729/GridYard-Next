@@ -258,11 +258,13 @@ fn peer_advertising_allow_is_logged_redacted_and_still_treated_as_forbid() {
             }
             assert_eq!(policy_events(&capture).len(), 2, "no extra policy notes");
 
+            let (stop_tx, stop_rx) = oneshot::channel();
             host.handle
                 .command_tx()
-                .send(NetCommand::StopRelayHost)
+                .send(NetCommand::StopRelayHost { reply: stop_tx })
                 .await
                 .unwrap();
+            stop_rx.await.unwrap().unwrap();
             tokio::time::timeout(Duration::from_secs(2), async {
                 while gridyard_net::audit::relay_counters().live_sockets != 0 {
                     tokio::time::sleep(Duration::from_millis(5)).await;

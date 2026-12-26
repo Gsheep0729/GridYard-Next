@@ -155,7 +155,7 @@ export const CSS_ROOT_VARS = {
   "--gy-z-sticky": "100",
   "--gy-z-popover": "200",
   "--gy-z-modal": "300",
-  "--gy-z-toast": "400",
+  "--gy-z-toast": "250",
   "--gy-sidebar-width": "248px",
   "--gy-topbar-height": "52px",
   "--gy-touch-min": "44px",

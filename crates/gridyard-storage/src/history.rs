@@ -12,6 +12,7 @@
 //! - 物理隔离铁律：本模块的任何命令都不携带私钥、PIN/Token 或信任锚点。
 
 use std::io;
+use std::net::IpAddr;
 use std::thread::JoinHandle;
 
 use rusqlite::{Connection, TransactionBehavior};
@@ -22,11 +23,130 @@ use crate::backup::{self, BackupDocument, BackupSummary, ImportReport};
 use crate::error::{StorageError, invalid_argument, unwide, wide};
 use crate::model::{
     CHAT_COLUMNS, ChatDeliveryState, ChatFilter, ChatMessage, HistoryStats, ITEM_COLUMNS,
-    PEER_CACHE_COLUMNS, PeerCacheEntry, SESSION_COLUMNS, SessionFilter, TerminalState,
-    TransferItem, TransferSession, check_session_id, collect,
+    MAX_DISPLAY_NAME_BYTES, MAX_LIST_LIMIT, PEER_CACHE_COLUMNS, PeerCacheEntry, PeerTier,
+    SESSION_COLUMNS, SessionFilter, TerminalState, TransferItem, TransferSession, check_hex64,
+    check_session_id, collect,
 };
 use crate::prefs::{PreferenceKey, PreferenceValue};
 use crate::schema::{self, LATEST_SCHEMA_VERSION, PragmaSnapshot};
+
+/// `peers_cache.alias` 最大 UTF-8 字节数（`03` §3.2，`DEC-025`）。
+pub const MAX_PEER_ALIAS_BYTES: usize = 64;
+/// `peers_cache.last_addrs_json` 最多保留的地址数（`03` §3.2）。
+pub const MAX_PEER_LAST_ADDRS: usize = 4;
+
+/// 规范化并校验设备备注：`None` 或裁剪后空串存 `NULL`；拒绝任何控制字符（含 `\0`）与 `> 64 B` UTF-8。
+pub fn normalize_peer_alias(alias: Option<&str>) -> Result<Option<String>, StorageError> {
+    let Some(raw) = alias else {
+        return Ok(None);
+    };
+    if raw.chars().any(char::is_control) {
+        return Err(invalid_argument("alias"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > MAX_PEER_ALIAS_BYTES {
+        return Err(invalid_argument("alias"));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+fn is_allowed_peer_last_addr(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            let is_cgnat = octets[0] == 100 && (octets[1] & 0xc0) == 64;
+            let is_tun_bench = octets[0] == 198 && (octets[1] & 0xfe) == 18;
+            if is_cgnat || is_tun_bench {
+                return false;
+            }
+            v4.is_loopback() || v4.is_private() || v4.is_link_local()
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() {
+                return true;
+            }
+            if let Some(mapped) = v6.to_ipv4() {
+                return is_allowed_peer_last_addr(IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// `peers_cache` `v2` 完整行（含备注、最近地址与最近端口；仅展示缓存，非信任依据）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerCacheRecord {
+    /// 对端标识：64 位小写 hex。
+    pub peer_id: String,
+    /// 对端自称展示名。
+    pub display_name: String,
+    /// 用户本地备注（`≤ 64 B` UTF-8，无控制字符）。
+    pub alias: Option<String>,
+    /// 最近地址列表（最多 4 个留域 IP 字面量）。
+    pub last_addrs: Vec<String>,
+    /// 最近 TCP 监听端口（`1..=65535`）。
+    pub last_tcp_port: Option<u16>,
+    /// 最近可见时刻（Unix 毫秒）。
+    pub last_seen_ms: u64,
+    /// 最近可达路径层。
+    pub last_tier: Option<PeerTier>,
+}
+
+/// `peers_cache` `v2` 增量更新载荷（永不覆盖 `alias`，未传字段保留既有值）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerCacheUpsert {
+    /// 对端标识：64 位小写 hex。
+    pub peer_id: String,
+    /// 展示名（`None` 时新行回退 `peer:<前8位>`，既有行保留原值）。
+    pub display_name: Option<String>,
+    /// 最近可见时刻（Unix 毫秒；冲突取较大值）。
+    pub last_seen_ms: u64,
+    /// 最近路径层（`None` 时保留既有值）。
+    pub last_tier: Option<PeerTier>,
+    /// 最近地址列表（`None` 时保留既有值；传入则校验上限 4 且为留域 IP 字面量）。
+    pub last_addrs: Option<Vec<String>>,
+    /// 最近端口（`None` 时保留既有值；传入须 `>= 1`）。
+    pub last_tcp_port: Option<u16>,
+}
+
+impl PeerCacheUpsert {
+    /// 字段级校验。
+    pub fn validate(&self) -> Result<(), StorageError> {
+        check_hex64(&self.peer_id, "peer_id")?;
+        if let Some(name) = &self.display_name
+            && (name.is_empty() || name.len() > MAX_DISPLAY_NAME_BYTES || name.contains('\0'))
+        {
+            return Err(invalid_argument("display_name"));
+        }
+        wide(self.last_seen_ms, "last_seen_ms")?;
+        if let Some(addrs) = &self.last_addrs {
+            if addrs.len() > MAX_PEER_LAST_ADDRS {
+                return Err(invalid_argument("last_addrs"));
+            }
+            for text in addrs {
+                let ip: IpAddr = text.parse().map_err(|_| invalid_argument("last_addrs"))?;
+                if !is_allowed_peer_last_addr(ip) {
+                    return Err(invalid_argument("last_addrs"));
+                }
+            }
+        }
+        if let Some(port) = self.last_tcp_port
+            && port == 0
+        {
+            return Err(invalid_argument("last_tcp_port"));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn fallback_display_name(peer_id: &str) -> String {
+    let prefix: String = peer_id.chars().take(8).collect();
+    format!("peer:{prefix}")
+}
 
 /// 历史库 Actor 的有界队列容量（`03` §1）。
 pub const STORAGE_QUEUE_CAPACITY: usize = 512;
@@ -67,8 +187,8 @@ pub(crate) enum HistoryCommand {
         reply: Reply<bool>,
     },
     /// 写入封闭键集内的偏好。
-    SetPreference {
-        value: PreferenceValue,
+    SetPreferences {
+        values: Vec<PreferenceValue>,
         reply: Reply<()>,
     },
     /// 更新对端展示缓存。
@@ -103,6 +223,55 @@ pub(crate) enum HistoryCommand {
     },
     /// 列出对端展示缓存。
     ListPeerCache { reply: Reply<Vec<PeerCacheEntry>> },
+    /// 增量更新已配对对端的 `v2` 展示缓存（绝不覆盖 `alias`）。
+    UpsertKnownPeer {
+        row: PeerCacheUpsert,
+        reply: Reply<()>,
+    },
+    /// 更新或清除设备备注。
+    SetPeerAlias {
+        peer_id: String,
+        alias: Option<String>,
+        fallback_display_name: String,
+        now_ms: u64,
+        reply: Reply<Option<String>>,
+    },
+    /// 按 `last_seen_ms DESC, peer_id ASC` 列出 `v2` 对端展示缓存。
+    ListKnownPeerCache {
+        limit: u32,
+        reply: Reply<Vec<PeerCacheRecord>>,
+    },
+    /// B4：按合并游标读取单对端历史时间线。
+    ListPeerTimeline {
+        query: crate::wave2_queries::PeerTimelineQuery,
+        reply: Reply<crate::wave2_queries::PeerTimelinePage>,
+    },
+    /// B4：聚合最近会话列表。
+    ListRecentConversations {
+        limit: u32,
+        last_viewed: std::collections::HashMap<String, u64>,
+        reply: Reply<crate::wave2_queries::RecentConversationsPage>,
+    },
+    /// B18：查询已完整保存的接收文件分页。
+    ListReceivedFiles {
+        query: crate::wave2_queries::ReceivedFilesQuery,
+        reply: Reply<crate::wave2_queries::ReceivedFilesPageRows>,
+    },
+    /// B18：列出全部已保存的接收文件原始行（供 `ClearMissingReceivedRecords` 边界核查）。
+    ListAllReceivedFileRows {
+        reply: Reply<Vec<crate::wave2_queries::ReceivedFileRow>>,
+    },
+    /// B18：仅硬删 `transfer_items` 行（严禁删父会话、严禁删磁盘）。
+    RemoveReceivedRecords {
+        item_ids: Vec<String>,
+        reply: Reply<crate::wave2_queries::RemoveRecordsResult>,
+    },
+    /// B16 / DEC-028a：同一快照内读取定位目标、方向和父会话终态。
+    GetReceivedItemForReveal {
+        session_id: String,
+        file_index: u32,
+        reply: Reply<Option<(crate::model::SessionDirection, TerminalState, TransferItem)>>,
+    },
     /// 各表行数。
     Stats { reply: Reply<HistoryStats> },
     /// 版本与 PRAGMA 读回。
@@ -135,8 +304,10 @@ impl HistoryCommand {
                 | Self::UpsertTransferItem { .. }
                 | Self::InsertChatMessage { .. }
                 | Self::UpdateChatDelivery { .. }
-                | Self::SetPreference { .. }
+                | Self::SetPreferences { .. }
                 | Self::UpsertPeerCache { .. }
+                | Self::UpsertKnownPeer { .. }
+                | Self::SetPeerAlias { .. }
                 | Self::ImportBackup { .. }
         )
     }
@@ -159,7 +330,7 @@ impl HistoryCommand {
             UpsertTransferItem,
             InsertChatMessage,
             UpdateChatDelivery,
-            SetPreference,
+            SetPreferences,
             UpsertPeerCache,
             ListSessions,
             GetSession,
@@ -167,6 +338,15 @@ impl HistoryCommand {
             ListChatMessages,
             GetPreference,
             ListPeerCache,
+            UpsertKnownPeer,
+            SetPeerAlias,
+            ListKnownPeerCache,
+            ListPeerTimeline,
+            ListRecentConversations,
+            ListReceivedFiles,
+            ListAllReceivedFileRows,
+            RemoveReceivedRecords,
+            GetReceivedItemForReveal,
             Stats,
             Meta,
             ExportBackup,
@@ -341,9 +521,24 @@ impl HistoryHandle {
 
     /// 写入封闭键集内的偏好（严格类型）。
     pub async fn set_preference(&self, value: PreferenceValue) -> Result<(), StorageError> {
+        self.write_preferences(vec![value]).await
+    }
+
+    /// B7: only an explicit port is saved, atomically with enabled=true.
+    pub async fn save_portal_start(&self, port: Option<u16>) -> Result<(), StorageError> {
+        let mut values = vec![PreferenceValue::WebPortalEnabled(true)];
+        if let Some(port) = port {
+            values.push(PreferenceValue::WebPortalPort(port));
+        }
+        self.write_preferences(values).await
+    }
+
+    async fn write_preferences(&self, values: Vec<PreferenceValue>) -> Result<(), StorageError> {
         self.writable()?;
-        value.validate()?;
-        self.request(move |reply| HistoryCommand::SetPreference { value, reply })
+        for value in &values {
+            value.validate()?;
+        }
+        self.request(move |reply| HistoryCommand::SetPreferences { values, reply })
             .await
     }
 
@@ -408,6 +603,141 @@ impl HistoryHandle {
     pub async fn list_peer_cache(&self) -> Result<Vec<PeerCacheEntry>, StorageError> {
         self.request(|reply| HistoryCommand::ListPeerCache { reply })
             .await
+    }
+
+    /// 增量更新已配对对端的 `v2` 展示缓存（保留既有 `alias`）。
+    pub async fn upsert_known_peer(&self, row: PeerCacheUpsert) -> Result<(), StorageError> {
+        self.writable()?;
+        row.validate()?;
+        self.request(move |reply| HistoryCommand::UpsertKnownPeer { row, reply })
+            .await
+    }
+
+    /// 更新或清除设备备注（返回规范化后的值）。
+    pub async fn set_peer_alias(
+        &self,
+        peer_id: String,
+        alias: Option<String>,
+        fallback_display_name: String,
+        now_ms: u64,
+    ) -> Result<Option<String>, StorageError> {
+        self.writable()?;
+        check_hex64(&peer_id, "peer_id")?;
+        let normalized = normalize_peer_alias(alias.as_deref())?;
+        if fallback_display_name.is_empty()
+            || fallback_display_name.len() > MAX_DISPLAY_NAME_BYTES
+            || fallback_display_name.contains('\0')
+        {
+            return Err(invalid_argument("display_name"));
+        }
+        wide(now_ms, "now_ms")?;
+        self.request(move |reply| HistoryCommand::SetPeerAlias {
+            peer_id,
+            alias: normalized,
+            fallback_display_name,
+            now_ms,
+            reply,
+        })
+        .await
+    }
+
+    /// 按 `last_seen_ms DESC, peer_id ASC` 列出 `v2` 对端展示缓存。
+    pub async fn list_known_peer_cache(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<PeerCacheRecord>, StorageError> {
+        if limit == 0 || limit > MAX_LIST_LIMIT {
+            return Err(invalid_argument("limit"));
+        }
+        self.request(move |reply| HistoryCommand::ListKnownPeerCache { limit, reply })
+            .await
+    }
+
+    /// B4：按合并游标读取单对端历史时间线。
+    pub async fn list_peer_timeline(
+        &self,
+        query: crate::wave2_queries::PeerTimelineQuery,
+    ) -> Result<crate::wave2_queries::PeerTimelinePage, StorageError> {
+        query.validate()?;
+        self.request(move |reply| HistoryCommand::ListPeerTimeline { query, reply })
+            .await
+    }
+
+    /// B4：聚合最近会话列表。
+    pub async fn list_recent_conversations(
+        &self,
+        limit: u32,
+        last_viewed: std::collections::HashMap<String, u64>,
+    ) -> Result<crate::wave2_queries::RecentConversationsPage, StorageError> {
+        if limit == 0 || limit > crate::wave2_queries::MAX_RECENT_CONVERSATIONS_LIMIT {
+            return Err(invalid_argument("limit"));
+        }
+        self.request(move |reply| HistoryCommand::ListRecentConversations {
+            limit,
+            last_viewed,
+            reply,
+        })
+        .await
+    }
+
+    /// B18：查询已完整保存的接收文件分页。
+    pub async fn list_received_files(
+        &self,
+        query: crate::wave2_queries::ReceivedFilesQuery,
+    ) -> Result<crate::wave2_queries::ReceivedFilesPageRows, StorageError> {
+        query.validate()?;
+        self.request(move |reply| HistoryCommand::ListReceivedFiles { query, reply })
+            .await
+    }
+
+    /// B18：列出全部已保存接收文件行（仅供 `ClearMissingReceivedRecords` 逐项只读检查）。
+    pub async fn list_all_received_file_rows(
+        &self,
+    ) -> Result<Vec<crate::wave2_queries::ReceivedFileRow>, StorageError> {
+        self.request(|reply| HistoryCommand::ListAllReceivedFileRows { reply })
+            .await
+    }
+
+    /// B18：仅硬删 `transfer_items` 已保存的接收记录行（严禁删父会话、严禁碰磁盘）。
+    pub async fn remove_received_records(
+        &self,
+        item_ids: Vec<String>,
+    ) -> Result<crate::wave2_queries::RemoveRecordsResult, StorageError> {
+        self.writable()?;
+        if item_ids.is_empty() || item_ids.len() > crate::wave2_queries::MAX_REMOVE_RECEIVED_RECORDS
+        {
+            return Err(invalid_argument("item_ids"));
+        }
+        self.request(move |reply| HistoryCommand::RemoveReceivedRecords { item_ids, reply })
+            .await
+    }
+
+    /// B16：只读获取某会话指定条目的方向与记录。
+    pub async fn get_received_item_for_reveal(
+        &self,
+        session_id: String,
+        file_index: u32,
+    ) -> Result<Option<(crate::model::SessionDirection, TransferItem)>, StorageError> {
+        Ok(self
+            .get_received_item_for_host(session_id, file_index)
+            .await?
+            .map(|(direction, _, item)| (direction, item)))
+    }
+
+    /// DEC-028a：同一查询重查条目及其父会话，避免对两次独立查询结果做授权。
+    pub async fn get_received_item_for_host(
+        &self,
+        session_id: String,
+        file_index: u32,
+    ) -> Result<Option<(crate::model::SessionDirection, TerminalState, TransferItem)>, StorageError>
+    {
+        check_session_id(&session_id)?;
+        self.request(move |reply| HistoryCommand::GetReceivedItemForReveal {
+            session_id,
+            file_index,
+            reply,
+        })
+        .await
     }
 
     /// 各表行数。
@@ -595,8 +925,8 @@ fn execute(connection: &mut Connection, command: HistoryCommand) -> Outcome {
             let _ = reply.send(result);
             outcome
         }
-        HistoryCommand::SetPreference { value, reply } => {
-            let result = set_preference(connection, &value);
+        HistoryCommand::SetPreferences { values, reply } => {
+            let result = set_preferences(connection, &values);
             let outcome = Outcome::from_result(&result);
             let _ = reply.send(result);
             outcome
@@ -635,6 +965,80 @@ fn execute(connection: &mut Connection, command: HistoryCommand) -> Outcome {
         }
         HistoryCommand::ListPeerCache { reply } => {
             let _ = reply.send(list_peer_cache(connection));
+            Outcome::Read
+        }
+        HistoryCommand::UpsertKnownPeer { row, reply } => {
+            let result = upsert_known_peer(connection, &row);
+            let outcome = Outcome::from_result(&result);
+            let _ = reply.send(result);
+            outcome
+        }
+        HistoryCommand::SetPeerAlias {
+            peer_id,
+            alias,
+            fallback_display_name,
+            now_ms,
+            reply,
+        } => {
+            let result = set_peer_alias(
+                connection,
+                &peer_id,
+                alias.as_deref(),
+                &fallback_display_name,
+                now_ms,
+            );
+            let outcome = Outcome::from_result(&result);
+            let _ = reply.send(result);
+            outcome
+        }
+        HistoryCommand::ListKnownPeerCache { limit, reply } => {
+            let _ = reply.send(list_known_peer_cache(connection, limit));
+            Outcome::Read
+        }
+        HistoryCommand::ListPeerTimeline { query, reply } => {
+            let _ = reply.send(crate::wave2_queries::list_peer_timeline(connection, &query));
+            Outcome::Read
+        }
+        HistoryCommand::ListRecentConversations {
+            limit,
+            last_viewed,
+            reply,
+        } => {
+            let _ = reply.send(crate::wave2_queries::list_recent_conversations(
+                connection,
+                limit,
+                &last_viewed,
+            ));
+            Outcome::Read
+        }
+        HistoryCommand::ListReceivedFiles { query, reply } => {
+            let _ = reply.send(crate::wave2_queries::list_received_files(
+                connection, &query,
+            ));
+            Outcome::Read
+        }
+        HistoryCommand::ListAllReceivedFileRows { reply } => {
+            let _ = reply.send(crate::wave2_queries::list_all_received_file_rows(
+                connection,
+            ));
+            Outcome::Read
+        }
+        HistoryCommand::RemoveReceivedRecords { item_ids, reply } => {
+            let result = crate::wave2_queries::remove_received_records(connection, &item_ids);
+            let outcome = Outcome::from_result(&result);
+            let _ = reply.send(result);
+            outcome
+        }
+        HistoryCommand::GetReceivedItemForReveal {
+            session_id,
+            file_index,
+            reply,
+        } => {
+            let _ = reply.send(crate::wave2_queries::get_received_item_for_reveal(
+                connection,
+                &session_id,
+                file_index,
+            ));
             Outcome::Read
         }
         HistoryCommand::Stats { reply } => {
@@ -745,17 +1149,19 @@ fn update_chat_delivery(
     Ok(changed == 1)
 }
 
-fn set_preference(
+fn set_preferences(
     connection: &mut Connection,
-    value: &PreferenceValue,
+    values: &[PreferenceValue],
 ) -> Result<(), StorageError> {
-    value.validate()?;
     let transaction = begin(connection)?;
-    transaction.execute(
-        "INSERT INTO app_preferences (key, value_json) VALUES (?1, ?2) \
+    for value in values {
+        value.validate()?;
+        transaction.execute(
+            "INSERT INTO app_preferences (key, value_json) VALUES (?1, ?2) \
          ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-        rusqlite::params![value.key().as_str(), value.to_json().to_string()],
-    )?;
+            rusqlite::params![value.key().as_str(), value.to_json().to_string()],
+        )?;
+    }
     transaction.commit()?;
     Ok(())
 }
@@ -876,6 +1282,104 @@ fn list_peer_cache(connection: &Connection) -> Result<Vec<PeerCacheEntry>, Stora
     )?)
 }
 
+fn upsert_known_peer(
+    connection: &mut Connection,
+    row: &PeerCacheUpsert,
+) -> Result<(), StorageError> {
+    row.validate()?;
+    let has_display_name = row.display_name.is_some();
+    let display_name = row
+        .display_name
+        .clone()
+        .unwrap_or_else(|| fallback_display_name(&row.peer_id));
+    let has_addrs = row.last_addrs.is_some();
+    let last_addrs_json = match &row.last_addrs {
+        Some(addrs) => serde_json::to_string(addrs)?,
+        None => "[]".to_owned(),
+    };
+    let last_tier = row.last_tier.map(|tier| tier.as_str().to_owned());
+    let last_tcp_port = row.last_tcp_port.map(i64::from);
+    let last_seen_ms = wide(row.last_seen_ms, "last_seen_ms")?;
+    let transaction = begin(connection)?;
+    transaction.execute(
+        "INSERT INTO peers_cache (peer_id, display_name, last_seen_ms, last_tier, alias, last_addrs_json, last_tcp_port) \
+         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6) \
+         ON CONFLICT(peer_id) DO UPDATE SET \
+         display_name = CASE WHEN ?7 THEN excluded.display_name ELSE peers_cache.display_name END, \
+         last_seen_ms = MAX(peers_cache.last_seen_ms, excluded.last_seen_ms), \
+         last_tier = COALESCE(excluded.last_tier, peers_cache.last_tier), \
+         last_addrs_json = CASE WHEN ?8 THEN excluded.last_addrs_json ELSE peers_cache.last_addrs_json END, \
+         last_tcp_port = COALESCE(excluded.last_tcp_port, peers_cache.last_tcp_port)",
+        rusqlite::params![
+            row.peer_id,
+            display_name,
+            last_seen_ms,
+            last_tier,
+            last_addrs_json,
+            last_tcp_port,
+            has_display_name,
+            has_addrs,
+        ],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn set_peer_alias(
+    connection: &mut Connection,
+    peer_id: &str,
+    alias: Option<&str>,
+    fallback_name: &str,
+    now_ms: u64,
+) -> Result<Option<String>, StorageError> {
+    check_hex64(peer_id, "peer_id")?;
+    let normalized = normalize_peer_alias(alias)?;
+    let seen = wide(now_ms, "now_ms")?;
+    let transaction = begin(connection)?;
+    transaction.execute(
+        "INSERT INTO peers_cache (peer_id, display_name, last_seen_ms, last_tier, alias, last_addrs_json, last_tcp_port) \
+         VALUES (?1, ?2, ?3, NULL, ?4, '[]', NULL) \
+         ON CONFLICT(peer_id) DO UPDATE SET alias = excluded.alias",
+        rusqlite::params![peer_id, fallback_name, seen, normalized],
+    )?;
+    transaction.commit()?;
+    Ok(normalized)
+}
+
+fn list_known_peer_cache(
+    connection: &Connection,
+    limit: u32,
+) -> Result<Vec<PeerCacheRecord>, StorageError> {
+    Ok(collect(
+        connection,
+        "SELECT peer_id, display_name, last_seen_ms, last_tier, alias, last_addrs_json, last_tcp_port \
+         FROM peers_cache ORDER BY last_seen_ms DESC, peer_id ASC LIMIT ?1",
+        [i64::from(limit)],
+        |row| {
+            let addrs_json: String = row.get(5)?;
+            let last_addrs: Vec<String> = serde_json::from_str::<Vec<String>>(&addrs_json)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|text| text.parse::<IpAddr>().is_ok_and(is_allowed_peer_last_addr))
+                .take(MAX_PEER_LAST_ADDRS)
+                .collect();
+            let port_raw: Option<i64> = row.get(6)?;
+            let last_tcp_port = port_raw
+                .and_then(|value| u16::try_from(value).ok())
+                .filter(|&port| port >= 1);
+            Ok(PeerCacheRecord {
+                peer_id: row.get(0)?,
+                display_name: row.get(1)?,
+                last_seen_ms: unwide(row.get(2)?, 2)?,
+                last_tier: row.get(3)?,
+                alias: row.get(4)?,
+                last_addrs,
+                last_tcp_port,
+            })
+        },
+    )?)
+}
+
 fn stats(connection: &Connection) -> Result<HistoryStats, StorageError> {
     let counts: (i64, i64, i64, i64) = connection.query_row(
         "SELECT (SELECT COUNT(*) FROM transfer_sessions), (SELECT COUNT(*) FROM transfer_items), \
@@ -912,4 +1416,29 @@ fn meta(connection: &Connection) -> Result<HistoryMeta, StorageError> {
             .map(|(_, max, _)| max),
         pragmas: schema::read_pragmas(connection)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portal_start_uses_one_transaction_even_when_port_write_fails() -> Result<(), StorageError> {
+        let mut db = Connection::open_in_memory()?;
+        for (_, ddl) in schema::MIGRATIONS {
+            db.execute_batch(ddl)?;
+        }
+        db.execute_batch(
+            "CREATE TRIGGER reject_port BEFORE INSERT ON app_preferences
+              WHEN NEW.key = 'web_portal_port' BEGIN SELECT RAISE(ABORT, 'test error'); END;",
+        )?;
+        let values = [
+            PreferenceValue::WebPortalEnabled(true),
+            PreferenceValue::WebPortalPort(8444),
+        ];
+        assert!(set_preferences(&mut db, &values).is_err());
+        assert_eq!(get_preference(&db, PreferenceKey::WebPortalEnabled)?, None);
+        assert_eq!(get_preference(&db, PreferenceKey::WebPortalPort)?, None);
+        Ok(())
+    }
 }

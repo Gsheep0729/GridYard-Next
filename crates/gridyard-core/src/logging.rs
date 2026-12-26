@@ -32,6 +32,8 @@ pub const REDACTED_PRIVATE_KEY: &str = "[REDACTED PRIVATE KEY]";
 pub const REDACTED_HOME_PATH: &str = "[REDACTED HOME PATH]";
 /// 承载令牌的 `WS` 子协议前缀。
 const WS_TOKEN_PREFIX: &str = "gridyard-portal-token.v1.";
+/// 裸 `GYR1-` 中继邀请整串前缀（误传入日志文本时同样就地抹除）。
+const RELAY_INVITE_PREFIX: &str = "GYR1-";
 /// `Bearer` 之后凭据的最小长度（更短的按普通词处理）。
 const MIN_CREDENTIAL_CHARS: usize = 8;
 
@@ -99,6 +101,20 @@ pub fn redact(input: &str) -> String {
                 out.push_str(REDACTED);
                 rest = after;
                 continue;
+            }
+            if word_len > RELAY_INVITE_PREFIX.len()
+                && starts_with_ignore_case(word, RELAY_INVITE_PREFIX)
+            {
+                let payload = &word[RELAY_INVITE_PREFIX.len()..];
+                let b64_len = payload
+                    .bytes()
+                    .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                    .count();
+                if b64_len >= MIN_CREDENTIAL_CHARS {
+                    out.push_str(REDACTED);
+                    rest = &rest[RELAY_INVITE_PREFIX.len() + b64_len..];
+                    continue;
+                }
             }
             if word.eq_ignore_ascii_case("bearer")
                 && let Some((gap, credential)) = split_bearer_credential(after)
@@ -193,6 +209,8 @@ const SENSITIVE_FIELDS: &[&str] = &[
     "spake2_msg",
     "key_confirm_mac",
     "api_key",
+    "ticket_id",
+    "invite_code",
 ];
 
 /// 以这些后缀结尾的字段名同样整值视为敏感。
@@ -999,5 +1017,66 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(2));
         assert!(unix_time_ms() >= first);
         assert!(first > 1_700_000_000_000);
+    }
+
+    #[test]
+    fn redacts_relay_invite_ticket_id_and_invite_code_without_hurting_normal_text() {
+        for name in ["ticket_id", "TICKET_ID", "invite_code", "INVITE_CODE"] {
+            assert!(is_sensitive_field(name), "{name} must be sensitive");
+        }
+        for name in ["device_name", "relay_addr", "role"] {
+            assert!(!is_sensitive_field(name), "{name} must not be sensitive");
+        }
+
+        let invite = "GYR1-eyJyZWxheV9hZGRyIjoiMTkyLjE2OC4xLjE6OTA5MCIsInRpY2tldF9pZCI6IjAxMjMifQ";
+        let lower_invite = invite.to_ascii_lowercase();
+        let samples = [
+            (format!("issued {invite}"), format!("issued {REDACTED}")),
+            (
+                format!("issued {lower_invite}."),
+                format!("issued {REDACTED}."),
+            ),
+            (
+                format!(r#"{{"invite":"{invite}"}}"#),
+                format!(r#"{{"invite":"{REDACTED}"}}"#),
+            ),
+            (
+                "ticket_id=0123456789abcdef0123456789abcdef".to_owned(),
+                format!("ticket_id={REDACTED}"),
+            ),
+            (
+                r#"invite_code="SECRET-CODE-99""#.to_owned(),
+                format!(r#"invite_code="{REDACTED}""#),
+            ),
+        ];
+        for (input, expected) in samples {
+            let once = redact(&input);
+            assert_eq!(once, expected, "input={input}");
+            assert_eq!(redact(&once), once, "idempotency failed for {input}");
+            assert!(!once.contains(invite));
+            assert!(!once.contains("0123456789abcdef0123456789abcdef"));
+            assert!(!once.contains("SECRET-CODE-99"));
+        }
+
+        let benign = "device_name=室友笔记本 note=normal GYR1-ok peer=abcdef01";
+        assert_eq!(redact(benign), benign);
+
+        let sink = Arc::new(MemoryLogSink::new());
+        let subscriber = RedactingSubscriber::new(sink.clone(), LevelFilter::INFO);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(
+                ticket_id = "0123456789abcdef0123456789abcdef",
+                invite_code = invite,
+                device_name = "AliceLaptop",
+                "relay join failed with {invite}"
+            );
+        });
+        let lines = sink.lines();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("ticket_id=[REDACTED]"), "{}", lines[0]);
+        assert!(lines[0].contains("invite_code=[REDACTED]"), "{}", lines[0]);
+        assert!(lines[0].contains("relay join failed with [REDACTED]"));
+        assert!(lines[0].contains("AliceLaptop"), "{}", lines[0]);
+        assert!(!lines[0].contains(invite));
     }
 }

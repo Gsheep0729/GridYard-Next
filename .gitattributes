@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Enforce LF line endings across all OS checkouts so Windows core.autocrlf=true
+# does not drift embedded web-portal assets, shell scripts, or SHA-256 baselines.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.ico binary
+*.icns binary
+*.jpg binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.deb binary
+*.dmg binary
+*.exe binary
+*.msi binary

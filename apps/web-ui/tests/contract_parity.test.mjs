@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webUiRoot = resolve(here, "..");
@@ -34,7 +34,7 @@ async function loadTsModule(relPath, outName) {
     outfile,
     logLevel: "silent",
   });
-  return import(outfile);
+  return import(pathToFileURL(outfile).href);
 }
 
 const schemas = await loadTsModule("shared/schemas.ts", "schemas");
@@ -49,6 +49,83 @@ const coreDtos = JSON.parse(
 const errorCodesFx = JSON.parse(
   readFileSync(resolve(repoRoot, "crates/gridyard-proto/tests/fixtures/error_codes.v1.json"), "utf8"),
 );
+
+describe("T-027 v1.4 cross-language parity and desktop-only item locators", () => {
+  const vectors = JSON.parse(
+    readFileSync(resolve(repoRoot, "crates/gridyard-core/tests/fixtures/core_dtos.v1_4_t027.json"), "utf8"),
+  );
+  const command = schemas.coreCommandSchema;
+  const event = schemas.coreEventSchema;
+
+  it("round-trips new vectors and matches the complete Rust tag registry", () => {
+    assert.equal(vectors.schema, "gridyard.core_dto.v1_4_t027");
+    assert.equal(vectors.u64Encoding, "decimal-string");
+    const rust = readFileSync(resolve(repoRoot, "crates/gridyard-core/src/dto.rs"), "utf8");
+    const registries = [...rust.matchAll(/pub const TAGS:[^=]+=\s*&\[([^\]]*)\]/g)];
+    assert.equal(registries.length, 2);
+    for (const [i, schema, size, examples] of [[0, command, 37, vectors.commands], [1, event, 46, vectors.events]]) {
+      const tags = schema.options.map((s) => s.shape.type.value).sort();
+      assert.equal(tags.length, size);
+      assert.deepEqual(tags, [...registries[i][1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]).sort());
+      assert.ok(examples.length >= 4);
+      for (const vec of examples) assert.deepEqual(schema.parse(vec.json), vec.json, vec.name);
+    }
+    assert.ok(vectors.invalid.length >= 10);
+    for (const vec of vectors.invalid) {
+      const schema = vec.kind === "command" ? command : event;
+      assert.equal(schema.safeParse(vec.json).success, false, vec.name);
+    }
+  });
+
+  it("rejects stale shapes, ambiguous recipients, unknown codes and inconsistent results", () => {
+    const peer_id = "a".repeat(64);
+    const batch_id = "1".repeat(32);
+    for (const session_id of [undefined, null, 1, "0", "01", "+1", "18446744073709551616"]) {
+      assert.equal(event.safeParse({ type: "relay_chat_policy_changed", peer_id, session_id, state: "allowed" }).success, false);
+      assert.equal(command.safeParse({ type: "set_relay_chat_policy", peer_id, session_id, allow: true }).success, false);
+    }
+    const target = { peer_id, addresses: [], tcp_port: 35200 };
+    assert.ok(command.safeParse({ type: "send_chat", target, body: "你好" }).success);
+    for (const type of ["probe", "start_pairing"]) assert.equal(command.safeParse({ type, target }).success, false);
+    const start = { type: "broadcast_files", targets: [target], batch_id, sources: ["/tmp/讲义.pdf"] };
+    const tooMany = Array.from({ length: 11 }, (_, i) => ({ ...target, peer_id: String(i).padStart(64, "0") }));
+    for (const patch of [{ targets: [target, target] }, { targets: tooMany }, { batch_id: null }, { batch_id: "" }]) {
+      assert.equal(command.safeParse({ ...start, ...patch }).success, false);
+    }
+    const row = { peer_id, started: false, code: "TrustRequired", session_id: null };
+    const report = { type: "broadcast_start_report", batch_id, results: [row] };
+    for (const results of [[], [row, row], [{ ...row, session_id: undefined }], [{ ...row, code: null }],
+      [{ ...row, started: true, code: null, session_id: "0".repeat(32) }], [{ ...row, path: "/tmp/item" }]]) {
+      assert.equal(event.safeParse({ ...report, results }).success, false);
+    }
+    for (const { code } of errorCodesFx.codes) {
+      assert.ok(event.safeParse({ ...report, results: [{ ...row, code }] }).success, code);
+    }
+  });
+
+  it("accepts only record keys and one verified path returned by the host", () => {
+    const locator = { session_id: "a".repeat(32), item_index: 0xffff_ffff };
+    for (const schema of [schemas.resolveSavedItemForForwardArgsSchema, schemas.copySavedItemPathArgsSchema]) {
+      assert.deepEqual(schema.parse(locator), locator);
+      for (const patch of [{ path: "/tmp/fake" }, { finalPath: "/tmp/fake" }, { session_id: "Q".repeat(32) },
+        { item_index: -1 }, { item_index: 3.1 }, { item_index: "1" }, { item_index: 0x1_0000_0000 }]) {
+        assert.equal(schema.safeParse({ ...locator, ...patch }).success, false);
+      }
+    }
+    for (const path of ["/tmp/测试.pdf", "C:\\接收\\讲义.pdf", "\\\\?\\C:\\资料\\长文件名",
+      "\\\\machine\\share\\资料.pdf", "\\\\?\\UNC\\server\\share\\file"]) {
+      assert.equal(schemas.savedItemPathSchema.parse(path), path);
+      assert.ok(command.safeParse({ type: "send_files", sources: [path], target: {
+        peer_id: "b".repeat(64), tcp_port: 35200, addresses: ["192.168.0.2"],
+      } }).success);
+    }
+    for (const bad of [null, ["/file"], { path: "/file" }, "file", "/", "/tmp/../bad", "C:\\bad\0path",
+      "//?/GLOBALROOT/device", "C:\\file:other", "C:\\bad*path", "\\\\?\\C:/path", "/tmp/./file",
+      "\\\\?\\GLOBALROOT\\bad", "\\\\?\\UNC\\server\\share\\..\\x", "\\\\.\\device\\test", "\\\\server\\share"]) {
+      assert.equal(schemas.savedItemPathSchema.safeParse(bad).success, false);
+    }
+  });
+});
 
 describe("core_dtos.v1.json <-> Zod v4 bidirectional parity", () => {
   it("accepts every valid command vector from core_dtos.v1.json", () => {
@@ -311,6 +388,81 @@ describe("core_dtos.v1_2_ext.json <-> Zod v4 DEC-023 parity", () => {
   });
 });
 
+describe("core_dtos.v1_3_wave1.json <-> Zod v4 Wave 1 parity", () => {
+  const wave1Path = resolve(
+    repoRoot,
+    "crates/gridyard-core/tests/fixtures/core_dtos.v1_3_wave1.json",
+  );
+
+  it("accepts every valid command/event vector and rejects every invalid vector from core_dtos.v1_3_wave1.json", () => {
+    assert.ok(existsSync(wave1Path), `missing Wave 1 fixture ${wave1Path}`);
+    const wave1 = JSON.parse(readFileSync(wave1Path, "utf8"));
+    assert.equal(wave1.schema, "gridyard.core_dto.v1_3_wave1");
+    assert.ok(Array.isArray(wave1.commands) && wave1.commands.length >= 4);
+    assert.ok(Array.isArray(wave1.events) && wave1.events.length >= 8);
+    assert.ok(Array.isArray(wave1.invalid) && wave1.invalid.length >= 8);
+
+    for (const vec of wave1.commands) {
+      const parsed = schemas.coreCommandSchema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        true,
+        `v1.3 command vector "${vec.name}" rejected: ${parsed.success ? "" : JSON.stringify(parsed.error.issues)}`,
+      );
+    }
+    for (const vec of wave1.events) {
+      const parsed = schemas.coreEventSchema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        true,
+        `v1.3 event vector "${vec.name}" rejected: ${parsed.success ? "" : JSON.stringify(parsed.error.issues)}`,
+      );
+    }
+    for (const vec of wave1.invalid) {
+      const schema = vec.kind === "command" ? schemas.coreCommandSchema : schemas.coreEventSchema;
+      const parsed = schema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        false,
+        `v1.3 invalid vector "${vec.name}" (${vec.stage}) must be rejected`,
+      );
+    }
+  });
+
+  it("validates hostEnvSchema lan_candidates four-tier extension", () => {
+    const base = {
+      platform: "linux",
+      dmabuf_disabled: true,
+      default_material: "solid",
+      tray_available: true,
+      receive_dir: "/tmp/recv",
+      compat_publish_mode: false,
+      device_name: "LAB",
+      app_version: "0.1.0",
+    };
+    assert.equal(schemas.hostEnvSchema.safeParse(base).success, true);
+    assert.equal(
+      schemas.hostEnvSchema.safeParse({
+        ...base,
+        lan_candidates: [
+          { address: "192.168.10.8", interface_name: "wlp2s0", kind: "recommended" },
+          { address: "10.0.0.5", interface_name: "enp3s0", kind: "secondary" },
+          { address: "172.17.0.1", interface_name: "docker0", kind: "virtual" },
+          { address: "fe80::abcd", interface_name: "wlp2s0", kind: "link_local" },
+        ],
+      }).success,
+      true,
+    );
+    assert.equal(
+      schemas.hostEnvSchema.safeParse({
+        ...base,
+        lan_candidates: [{ address: "192.168.10.8", interface_name: "eth0", kind: "unknown_kind" }],
+      }).success,
+      false,
+    );
+  });
+});
+
 describe("error_codes.v1.json <-> error_catalog.ts bidirectional parity", () => {
   it("contains exactly the 53 canonical frozen codes with matching layer/visibility/handling", () => {
     const fxCodes = errorCodesFx.codes.map((c) => c.code);
@@ -461,5 +613,102 @@ describe("Portal wire schemas (zod v4 & zod/mini)", () => {
     assert.equal(format.encodeUploadFileName("a b.txt"), "a%20b.txt");
     assert.equal(tokens.MOTION_DURATIONS_MS.countdown, 60_000);
     assert.equal(tokens.TOKEN_SCHEMA_VERSION, "1.0.0");
+  });
+});
+
+describe("core_dtos.v1_3_wave2.json & host_ipc.v1_3_wave2.json <-> Zod v4 parity", () => {
+  const wave2 = JSON.parse(
+    readFileSync(
+      resolve(repoRoot, "crates/gridyard-core/tests/fixtures/core_dtos.v1_3_wave2.json"),
+      "utf8",
+    ),
+  );
+  const hostIpc = JSON.parse(
+    readFileSync(
+      resolve(repoRoot, "crates/gridyard-core/tests/fixtures/host_ipc.v1_3_wave2.json"),
+      "utf8",
+    ),
+  );
+
+  it("accepts every valid Wave 2 command vector", () => {
+    assert.equal(wave2.schema, "gridyard.core_dto.v1_3_wave2");
+    for (const vec of wave2.commands) {
+      const parsed = schemas.coreCommandSchema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        true,
+        `wave2 command "${vec.name}" rejected: ${parsed.success ? "" : JSON.stringify(parsed.error.issues)}`,
+      );
+    }
+  });
+
+  it("accepts every valid Wave 2 event vector", () => {
+    for (const vec of wave2.events) {
+      const parsed = schemas.coreEventSchema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        true,
+        `wave2 event "${vec.name}" rejected: ${parsed.success ? "" : JSON.stringify(parsed.error.issues)}`,
+      );
+    }
+  });
+
+  it("rejects every invalid Wave 2 vector", () => {
+    for (const vec of wave2.invalid) {
+      const schema = vec.kind === "command" ? schemas.coreCommandSchema : schemas.coreEventSchema;
+      const parsed = schema.safeParse(vec.json);
+      assert.equal(
+        parsed.success,
+        false,
+        `wave2 invalid vector "${vec.name}" (${vec.stage}) must be rejected`,
+      );
+    }
+  });
+
+  it("validates host_ipc.v1_3_wave2.json reveal_saved_item args and HostCommandError 6-code map", () => {
+    assert.equal(hostIpc.schema, "gridyard.host_ipc.v1_3_wave2");
+    for (const vec of hostIpc.reveal_saved_item_valid) {
+      assert.equal(
+        schemas.revealSavedItemArgsSchema.safeParse(vec.args).success,
+        true,
+        `host ipc valid "${vec.name}" rejected`,
+      );
+    }
+    for (const vec of hostIpc.reveal_saved_item_invalid) {
+      assert.equal(
+        schemas.revealSavedItemArgsSchema.safeParse(vec.args).success,
+        false,
+        `host ipc invalid "${vec.name}" must be rejected`,
+      );
+    }
+    for (const err of hostIpc.host_command_errors_valid) {
+      assert.equal(
+        schemas.hostCommandErrorSchema.safeParse(err).success,
+        true,
+        `host error valid "${err.code}" rejected`,
+      );
+    }
+    for (const err of hostIpc.host_command_errors_invalid) {
+      assert.equal(
+        schemas.hostCommandErrorSchema.safeParse(err).success,
+        false,
+        `host error invalid "${JSON.stringify(err)}" must be rejected`,
+      );
+    }
+    assert.equal(
+      schemas.hostEnvSchema.safeParse({
+        platform: "linux",
+        dmabuf_disabled: true,
+        default_material: "solid",
+        tray_available: false,
+        receive_dir: "/tmp/recv",
+        compat_publish_mode: false,
+        device_name: "DEV",
+        app_version: "0.1.0",
+        portal_disabled_by_env: true,
+        portal_port_override: 9443,
+      }).success,
+      true,
+    );
   });
 });

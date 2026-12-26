@@ -12,7 +12,7 @@
 //! - 全部 `u64` 在跨进程 `DTO`（由 `gridyard-core` 负责）中转为十进制字符串；本模块内部保留原生类型。
 
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -110,6 +110,29 @@ pub enum TransferDecision {
     },
 }
 
+/// 发现线索来源（`DEC-024` Wave 1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoverySource {
+    /// 局域网广播/组播或启动/重扫脉冲收到的 `Hello`。
+    Broadcast,
+    /// 用户显式只输 IP 发起的单播询问 `Hello` 应答。
+    Inquiry,
+    /// 已连接/已知对端在线线索。
+    Presence,
+}
+
+impl DiscoverySource {
+    /// 规范线字符串表示（`"broadcast" | "inquiry" | "presence"`）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Broadcast => "broadcast",
+            Self::Inquiry => "inquiry",
+            Self::Presence => "presence",
+        }
+    }
+}
+
 /// 发现报文得到的对端线索（**未认证宣告**，仅作候选，不触发任何状态变更）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredPeer {
@@ -125,6 +148,8 @@ pub struct DiscoveredPeer {
     pub candidate_addrs: Vec<SocketAddr>,
     /// 观察时刻（Unix 纪元毫秒）。
     pub observed_at_ms: u64,
+    /// 发现来源。
+    pub source: DiscoverySource,
 }
 
 /// 建连目标：显式地址候选（IP 字面量）与可选的 `Tier 2` 中继邀请。
@@ -155,6 +180,40 @@ pub struct ConnectionInfo {
     pub trust: TrustGate,
     /// `SAS` 派生输入（会话秘密）。
     pub sas_exporter: SasExporter,
+}
+
+/// 当前连接内的中继聊天状态。意愿本身不写入握手快照或历史库。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayChatState {
+    /// 本端未开启。
+    Forbid,
+    /// 本端已开启，等待对端。
+    AwaitingPeer,
+    /// 同一代连接双方均已开启。
+    Allowed,
+}
+
+/// 仅供本机 Net / Core 去重和拒绝迟到的授权更新，不进入线帧。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelayChatSnapshot {
+    /// 授权所属连接代次。
+    pub conn_gen: u64,
+    /// 在同一代内单调递增，防止旧授权复活。
+    pub revision: u64,
+    /// 从当前端点看到的状态。
+    pub state: RelayChatState,
+}
+
+impl RelayChatSnapshot {
+    /// 新连接一律从未授权开始。
+    pub fn initial(conn_gen: u64) -> Self {
+        Self {
+            conn_gen,
+            revision: 0,
+            state: RelayChatState::Forbid,
+        }
+    }
 }
 
 /// 中继宿主对外信息。
@@ -311,8 +370,11 @@ pub enum NetCommand {
         /// 回执宿主信息。
         reply: oneshot::Sender<Result<RelayHostInfo, NetError>>,
     },
-    /// 关闭中继宿主并拆除全部在途转发。
-    StopRelayHost,
+    /// 关闭中继宿主并拆除全部在途转发，等待端口释放并复位会话级授权位后回执。
+    StopRelayHost {
+        /// 停机完成回执。
+        reply: oneshot::Sender<Result<(), NetError>>,
+    },
     /// 宿主为一对端点签发双角色一次性票据，并经宿主↔端点的既有直连控制流分别投递 `RelayInvite`
     /// （`sender` 票据给发起端，`receiver` 票据给接收端）；两张票据绑定同一中继配对标识。
     IssueRelayInvites {
@@ -371,13 +433,38 @@ pub enum NetCommand {
         /// 脱敏原因。
         reason: Option<String>,
     },
-    /// 直连路径发送聊天消息（中继路径本地即拒并回 `ChatRelayForbidden`）。
+    /// 仅授权当前已建立并受信的中继连接；不会隐式重连。
+    SetRelayChatPolicy {
+        /// 目标对端。
+        peer_id: PeerId,
+        /// 当前连接代次。
+        conn_gen: u64,
+        /// 本端是否允许聊天。
+        allow: bool,
+        /// 控制帧已实际写出的回执。
+        reply: oneshot::Sender<Result<RelayChatSnapshot, NetError>>,
+    },
+    /// 发送聊天消息，中继路径须双方在本次连接中显式授权。
     SendChat {
         /// 目标。
         target: PeerTarget,
         /// 正文（`text/plain`）。
         body: String,
         /// 回执 `msg_id`。
+        reply: oneshot::Sender<Result<String, NetError>>,
+    },
+    /// 在 Core 已校验的连接上发送，禁止排队期间被切换至另一代或另一次授权。
+    SendChatOnConnection {
+        /// 已授权的对端。
+        peer_id: PeerId,
+        /// 取得实际路径时对应的连接代次。
+        conn_gen: u64,
+        /// 中继连接必须同时匹配授权版本，直连为 None。
+        relay_revision: Option<u64>,
+        /// 正文（纯文本）。
+        body: String,
+        /// 中继聊天入队后即回复消息 ID，送达与失败通过 ChatStatus 分开通知，
+        /// 避免等待对端回执期间阻塞本端关闭。直连保留原有语义。
         reply: oneshot::Sender<Result<String, NetError>>,
     },
     /// 发送 `PairReq`。
@@ -403,6 +490,27 @@ pub enum NetCommand {
         /// `true` = 启用带意图日志的非原子兼容发布，`false` = 恢复默认无覆盖原子发布。
         enabled: bool,
         /// 切换完成回执（避免调用方在 `NodeActor` 应用前就误判完成或回滚失效）。
+        reply: oneshot::Sender<()>,
+    },
+    /// 触发一次有界 UDP 双脉冲重扫（`2` 脉冲、`200 ms` 间隔、全局复用 `32 pkt/s` 限速）。
+    RescanPeers {
+        /// 受理回执。
+        reply: oneshot::Sender<Result<(), NetError>>,
+    },
+    /// 仅对私网/回环 IP 字面量发送有界单播 `Hello` 询问（`≤ 2` 包、`3 s` 超时、严禁 DNS/公网）。
+    InquirePeer {
+        /// 目标 IP 字面量（私网/回环/链路本地/ULA）。
+        address: IpAddr,
+        /// 目标 UDP 发现端口（默认 `35100`）。
+        port: u16,
+        /// 询问结果回执。
+        reply: oneshot::Sender<Result<DiscoveredPeer, NetError>>,
+    },
+    /// 仅对已配对设备执行单脉冲存在性探测（`≤ 20` 目标、`3 s` 窗口、single-flight、共享 `32 pkt/s` 预算）。
+    ProbePresence {
+        /// 目标 UDP 发现地址（`last_addrs[0]:disco_inquiry_port`，严禁用 `last_tcp_port`）。
+        targets: Vec<SocketAddr>,
+        /// 本轮完成/合并或跳过回执。
         reply: oneshot::Sender<()>,
     },
     /// 有界停机：停止新接入 → 网络 / 传输任务有界汇合（≤ `2 s`）→ 回执停机报告。
@@ -438,6 +546,8 @@ pub enum NetEvent {
     ConnectionClosed {
         /// 对端标识。
         peer_id: PeerId,
+        /// 连接代次，未完成握手时为空。
+        conn_gen: Option<u64>,
         /// 关闭原因。
         error: Option<NetError>,
     },
@@ -471,8 +581,19 @@ pub enum NetEvent {
         /// 更新。
         update: TransferUpdate,
     },
-    /// 直连路径收到聊天消息；回执 `Delivered` 表示已落库（仅表「已送达并落库」，绝不表已读）。
+    /// 对端在当前中继控制流上更新了意愿。
+    RelayChatPolicyChanged {
+        /// 当前对端。
+        peer_id: PeerId,
+        /// 仅对同代连接有效的协商结果。
+        snapshot: RelayChatSnapshot,
+    },
+    /// 受信路径收到聊天消息；回执 `Delivered` 表示已落库（仅表「已送达并落库」，绝不表已读）。
     ChatReceived {
+        /// 收到此消息的连接代次。
+        conn_gen: u64,
+        /// 接收时的聊天授权版本。直连恒为零。
+        policy_revision: u64,
         /// 对端标识。
         peer_id: PeerId,
         /// 消息。

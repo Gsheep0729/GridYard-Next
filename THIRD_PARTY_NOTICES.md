@@ -1,6 +1,6 @@
 # 许可证与第三方组件合规声明（THIRD_PARTY_NOTICES）
 
-- **文档版本**：v1.4（2026-12-23，`T-012` 合入后补登 `apps/web-ui` 9 个 `MIT` npm 包与 `apps/desktop-tauri/src-tauri` 独立锁文件）
+- **文档版本**：v1.6（2026-12-25，执行单 #7 / `T-022`：补登 Wave 2 B15/B16 桌面壳 `tauri-plugin-notification 2.8.1`、`notify-rust = "=4.18.2"`、`tauri-plugin-opener 2.7.3`、`open 5.4.5` 与单一共享 `zbus 5.19.0` 及 SBOM 复核）
 
 ## 1. 自有原创代码许可与第三方许可边界
 
@@ -13,8 +13,9 @@
   - **若触发逃生舱切换为 Electron**：须同步补齐 Electron 及内置 Chromium / ffmpeg（LGPL 动态库）全部上游许可与随包通知义务；
   - **Rust / npm 传递依赖**：受各包 `MIT`、`Apache-2.0`、`BSD-2/3-Clause`、`ISC`、`MPL-2.0`（`DEC-014` 未修改文件）、`Unicode-3.0` 等上游条款约束。
   - **根核心工作区（7 个本地 crate，含 `gridyard-server`）**：`T-012` SBOM 统计共 `164` 个包（外部 `157` 个），`cargo-deny check licenses` 零 `MPL-2.0`、零 GUI 依赖、零未批许可。
-  - **桌面壳独立工作区（`apps/desktop-tauri/src-tauri/`）**：独立 `Cargo.lock` / `deny.toml`，`T-012` SBOM 统计共 `460` 个包（外部 `453` 个）；`cargo-deny check licenses` 通过，仅按 `DEC-014` 以 `[[licenses.exceptions]]` 显式放行 5 个未修改上游 `MPL-2.0` crate：`cssparser`、`cssparser-macros`、`dtoa-short`、`option-ext`、`selectors`。
+  - **桌面壳独立工作区（`apps/desktop-tauri/src-tauri/`）**：独立 `Cargo.lock` / `deny.toml`，`T-022` SBOM 统计共 `509` 个包（外部 `502` 个，较 `T-018` 新增 42 个）；`cargo-deny check licenses`（`licenses ok`）与 `generate_sbom.py --offline --check-licenses`（`Pass`）均通过，仅按 `DEC-014` 以 `[[licenses.exceptions]]` 显式放行原有 5 个未修改上游 `MPL-2.0` crate（`cssparser`、`cssparser-macros`、`dtoa-short`、`option-ext`、`selectors`），零 GPL/AGPL/LGPL。B6（`DEC-027` Wave 1）引入 `tauri-plugin-dialog = "2"` 锁定 `2.9.0`（`Apache-2.0 OR MIT`），及传递依赖 6 个：`tauri-plugin-fs 2.8.0`（`Apache-2.0 OR MIT`）、`tauri-plugin 2.8.1`（`Apache-2.0 OR MIT`）、`rfd 0.18.0`（`MIT`）、`objc2-uniform-type-identifiers 0.3.2`（`Zlib OR Apache-2.0 OR MIT`）、`hashbrown 0.12.3`（`MIT OR Apache-2.0`）、`indexmap 1.9.3`（`Apache-2.0 OR MIT`）。B15/B16（`DEC-027` Wave 2）新增 `tauri-plugin-notification = "2"` 锁定 `2.8.1`（`Apache-2.0 OR MIT`）、宿主显式精确钉死 `notify-rust = "=4.18.2"`（`MIT OR Apache-2.0`，默认 feature `z` 不启用 `dbus`）、`tauri-plugin-opener = "2"` 锁定 `2.7.3`（`Apache-2.0 OR MIT`），关键传递依赖 `open 5.4.5`（`MIT`）与单一共享 `zbus 5.19.0`（`MIT`；`cargo tree -i zbus` 核验全树仅单一 `zbus 5.x`、无 `zbus 6.x` 并存）；零新增 npm 包、`capabilities/default.json` 零放宽（仍仅两项 `core:event` 权限）（SBOM：`target/p1-meta/t022/sbom.json`，SHA-256 `65f8a6cd7450a311b882608487c16828ebf97bca57d0a1988e617c4ef1bcc49b`）。
   - **前端依赖（`apps/web-ui/`，`license-checker` 全 `MIT`、`unapproved = 0`）**：`react 19.3.1`、`react-dom 19.3.1`、`zod 4.6.7`、`esbuild 0.25.12`、`@types/react 19.3.4`、`@types/react-dom 19.3.0`、`csstype 3.2.4`、`scheduler 0.28.0` 及平台可选包 `@esbuild/linux-x64 0.25.12`（`package-lock.json` 非可选锁包 8 个，本机实装核验 9 个；完整草稿见 `target/p1-meta/t012/sbom.json`）。
+  - **离线二维码静态单文件（`apps/web-ui/shared/vendor/qrcodegen.ts`）**：`qrcodegen.ts`（上游 `nayuki/QR-Code-generator` **`v1.8.0`**，`MIT`，Copyright © Project Nayuki；上游路径 `typescript-javascript/qrcodegen.ts`，上游 SHA-256 `c4749095a91bf9696e3a303998b9905e467094f53041e64393e65e6d887737fd`；入仓文件经最小严格 TS ESM 适配——仅补 `export { qrcodegen };` 与边界检查 `at()` 辅助函数，零算法改动、20/20 矩阵与上游逐位一致——实测 SHA-256 `89ddaadfa15155a7b3af3c76f0b905086e3f895e09a7a24620fd5b0857b30061`；零 npm 运行时依赖、零外链，符合 `DEC-009`）。
 
 ## 2. 净室重写与旧仓代码继承纪律
 

@@ -17,7 +17,7 @@ use gridyard_proto::generation::SessionRegistry;
 use gridyard_proto::json_scalar::{Hex64, SessionId};
 use gridyard_proto::state_machine::{TransferEvent, TransferState};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -46,6 +46,15 @@ pub(crate) struct PeerCell {
 }
 
 impl PeerCell {
+    /// `None` 表示握手尚未完成，不能把两个未绑定值当成同一代连接。
+    pub(crate) fn is_active_binding(&self, connection: Option<u64>, binding: Option<u64>) -> bool {
+        connection.is_some_and(|generation| {
+            generation != 0
+                && binding == Some(generation)
+                && generation == self.newest_gen.load(Ordering::SeqCst)
+        })
+    }
+
     pub(crate) fn next_proposal(&self) -> Result<u64, NetError> {
         self.newest_gen
             .load(Ordering::SeqCst)
@@ -102,6 +111,7 @@ pub(crate) enum HubMsg {
         cancel: CancellationToken,
     },
     LinkClosed {
+        conn_gen: Option<u64>,
         link_id: u64,
         peer_id: PeerId,
         error: Option<NetError>,
@@ -125,6 +135,7 @@ pub(crate) struct TransferResumeState {
 /// 所有连接只共享不可变配置、短小索引和通信句柄，不共享跨 I/O 的巨型锁。
 pub(crate) struct NodeCtx {
     pub config: NetConfig,
+    device_name: watch::Receiver<String>,
     pub identity: Identity,
     pub listen_port: u16,
     pub staging: Arc<StagingStore>,
@@ -142,9 +153,16 @@ pub(crate) struct NodeCtx {
     pub(crate) probe_gate: tokio::sync::Semaphore,
     /// 兼容发布模式开关（默认 `false` = 严格无覆盖原子发布 fail-closed）。
     pub(crate) compat_publish_mode: Arc<AtomicBool>,
+    /// 临时中继宿主会话级授权开关（默认取 `config.relay_host_enabled`，生产恒 `false`，不跨重启）。
+    pub(crate) relay_host_authorized: Arc<AtomicBool>,
 }
 
 impl NodeCtx {
+    /// Clone the current name before doing any network I/O.
+    pub(crate) fn device_name(&self) -> String {
+        self.device_name.borrow().clone()
+    }
+
     /// 查询一个传输会话的跨连接续传事实。
     pub(crate) async fn transfer_resume_state(
         &self,
@@ -210,6 +228,7 @@ impl NodeCtx {
 /// 节点拥有者；调用方必须保留它并显式调用 `shutdown()` 或 `wait()` 汇合。
 #[must_use = "保留节点拥有者并显式 shutdown/wait，不能丢弃后台任务"]
 pub struct NetNode {
+    device_name: watch::Sender<String>,
     local_addr: SocketAddr,
     disco_local_addr: Option<SocketAddr>,
     peer_id: PeerId,
@@ -266,7 +285,21 @@ impl NetNode {
     pub async fn start(
         config: NetConfig,
     ) -> Result<(Self, NetHandle, mpsc::Receiver<NetEvent>), NetError> {
-        Self::start_with_disco_targets_inner(config, None).await
+        Self::start_with_resume_limits(
+            config,
+            transfer::meta::DEFAULT_QUOTA_BYTES,
+            transfer::meta::DEFAULT_TTL_MS,
+        )
+        .await
+    }
+
+    /// 按宿主在启动时读回的续传配额及保留毫秒数打开暂存区，运行中不更改清理策略。
+    pub async fn start_with_resume_limits(
+        config: NetConfig,
+        quota_bytes: u64,
+        ttl_ms: u64,
+    ) -> Result<(Self, NetHandle, mpsc::Receiver<NetEvent>), NetError> {
+        Self::start_inner(config, None, quota_bytes, ttl_ms).await
     }
 
     /// 以显式有界发现宣告目标启动节点（仅允许回环 / LAN / IPv4 广播 / IPv6 链路本地组播）。
@@ -281,12 +314,20 @@ impl NetNode {
         {
             return Err(NetError::violation("invalid_disco_targets"));
         }
-        Self::start_with_disco_targets_inner(config, Some(disco_targets)).await
+        Self::start_inner(
+            config,
+            Some(disco_targets),
+            transfer::meta::DEFAULT_QUOTA_BYTES,
+            transfer::meta::DEFAULT_TTL_MS,
+        )
+        .await
     }
 
-    async fn start_with_disco_targets_inner(
+    async fn start_inner(
         config: NetConfig,
         explicit_disco_targets: Option<Vec<SocketAddr>>,
+        quota_bytes: u64,
+        ttl_ms: u64,
     ) -> Result<(Self, NetHandle, mpsc::Receiver<NetEvent>), NetError> {
         if config.device_name.len() > 64
             || !config.params.is_within_probe_politeness()
@@ -307,8 +348,8 @@ impl NetNode {
             .await?;
         let (staging, _) = StagingStore::open(
             &config.app_data_dir,
-            transfer::meta::DEFAULT_QUOTA_BYTES,
-            transfer::meta::DEFAULT_TTL_MS,
+            quota_bytes,
+            ttl_ms,
             Arc::clone(&owner),
         )
         .await?;
@@ -338,7 +379,10 @@ impl NetNode {
         let (command_tx, command_rx) = mpsc::channel(QUEUE);
         let (event_tx, event_rx) = mpsc::channel(QUEUE);
         let (hub_tx, hub_rx) = mpsc::channel(QUEUE);
+        let initial_relay_authorized = config.relay_host_enabled;
+        let (device_name, name_rx) = watch::channel(config.device_name.clone());
         let ctx = Arc::new(NodeCtx {
+            device_name: name_rx,
             config,
             identity,
             listen_port: local_addr.port(),
@@ -353,23 +397,21 @@ impl NetNode {
             link_sequence: AtomicU64::new(1),
             probe_gate: tokio::sync::Semaphore::new(1),
             compat_publish_mode: Arc::new(AtomicBool::new(false)),
+            relay_host_authorized: Arc::new(AtomicBool::new(initial_relay_authorized)),
         });
-        if let Some(socket) = disco_socket {
-            match explicit_disco_targets {
-                Some(targets) => {
-                    crate::disco::spawn_discovery_with_targets(Arc::clone(&ctx), socket, targets);
-                }
-                None => {
-                    crate::disco::spawn_discovery(Arc::clone(&ctx), socket);
-                }
+        let disco = disco_socket.map(|socket| match explicit_disco_targets {
+            Some(targets) => {
+                crate::disco::spawn_discovery_with_targets(Arc::clone(&ctx), socket, targets)
             }
-        }
+            None => crate::disco::spawn_discovery(Arc::clone(&ctx), socket),
+        });
         let tracker = Arc::clone(&ctx.tracker);
         let actor_tracker = TaskTracker::new();
         let actor = actor_tracker.spawn(
             NodeActor {
                 ctx,
                 listener: Some(listener),
+                disco,
                 command_rx,
                 hub_rx,
                 peers: HashMap::new(),
@@ -389,6 +431,7 @@ impl NetNode {
         );
         Ok((
             Self {
+                device_name,
                 local_addr,
                 disco_local_addr,
                 peer_id,
@@ -401,6 +444,15 @@ impl NetNode {
             NetHandle::new(command_tx),
             event_rx,
         ))
+    }
+
+    /// Apply the persisted device name to future discovery and connection handshakes.
+    pub fn update_device_name(&self, name: String) -> Result<(), NetError> {
+        if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
+            return Err(NetError::violation("invalid_device_name"));
+        }
+        self.device_name.send_replace(name);
+        Ok(())
     }
 
     /// 实际监听地址（通配地址需由调用方替换成选定 LAN/回环地址后告知对端）。
@@ -491,6 +543,21 @@ impl NetNode {
 
 pub(crate) fn bind_listener(config: &NetConfig) -> Result<TcpListener, NetError> {
     for port in config.listen.candidate_ports() {
+        // On macOS/Windows, binding `[::]:port` with `IPV6_V6ONLY = false` can succeed even when
+        // `0.0.0.0:port` or `127.0.0.1:port` is already occupied, leaving IPv4 traffic routed to
+        // the other socket instead of falling back to the next port.
+        if port != 0 {
+            if let Err(err) = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
+                && err.kind() == std::io::ErrorKind::AddrInUse
+            {
+                continue;
+            }
+            if let Err(err) = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+                && err.kind() == std::io::ErrorKind::AddrInUse
+            {
+                continue;
+            }
+        }
         // 无 IPv6 的宿主才使用 IPv4；两个 socket 均为 safe socket2 API。
         for ipv6 in [true, false] {
             let attempt = (|| -> std::io::Result<TcpListener> {
@@ -535,6 +602,7 @@ struct LiveLink {
 struct NodeActor {
     ctx: Arc<NodeCtx>,
     listener: Option<TcpListener>,
+    disco: Option<crate::disco::DiscoHandle>,
     command_rx: mpsc::Receiver<NetCommand>,
     hub_rx: mpsc::Receiver<HubMsg>,
     peers: HashMap<PeerId, Arc<PeerCell>>,
@@ -744,6 +812,7 @@ impl NodeActor {
                 self.ctx.emit(NetEvent::ConnectionOpened { info }).await;
             }
             HubMsg::LinkClosed {
+                conn_gen,
                 link_id,
                 peer_id,
                 error,
@@ -784,7 +853,11 @@ impl NodeActor {
                     );
                 }
                 self.ctx
-                    .emit(NetEvent::ConnectionClosed { peer_id, error })
+                    .emit(NetEvent::ConnectionClosed {
+                        peer_id,
+                        conn_gen,
+                        error,
+                    })
                     .await;
             }
             HubMsg::TransferClosed {
@@ -934,6 +1007,59 @@ impl NodeActor {
         });
     }
 
+    fn send_chat(
+        &self,
+        peer_id: PeerId,
+        binding: Option<(u64, Option<u64>)>,
+        body: String,
+        reply: oneshot::Sender<Result<String, NetError>>,
+    ) {
+        let Some(link) = self.links.get(&peer_id) else {
+            let _ = reply.send(Err(unavailable("connect_before_chat")));
+            return;
+        };
+        if let Some((conn_gen, revision)) = binding
+            && (link.info.conn_gen != conn_gen
+                || link.info.path_tier.is_relay() != revision.is_some())
+        {
+            let _ = reply.send(Err(NetError::new(
+                ErrorCode::StaleGeneration,
+                "stale_chat_connection",
+            )));
+            return;
+        }
+        let id = match random_session_id() {
+            Ok(id) => id.to_hex_string(),
+            Err(error) => {
+                let _ = reply.send(Err(error));
+                return;
+            }
+        };
+        let msg_id = format!(
+            "{}-{}-{}-{}-{}",
+            &id[..8],
+            &id[8..12],
+            &id[12..16],
+            &id[16..20],
+            &id[20..]
+        );
+        let message = ChatMsg {
+            msg_id,
+            utc_ms: now_ms(),
+            content_type: "text/plain".to_owned(),
+            body,
+            reply_to: None,
+        };
+        if let Err(error) = link.tx.try_send(LinkCmd::OpenChat {
+            message,
+            relay_revision: binding.and_then(|(_, revision)| revision),
+            reply,
+        }) && let LinkCmd::OpenChat { reply, .. } = error.into_inner()
+        {
+            let _ = reply.send(Err(NetError::io("link_command_queue_unavailable")));
+        }
+    }
+
     async fn command_prepared(
         &mut self,
         command: NetCommand,
@@ -1024,42 +1150,52 @@ impl NodeActor {
                     .await;
                 let _ = reply.send(result);
             }
+            NetCommand::SetRelayChatPolicy {
+                peer_id,
+                conn_gen,
+                allow,
+                reply,
+            } => {
+                let Some(link) = self.links.get(&peer_id) else {
+                    let _ = reply.send(Err(unavailable("relay_connection_closed")));
+                    return;
+                };
+                if conn_gen != link.info.conn_gen {
+                    let _ = reply.send(Err(NetError::new(
+                        ErrorCode::StaleGeneration,
+                        "stale_relay_connection",
+                    )));
+                    return;
+                }
+                if let Err(err) = link.tx.try_send(LinkCmd::SetRelayChatPolicy {
+                    conn_gen,
+                    allow,
+                    reply,
+                }) {
+                    if !allow {
+                        // 撤销不得被队列压力静默吞掉。
+                        link.cancel.cancel();
+                    }
+                    if let LinkCmd::SetRelayChatPolicy { reply, .. } = err.into_inner() {
+                        let _ = reply.send(Err(unavailable("relay_policy_queue")));
+                    }
+                }
+            }
             NetCommand::SendChat {
                 target,
                 body,
                 reply,
             } => {
-                let Some(link) = self.links.get(&target.peer_id) else {
-                    let _ = reply.send(Err(unavailable("connect_before_chat")));
-                    return;
-                };
-                let id = match random_session_id() {
-                    Ok(id) => id.to_hex_string(),
-                    Err(error) => {
-                        let _ = reply.send(Err(error));
-                        return;
-                    }
-                };
-                let msg_id = format!(
-                    "{}-{}-{}-{}-{}",
-                    &id[..8],
-                    &id[8..12],
-                    &id[12..16],
-                    &id[16..20],
-                    &id[20..]
-                );
-                let message = ChatMsg {
-                    msg_id,
-                    utc_ms: now_ms(),
-                    content_type: "text/plain".to_owned(),
-                    body,
-                    reply_to: None,
-                };
-                if let Err(error) = link.tx.try_send(LinkCmd::OpenChat { message, reply })
-                    && let LinkCmd::OpenChat { reply, .. } = error.into_inner()
-                {
-                    let _ = reply.send(Err(NetError::io("link_command_queue_unavailable")));
-                }
+                self.send_chat(target.peer_id, None, body, reply);
+            }
+            NetCommand::SendChatOnConnection {
+                peer_id,
+                conn_gen,
+                relay_revision,
+                body,
+                reply,
+            } => {
+                self.send_chat(peer_id, Some((conn_gen, relay_revision)), body, reply);
             }
             NetCommand::SendTransfer {
                 target,
@@ -1444,13 +1580,26 @@ impl NodeActor {
                 let result = if let Some(host) = &self.relay_host {
                     Ok(host.info.clone())
                 } else {
-                    crate::relay::RelayHost::start(Arc::clone(&self.ctx)).map(|host| {
-                        let info = host.info.clone();
-                        self.relay_host = Some(host);
-                        info
-                    })
+                    let prev = self.ctx.relay_host_authorized.swap(true, Ordering::SeqCst);
+                    match crate::relay::RelayHost::start(Arc::clone(&self.ctx)) {
+                        Ok(host) => {
+                            let info = host.info.clone();
+                            self.relay_host = Some(host);
+                            Ok(info)
+                        }
+                        Err(err) => {
+                            self.ctx.relay_host_authorized.store(prev, Ordering::SeqCst);
+                            Err(err)
+                        }
+                    }
                 };
+                let changed_info = result.as_ref().ok().cloned();
                 let _ = reply.send(result);
+                if let Some(info) = changed_info {
+                    self.ctx
+                        .emit(NetEvent::RelayHostChanged { info: Some(info) })
+                        .await;
+                }
             }
             NetCommand::IssueRelayInvites {
                 pairing_id,
@@ -1481,9 +1630,39 @@ impl NodeActor {
                     }
                 });
             }
-            NetCommand::StopRelayHost => {
+            NetCommand::StopRelayHost { reply } => {
                 if let Some(host) = self.relay_host.take() {
                     let _ = host.stop().await;
+                }
+                self.ctx
+                    .relay_host_authorized
+                    .store(false, Ordering::SeqCst);
+                let _ = reply.send(Ok(()));
+                self.ctx
+                    .emit(NetEvent::RelayHostChanged { info: None })
+                    .await;
+            }
+            NetCommand::ProbePresence { targets, reply } => {
+                let Some(disco) = self.disco.as_ref() else {
+                    let _ = reply.send(());
+                    return;
+                };
+                if let Err(err) = disco
+                    .tx()
+                    .try_send(crate::disco::DiscoCommand::PresenceRound { targets, reply })
+                {
+                    let reply = match err {
+                        mpsc::error::TrySendError::Full(
+                            crate::disco::DiscoCommand::PresenceRound { reply, .. },
+                        )
+                        | mpsc::error::TrySendError::Closed(
+                            crate::disco::DiscoCommand::PresenceRound { reply, .. },
+                        ) => Some(reply),
+                        _ => None,
+                    };
+                    if let Some(reply) = reply {
+                        let _ = reply.send(());
+                    }
                 }
             }
             NetCommand::SetCompatPublishMode { enabled, reply } => {
@@ -1491,6 +1670,86 @@ impl NodeActor {
                     .compat_publish_mode
                     .store(enabled, Ordering::SeqCst);
                 let _ = reply.send(());
+            }
+            NetCommand::RescanPeers { reply } => {
+                let Some(disco) = self.disco.as_ref() else {
+                    let _ = reply.send(Err(NetError::new(
+                        ErrorCode::NoReachablePath,
+                        "discovery_unavailable",
+                    )));
+                    return;
+                };
+                if let Err(err) = disco
+                    .tx()
+                    .try_send(crate::disco::DiscoCommand::Rescan { reply })
+                {
+                    let (error, reply) = match err {
+                        mpsc::error::TrySendError::Full(crate::disco::DiscoCommand::Rescan {
+                            reply,
+                        }) => (
+                            NetError::new(ErrorCode::NoReachablePath, "rate_limited"),
+                            Some(reply),
+                        ),
+                        mpsc::error::TrySendError::Closed(crate::disco::DiscoCommand::Rescan {
+                            reply,
+                        }) => (
+                            NetError::new(ErrorCode::NoReachablePath, "discovery_unavailable"),
+                            Some(reply),
+                        ),
+                        _ => (
+                            NetError::new(ErrorCode::NoReachablePath, "discovery_unavailable"),
+                            None,
+                        ),
+                    };
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Err(error));
+                    }
+                }
+            }
+            NetCommand::InquirePeer {
+                address,
+                port,
+                reply,
+            } => {
+                if !is_lan_or_loopback(address) || port == 0 {
+                    let _ = reply.send(Err(NetError::violation("invalid_address")));
+                    return;
+                }
+                let Some(disco) = self.disco.as_ref() else {
+                    let _ = reply.send(Err(NetError::new(
+                        ErrorCode::NoReachablePath,
+                        "discovery_unavailable",
+                    )));
+                    return;
+                };
+                if let Err(err) = disco.tx().try_send(crate::disco::DiscoCommand::Inquire {
+                    address,
+                    port,
+                    reply,
+                }) {
+                    let (error, reply) = match err {
+                        mpsc::error::TrySendError::Full(crate::disco::DiscoCommand::Inquire {
+                            reply,
+                            ..
+                        }) => (
+                            NetError::new(ErrorCode::NoReachablePath, "rate_limited"),
+                            Some(reply),
+                        ),
+                        mpsc::error::TrySendError::Closed(
+                            crate::disco::DiscoCommand::Inquire { reply, .. },
+                        ) => (
+                            NetError::new(ErrorCode::NoReachablePath, "discovery_unavailable"),
+                            Some(reply),
+                        ),
+                        _ => (
+                            NetError::new(ErrorCode::NoReachablePath, "discovery_unavailable"),
+                            None,
+                        ),
+                    };
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Err(error));
+                    }
+                }
             }
             NetCommand::Shutdown { reply } => {
                 self.ctx.cancel.cancel();
@@ -2089,6 +2348,22 @@ mod tests {
     }
 
     #[test]
+    fn chat_binding_rejects_half_open_and_superseded_connections() {
+        let peer = PeerCell::default();
+        assert!(!peer.is_active_binding(None, None));
+        assert!(!peer.is_active_binding(Some(0), Some(0)));
+        assert!(peer.observe_open(3).is_ok());
+        assert!(!peer.is_active_binding(None, Some(3)));
+        assert!(!peer.is_active_binding(Some(3), None));
+        assert!(!peer.is_active_binding(Some(3), Some(2)));
+        assert!(peer.is_active_binding(Some(3), Some(3)));
+        assert!(peer.observe_open(4).is_ok());
+        assert!(!peer.is_active_binding(Some(3), Some(3)));
+        assert!(!peer.is_active_binding(Some(3), Some(4)));
+        assert!(peer.is_active_binding(Some(4), Some(4)));
+    }
+
+    #[test]
     fn peer_generation_rejects_replay_and_overflow() {
         let peer = PeerCell::default();
         assert_eq!(peer.next_proposal().unwrap(), 1);
@@ -2220,7 +2495,149 @@ mod tests {
         let seen_by_b = seen_by_b.expect("node B must discover node A via Hello reply");
         assert_eq!(seen_by_a.tcp_port, node_b.local_addr().port());
         assert_eq!(seen_by_b.tcp_port, node_a.local_addr().port());
+        assert_eq!(seen_by_a.source, crate::api::DiscoverySource::Broadcast);
+        assert_eq!(seen_by_b.source, crate::api::DiscoverySource::Broadcast);
 
+        node_b.shutdown().await.unwrap();
+        node_a.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rescan_and_inquire_peer_enforce_lan_scope_peer_id_and_timeout() {
+        let dir_a = TestDir::new();
+        let dir_b = TestDir::new();
+        let mut cfg_a = dir_a.config();
+        cfg_a.device_name = "node-a".to_owned();
+        cfg_a.disco_bind = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        let (mut node_a, handle_a, _events_a) = NetNode::start(cfg_a).await.unwrap();
+
+        let mut cfg_b = dir_b.config();
+        cfg_b.device_name = "node-b".to_owned();
+        cfg_b.disco_bind = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        let (mut node_b, handle_b, mut events_b) = NetNode::start(cfg_b).await.unwrap();
+        let disco_b = node_b.disco_local_addr().unwrap();
+
+        // RescanPeers on node A succeeds immediately.
+        let (reply, rx) = oneshot::channel();
+        handle_a
+            .command_tx()
+            .send(NetCommand::RescanPeers { reply })
+            .await
+            .unwrap();
+        assert!(rx.await.unwrap().is_ok());
+
+        // InquirePeer rejects public IP, unspecified IP, and port 0.
+        for (addr, port) in [
+            ("8.8.8.8".parse::<std::net::IpAddr>().unwrap(), 35100),
+            ("0.0.0.0".parse::<std::net::IpAddr>().unwrap(), 35100),
+            ("127.0.0.1".parse::<std::net::IpAddr>().unwrap(), 0),
+        ] {
+            let (reply, rx) = oneshot::channel();
+            handle_a
+                .command_tx()
+                .send(NetCommand::InquirePeer {
+                    address: addr,
+                    port,
+                    reply,
+                })
+                .await
+                .unwrap();
+            let err = rx.await.unwrap().unwrap_err();
+            assert_eq!(err.code, ErrorCode::ProtocolViolation);
+            assert_eq!(err.detail, "invalid_address");
+        }
+
+        // The next discovery reply must use the committed name, without rotating identity.
+        assert!(node_b.update_device_name("改名的电脑".to_owned()).is_ok());
+        assert!(node_b.update_device_name("机".repeat(22)).is_err());
+        // InquirePeer to node B returns DiscoverySource::Inquiry with matching peer_id.
+        let (reply, rx) = oneshot::channel();
+        handle_a
+            .command_tx()
+            .send(NetCommand::InquirePeer {
+                address: disco_b.ip(),
+                port: disco_b.port(),
+                reply,
+            })
+            .await
+            .unwrap();
+        let found = tokio::time::timeout(Duration::from_secs(2), rx)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.peer_id, node_b.peer_id());
+        assert_eq!(found.device_name, "改名的电脑");
+        assert_eq!(found.tcp_port, node_b.local_addr().port());
+        assert_eq!(found.source, crate::api::DiscoverySource::Inquiry);
+
+        // Node B saw Node A's Hello packet.
+        let b_seen = tokio::time::timeout(Duration::from_secs(1), async {
+            while let Some(ev) = events_b.recv().await {
+                if let NetEvent::PeerDiscovered { info } = ev
+                    && info.peer_id == node_a.peer_id()
+                {
+                    return Some(info);
+                }
+            }
+            None
+        })
+        .await
+        .unwrap();
+        assert!(b_seen.is_some());
+
+        // InquirePeer to a silent loopback port times out cleanly with no_reply.
+        let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let silent_addr = silent.local_addr().unwrap();
+        let (reply, rx) = oneshot::channel();
+        handle_a
+            .command_tx()
+            .send(NetCommand::InquirePeer {
+                address: silent_addr.ip(),
+                port: silent_addr.port(),
+                reply,
+            })
+            .await
+            .unwrap();
+        let err = tokio::time::timeout(Duration::from_secs(5), rx)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.detail, "no_reply");
+
+        // Node with disco_bind = None reports discovery_unavailable.
+        let dir_c = TestDir::new();
+        let mut cfg_c = dir_c.config();
+        cfg_c.disco_bind = None;
+        let (mut node_c, handle_c, _events_c) = NetNode::start(cfg_c).await.unwrap();
+        let (reply, rx) = oneshot::channel();
+        handle_c
+            .command_tx()
+            .send(NetCommand::RescanPeers { reply })
+            .await
+            .unwrap();
+        assert_eq!(
+            rx.await.unwrap().unwrap_err().detail,
+            "discovery_unavailable"
+        );
+        let (reply, rx) = oneshot::channel();
+        handle_c
+            .command_tx()
+            .send(NetCommand::InquirePeer {
+                address: disco_b.ip(),
+                port: disco_b.port(),
+                reply,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            rx.await.unwrap().unwrap_err().detail,
+            "discovery_unavailable"
+        );
+
+        let _ = handle_b;
+        node_c.shutdown().await.unwrap();
         node_b.shutdown().await.unwrap();
         node_a.shutdown().await.unwrap();
     }
@@ -2244,6 +2661,7 @@ mod tests {
         .unwrap();
         let identity = Identity::load_or_create(&dir.0).unwrap().0;
         let ctx = Arc::new(NodeCtx {
+            device_name: watch::channel(dir.config().device_name).1,
             config: dir.config(),
             identity,
             listen_port: 35_100,
@@ -2258,6 +2676,7 @@ mod tests {
             link_sequence: AtomicU64::new(1),
             probe_gate: tokio::sync::Semaphore::new(1),
             compat_publish_mode: Arc::new(AtomicBool::new(false)),
+            relay_host_authorized: Arc::new(AtomicBool::new(false)),
         });
 
         // 塞满全部 256 个 Hub 槽位。
@@ -2274,6 +2693,7 @@ mod tests {
         assert!(
             hub_tx
                 .try_send(HubMsg::LinkClosed {
+                    conn_gen: None,
                     link_id: 1,
                     peer_id,
                     error: None,
@@ -2285,6 +2705,7 @@ mod tests {
         let link_task = tokio::spawn(async move {
             ctx_link
                 .hub(HubMsg::LinkClosed {
+                    conn_gen: None,
                     link_id: 7,
                     peer_id,
                     error: None,
@@ -2367,5 +2788,47 @@ mod tests {
             .unwrap();
         assert!(started.elapsed() <= Duration::from_secs(2));
         assert_eq!(node.live_task_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn relay_host_direct_start_without_authorization_is_denied() {
+        let dir = TestDir::new();
+        let owner = Arc::new(TaskOwner::new());
+        let cancel = CancellationToken::new();
+        let (hub_tx, _hub_rx) = mpsc::channel(QUEUE);
+        let (event_tx, _event_rx) = mpsc::channel(QUEUE);
+        let (staging, _) = StagingStore::open(
+            &dir.0.join("staging"),
+            transfer::meta::DEFAULT_QUOTA_BYTES,
+            transfer::meta::DEFAULT_TTL_MS,
+            Arc::clone(&owner),
+        )
+        .await
+        .unwrap();
+        let identity = Identity::load_or_create(&dir.0).unwrap().0;
+        let ctx = Arc::new(NodeCtx {
+            device_name: watch::channel(dir.config().device_name).1,
+            config: dir.config(),
+            identity,
+            listen_port: 35_100,
+            staging: Arc::new(staging),
+            tracker: Arc::clone(&owner),
+            cancel,
+            hub_tx,
+            sessions: Arc::new(Mutex::new(SessionRegistry::new())),
+            transfer_resume: Arc::new(Mutex::new(HashMap::new())),
+            transfer_peers: Mutex::new(HashMap::new()),
+            event_tx,
+            link_sequence: AtomicU64::new(1),
+            probe_gate: tokio::sync::Semaphore::new(1),
+            compat_publish_mode: Arc::new(AtomicBool::new(false)),
+            relay_host_authorized: Arc::new(AtomicBool::new(false)),
+        });
+        let err = match crate::relay::RelayHost::start(ctx) {
+            Ok(_) => panic!("RelayHost::start must fail when relay_host_authorized is false"),
+            Err(err) => err,
+        };
+        assert_eq!(err.code, ErrorCode::PermissionDenied);
+        assert_eq!(err.detail, "relay_host_not_authorized");
     }
 }
