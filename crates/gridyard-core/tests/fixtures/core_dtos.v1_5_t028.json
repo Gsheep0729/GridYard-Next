@@ -1,0 +1,203 @@
+{
+  "schema": "gridyard.core_dto.v1_5_t028",
+  "u64Encoding": "decimal-string",
+  "commands": [
+    {
+      "name": "configure_coord_disabled",
+      "json": {
+        "type": "configure_coord_server",
+        "enabled": false,
+        "addr": "",
+        "partition": ""
+      }
+    },
+    {
+      "name": "configure_coord_enable",
+      "json": {
+        "type": "configure_coord_server",
+        "enabled": true,
+        "addr": "127.0.0.1:35201",
+        "partition": "lab-a"
+      }
+    },
+    {
+      "name": "configure_coord_ipv6",
+      "json": {
+        "type": "configure_coord_server",
+        "enabled": true,
+        "addr": "[::1]:35201",
+        "partition": "lab-a"
+      }
+    }
+  ],
+  "events": [
+    {
+      "name": "coord_disabled",
+      "json": {
+        "type": "coord_server_status_changed",
+        "enabled": false,
+        "addr": "127.0.0.1:35201",
+        "partition": "lab-a",
+        "state": "disabled",
+        "error": null
+      }
+    },
+    {
+      "name": "coord_connecting",
+      "json": {
+        "type": "coord_server_status_changed",
+        "enabled": true,
+        "addr": "127.0.0.1:35201",
+        "partition": "lab-a",
+        "state": "connecting",
+        "error": null
+      }
+    },
+    {
+      "name": "coord_connected",
+      "json": {
+        "type": "coord_server_status_changed",
+        "enabled": true,
+        "addr": "127.0.0.1:35201",
+        "partition": "lab-a",
+        "state": "connected",
+        "error": null
+      }
+    },
+    {
+      "name": "coord_permission_denied",
+      "json": {
+        "type": "coord_server_status_changed",
+        "enabled": true,
+        "addr": "127.0.0.1:35201",
+        "partition": "lab-a",
+        "state": "error",
+        "error": "permission_denied"
+      }
+    },
+    {
+      "name": "coord_unavailable",
+      "json": {
+        "type": "coord_server_status_changed",
+        "enabled": true,
+        "addr": "127.0.0.1:35201",
+        "partition": "lab-a",
+        "state": "error",
+        "error": "unavailable"
+      }
+    },
+    {
+      "name": "directory",
+      "json": {
+        "type": "peer_discovered",
+        "peer_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "device_name": "Lab",
+        "tcp_port": 35200,
+        "address": "127.0.0.1",
+        "source": "directory"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "bad_coord_public",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "configure_coord_server",
+        "enabled": true,
+        "addr": "192.0.2.1:35201",
+        "partition": "lab-a"
+      }
+    },
+    {
+      "name": "bad_coord_domain",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "configure_coord_server",
+        "enabled": true,
+        "addr": "example.invalid:80",
+        "partition": "lab-a"
+      }
+    },
+    {
+      "name": "bad_coord_zero",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "configure_coord_server",
+        "enabled": true,
+        "addr": "127.0.0.1:0",
+        "partition": "lab-a"
+      }
+    },
+    {
+      "name": "bad_coord_missing_addr",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "configure_coord_server",
+        "enabled": true,
+        "addr": "",
+        "partition": "lab-a"
+      }
+    },
+    {
+      "name": "bad_coord_missing_partition",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "configure_coord_server",
+        "enabled": true,
+        "addr": "127.0.0.1:35201",
+        "partition": ""
+      }
+    },
+    {
+      "name": "bad_coord_invalid_partition",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "configure_coord_server",
+        "enabled": true,
+        "addr": "127.0.0.1:35201",
+        "partition": "a/b"
+      }
+    },
+    {
+      "name": "bad_coord_oversize_partition",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "configure_coord_server",
+        "enabled": true,
+        "addr": "127.0.0.1:35201",
+        "partition": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "bad_coord_single_key",
+      "kind": "command",
+      "stage": "validate",
+      "json": {
+        "type": "set_preference",
+        "key": "coord_server_enabled",
+        "value": true
+      }
+    },
+    {
+      "name": "bad_coord_status",
+      "kind": "event",
+      "stage": "serde",
+      "json": {
+        "type": "coord_server_status_changed",
+        "enabled": false,
+        "addr": "127.0.0.1:35201",
+        "partition": "lab-a",
+        "state": "unknown",
+        "error": null
+      }
+    }
+  ]
+}

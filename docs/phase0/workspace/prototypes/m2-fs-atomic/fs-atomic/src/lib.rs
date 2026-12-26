@@ -62,6 +62,25 @@ impl fmt::Display for PublishError {
 
 impl std::error::Error for PublishError {}
 
+/// 读取原型产物的硬链接数。查询失败时不推定产物独立。
+pub fn hard_link_count(path: &Path) -> io::Result<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        u32::try_from(fs::metadata(path)?.nlink())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    }
+    #[cfg(windows)]
+    {
+        windows::hard_link_count(path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// 返回当前原生线程的可审计身份。Linux 的 harness 仍保留 `/proc/thread-self`
 /// 读取语义；Windows/macOS 使用本 crate 内的最小 OS 身份 FFI。
 pub fn native_thread_id() -> io::Result<u64> {
@@ -130,8 +149,7 @@ mod linux {
     use super::{Mode, PublishError, Trace};
     use std::{
         ffi::CString,
-        fs,
-        io,
+        fs, io,
         os::{
             raw::{c_char, c_int, c_uint},
             unix::ffi::OsStrExt,
@@ -225,9 +243,11 @@ mod linux {
 mod windows {
     use super::{Mode, PublishError, Trace};
     use std::{
-        fs,
-        io,
-        os::windows::ffi::OsStrExt,
+        fs, io,
+        os::windows::{
+            ffi::OsStrExt,
+            io::{AsRawHandle, RawHandle},
+        },
         path::Path,
         thread,
         time::Duration,
@@ -242,14 +262,44 @@ mod windows {
     const ERROR_INVALID_PARAMETER: i32 = 87;
     const MAX_SHARING_RETRIES: u32 = 5;
 
+    // Win32 BY_HANDLE_FILE_INFORMATION. Each FILETIME is two DWORDs, aligned to 4.
+    #[repr(C)]
+    #[derive(Default)]
+    struct ByHandleFileInformation {
+        file_attributes: u32,
+        creation_time: [u32; 2],
+        last_access_time: [u32; 2],
+        last_write_time: [u32; 2],
+        volume_serial_number: u32,
+        file_size_high: u32,
+        file_size_low: u32,
+        number_of_links: u32,
+        file_index_high: u32,
+        file_index_low: u32,
+    }
+    const _: () = assert!(size_of::<ByHandleFileInformation>() == 52);
+    const _: () = assert!(std::mem::offset_of!(ByHandleFileInformation, number_of_links) == 40);
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn GetFileInformationByHandle(file: RawHandle, info: *mut ByHandleFileInformation) -> i32;
         fn MoveFileExW(
             existing_file_name: *const u16,
             new_file_name: *const u16,
             flags: u32,
         ) -> i32;
         fn GetCurrentThreadId() -> u32;
+    }
+
+    pub(super) fn hard_link_count(path: &Path) -> io::Result<u32> {
+        let file = fs::File::open(path)?;
+        let mut info = ByHandleFileInformation::default();
+        // SAFETY: File owns the live handle for this call. The output is writable,
+        // correctly aligned C storage; the API retains neither pointer nor handle.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(info.number_of_links)
     }
 
     pub(super) fn native_thread_id() -> io::Result<u64> {
@@ -278,13 +328,23 @@ mod windows {
         };
         match renamed {
             Ok(()) => return Ok(()),
-            Err(error) if matches!(error.raw_os_error(), Some(ERROR_FILE_EXISTS | ERROR_ALREADY_EXISTS)) => {
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(ERROR_FILE_EXISTS | ERROR_ALREADY_EXISTS)
+                ) =>
+            {
                 return Err(PublishError::Collision);
             }
-            Err(error) if mode == Mode::InjectEinvalAndDenyHardLinks && error.raw_os_error() == Some(22) => {
+            Err(error)
+                if mode == Mode::InjectEinvalAndDenyHardLinks
+                    && error.raw_os_error() == Some(22) =>
+            {
                 trace.einval += 1;
             }
-            Err(error) if mode == Mode::InjectEinvalAndDenyHardLinks => return Err(PublishError::Io(error)),
+            Err(error) if mode == Mode::InjectEinvalAndDenyHardLinks => {
+                return Err(PublishError::Io(error));
+            }
             Err(error) if unsupported(error.raw_os_error(), error.kind()) => {
                 return Err(PublishError::DiskPublishUnsupportedFs);
             }
@@ -306,7 +366,12 @@ mod windows {
                 trace.unlink_calls += 1;
                 fs::remove_file(source).map_err(PublishError::PublishedButSourceRetained)
             }
-            Err(error) if matches!(error.raw_os_error(), Some(ERROR_FILE_EXISTS | ERROR_ALREADY_EXISTS)) => {
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(ERROR_FILE_EXISTS | ERROR_ALREADY_EXISTS)
+                ) =>
+            {
                 Err(PublishError::Collision)
             }
             Err(error) if unsupported(error.raw_os_error(), error.kind()) => {
@@ -318,13 +383,28 @@ mod windows {
 
     fn unsupported(raw: Option<i32>, kind: io::ErrorKind) -> bool {
         kind == io::ErrorKind::Unsupported
-            || matches!(raw, Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SAME_DEVICE | ERROR_NOT_SUPPORTED | ERROR_INVALID_PARAMETER | 1 | 18 | 22 | 38 | 95))
+            || matches!(
+                raw,
+                Some(
+                    ERROR_INVALID_FUNCTION
+                        | ERROR_NOT_SAME_DEVICE
+                        | ERROR_NOT_SUPPORTED
+                        | ERROR_INVALID_PARAMETER
+                        | 18
+                        | 22
+                        | 38
+                        | 95
+                )
+            )
     }
 
     fn wide(path: &Path) -> io::Result<Vec<u16>> {
         let mut value: Vec<u16> = path.as_os_str().encode_wide().collect();
         if value.contains(&0) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path contains NUL",
+            ));
         }
         value.push(0);
         Ok(value)
@@ -355,7 +435,10 @@ mod windows {
             }
             thread::sleep(Duration::from_millis(4_u64 << attempt));
         }
-        (Err(io::Error::new(io::ErrorKind::Other, "bounded Windows retry exhausted")), calls)
+        (
+            Err(io::Error::other("bounded Windows retry exhausted")),
+            calls,
+        )
     }
 }
 
@@ -364,8 +447,7 @@ mod macos {
     use super::{Mode, PublishError, Trace};
     use std::{
         ffi::CString,
-        fs,
-        io,
+        fs, io,
         os::{
             raw::{c_char, c_int, c_uint},
             unix::{ffi::OsStrExt, io::AsRawFd},
@@ -450,7 +532,10 @@ mod macos {
             }
             Err(error)
                 if error.kind() == io::ErrorKind::Unsupported
-                    || matches!(error.raw_os_error(), Some(EPERM | EXDEV | EINVAL | ENOTSUP | ENOSYS | EOPNOTSUPP)) =>
+                    || matches!(
+                        error.raw_os_error(),
+                        Some(EPERM | EXDEV | EINVAL | ENOTSUP | ENOSYS | EOPNOTSUPP)
+                    ) =>
             {
                 Err(PublishError::DiskPublishUnsupportedFs)
             }

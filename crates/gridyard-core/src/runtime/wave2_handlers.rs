@@ -301,7 +301,10 @@ impl CoreRuntime {
         let mut values = BTreeMap::new();
         for key in PreferenceKey::ALL {
             // Desktop startup has validated live values, including environment overrides.
-            let stored = if self.desktop
+            // Report only the coherent, validated runtime tuple (including fail-closed startup).
+            let stored = if let Some(value) = self.coord.preference(key) {
+                Some(value)
+            } else if self.desktop
                 && matches!(key, PreferenceKey::ReceiveDir | PreferenceKey::DeviceName)
             {
                 None

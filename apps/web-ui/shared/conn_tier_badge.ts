@@ -58,7 +58,7 @@ const CONN_TIER_MAP: Readonly<Record<ConnTier, ConnTierMeta>> = {
   3: {
     tier: 3,
     shortCode: "T3",
-    label: "经中继",
+    label: "校内中继",
     isDirect: false,
     chatAllowed: false,
     disabledReason: RELAY_CHAT_DISABLED_REASON,

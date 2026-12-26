@@ -40,6 +40,7 @@ use crate::{
 
 mod batches;
 use batches::{BatchLedger, BatchOutcomes, StartFailure};
+mod coord;
 mod dispatch;
 mod wave2_handlers;
 use wave2_handlers::{PortalChange, StopIntent};
@@ -301,8 +302,8 @@ pub struct CoreRuntime {
     // Public address and ticket-time reference only. The listener has no ticket TTL.
     relay_host: Option<RelayHostInfo>,
     relay_change_pending: bool,
+    coord: coord::CoordSettings,
     disco_inquiry_port: u16,
-    known_target_hints: HashMap<Hex64, (Vec<String>, u16)>,
     ledger: TransferLedger,
     batches: HashMap<String, BatchLedger>,
     receive_dir: Option<PathBuf>,
@@ -448,7 +449,7 @@ impl CoreRuntime {
             }
             Err(error) => Err(error),
         };
-        let (net, net_handle, net_events) = match started_net {
+        let (mut net, net_handle, net_events) = match started_net {
             Ok(started) => started,
             Err(error) => {
                 let original = net_error(error);
@@ -559,6 +560,7 @@ impl CoreRuntime {
             None
         };
 
+        let coord = coord::CoordSettings::restore(&storage, &mut net).await;
         let [started, discovery] = host_events(
             &net,
             matches!(open_report.trust, gridyard_storage::TrustStatus::Healthy),
@@ -616,8 +618,8 @@ impl CoreRuntime {
                 relay_policies: HashMap::new(),
                 relay_host: None,
                 relay_change_pending: false,
+                coord,
                 disco_inquiry_port,
-                known_target_hints: HashMap::new(),
                 ledger: TransferLedger::new(),
                 batches: HashMap::new(),
                 receive_dir: config.receive_dir,
@@ -670,6 +672,9 @@ impl CoreRuntime {
             self.publish_event(event).await?;
         }
         self.publish_relay_state().await?;
+        if self.coord.generation != 0 {
+            self.publish_event(self.coord.event()).await?;
+        }
         self.publish_peer_connections(true).await?;
         Ok((self.device_name.clone(), self.receive_dir.clone()))
     }
@@ -827,7 +832,6 @@ impl CoreRuntime {
                 "command is outside the probe actor",
             ));
         };
-        self.record_target_hint(&target);
         let peer_id = Hex64::from_hex(&target.peer_id)
             .ok_or_else(|| CoreError::new(ErrorCode::ProtocolViolation, "invalid peer id"))?;
         let addrs = target
@@ -1047,9 +1051,6 @@ impl CoreRuntime {
         mut batch: Option<&mut BatchOutcomes>,
     ) -> Result<(), CoreError> {
         let sources = transfer_sources(&source_paths).await?;
-        for target in &targets {
-            self.record_target_hint(target);
-        }
         let storage = self
             .storage
             .as_ref()
@@ -1164,9 +1165,6 @@ impl CoreRuntime {
 
     /// Dispatch one pairing-related Core command through the serialized pairing state machine.
     pub async fn handle_pairing_command(&mut self, command: CoreCommand) -> Result<(), CoreError> {
-        if let CoreCommand::StartPairing { target } = &command {
-            self.record_target_hint(target);
-        }
         let confirm_peer = match &command {
             CoreCommand::ConfirmPairing { peer_id } => Hex64::from_hex(peer_id),
             _ => None,
@@ -1923,6 +1921,7 @@ mod tests {
             trust: TrustGate::NotPaired {
                 detail: gridyard_net::api::NotPairedDetail::Untrusted,
             },
+            direct_endpoint: None,
             sas_exporter: SasExporter::from_bytes([0x43; 32]),
         };
         runtime
@@ -2693,6 +2692,7 @@ mod tests {
             path_tier: LinkTier::Tier0Direct,
             conn_gen: 1,
             trust: TrustGate::TrustedMatch,
+            direct_endpoint: None,
             sas_exporter: SasExporter::from_bytes([9; 32]),
         }
     }

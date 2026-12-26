@@ -11,7 +11,7 @@ import { lanOrLoopbackIpSchema } from "../../shared/schemas.js";
 import { EmptyGeoMark, QrCodeSvg, useImeSubmit } from "../components.js";
 import { Icon } from "../icons.js";
 import { isWindowForeground } from "../service_session.js";
-import { getPeerDisplayLabel, inquiryBlock, peerToDtoTarget } from "../state.js";
+import { getPeerDisplayLabel, inquiryBlock, pairingTarget } from "../state.js";
 import type { DesktopState, PeerEntry } from "../state.js";
 import { ConversationTimelinePane } from "../timeline/ConversationTimelinePane.js";
 import { DeviceInspector } from "../timeline/DeviceInspector.js";
@@ -45,7 +45,8 @@ function peerSubLine(peer: PeerEntry): string {
   if (peer.trustState === "MismatchLocked") return "身份不一致，已暂停";
   if (peer.trustState === "Pending") return "配对中";
   if (peer.trustState === "Revoked") return "已解除配对";
-  if (peer.tier === 2 || peer.tier === 3) return "经中继";
+  if (peer.tier === 3) return "校内中继";
+  if (peer.tier === 2) return "经中继";
   if (peer.tier === 0 || peer.tier === 1 || peer.presence === "online") return "在线";
   if (peer.presence === "recently_seen") return "最近可见";
   return peer.addresses[0] ?? "状态未知";
@@ -80,7 +81,8 @@ export function ConversationsView({
     const peer = state.peers[id];
     if (peer === undefined) continue;
     const label = getPeerDisplayLabel(peer, state.peers).toLowerCase();
-    const addrMatch = peer.addresses.some((a) => a.toLowerCase().includes(query));
+    const addrMatch = peer.addresses.some((a) => a.toLowerCase().includes(query))
+      || (peer.trustState === "Untrusted" && peer.directoryCandidate?.address.toLowerCase().includes(query));
     if (query.length > 0 && !label.includes(query) && !addrMatch) continue;
     const needsAction =
       peer.trustState === "MismatchLocked" ||
@@ -421,7 +423,7 @@ export function ConversationsView({
           ) : (
             <div className="gy-nearby-tab-wrap">
               <div className="gy-nearby-status-bar">
-                <span>{state.discoveryListening === false ? "发现未开启" : "局域网候选"}</span>
+                <span>附近设备{state.discoveryListening === false && "（局域网发现未开启）"}</span>
                 <button
                   type="button"
                   className="gy-btn gy-btn-ghost gy-btn-sm"
@@ -450,14 +452,18 @@ export function ConversationsView({
                       >
                         <span className="gy-peer-item-name">{getPeerDisplayLabel(peer, state.peers)}</span>
                         <span className="gy-peer-item-sub gy-mono gy-tabular">
-                          {peer.addresses[0] ?? "未知地址"}
+                          {peer.discoverySource === "directory" ? "同分区目录 " : "局域网发现 "}
+                          {peer.addresses[0] ?? peer.directoryCandidate?.address ?? "未知地址"}
                         </span>
                       </button>
                       <button
                         type="button"
                         className="gy-btn gy-btn-sm"
-                        disabled={state.trustStoreState === "corrupt_or_unreadable" || peer.addresses.length === 0 || peer.tcpPort <= 0}
-                        onClick={() => void actions.runCommand({ type: "start_pairing", target: peerToDtoTarget(peer) }, "已发起配对请求")}
+                        disabled={state.trustStoreState === "corrupt_or_unreadable" || !pairingTarget(peer, state.nowMs)}
+                        onClick={() => {
+                          const target = pairingTarget(peer, Date.now());
+                          if (target) void actions.runCommand({ type: "start_pairing", target }, "已发起配对请求");
+                        }}
                       >
                         配对
                       </button>

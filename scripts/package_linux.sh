@@ -86,7 +86,7 @@ DEB_REPORT_PATH="${OUT_DIR}/deb-report.json"
 TAURI_BIN="${TAURI_TARGET_DIR}/release/gridyard-desktop-tauri"
 ICON_PATH="${TAURI_MANIFEST_DIR}/icons/icon.png"
 
-CARGO_BUILD_CMD=(cargo build --release --locked)
+CARGO_BUILD_CMD=(cargo build --release --locked --features tauri/custom-protocol)
 if [[ -n "${OFFLINE_FLAG}" ]]; then
   CARGO_BUILD_CMD+=("${OFFLINE_FLAG}")
 fi

@@ -108,6 +108,13 @@ export interface PeerEntry {
   readonly alias?: string | null;
   readonly presence?: PeerPresence;
   readonly discoverySource?: DiscoverySource | null;
+  // Unauthenticated. Never used by peerToDtoTarget, deliveryTarget or LAN probes.
+  readonly directoryCandidate?: {
+    readonly name: string;
+    readonly address: string;
+    readonly port: number;
+    readonly expiresAtMs: number;
+  };
 }
 
 export type TransferPhase =
@@ -275,6 +282,9 @@ export const DEFAULT_PREFERENCES: PreferencesSnapshotValues = {
   web_portal_port: 8443,
   listen_port: null,
   presence_auto_refresh: true,
+  coord_server_enabled: false,
+  coord_server_addr: "",
+  coord_partition: "",
 };
 
 export interface DesktopState {
@@ -309,6 +319,7 @@ export interface DesktopState {
   readonly pendingChatByCorrelationId: Readonly<Record<string, PendingChatRef>>;
   readonly diagnosticPendingPeerId: string | null;
   readonly diagnosticReport: R3DiagnosticReport | null;
+  readonly coordServer: Extract<CoreEvent, { type: "coord_server_status_changed" }> | null;
   readonly relayHost: RelayHostState;
   readonly relayInvites: readonly RelayInviteNotice[];
   readonly portal: PortalSnapshot;
@@ -396,6 +407,7 @@ export function createInitialDesktopState(isPreview: boolean): DesktopState {
     pendingChatByCorrelationId: {},
     diagnosticPendingPeerId: null,
     diagnosticReport: null,
+    coordServer: null,
     relayHost: { listening: false, address: null, expiresAtMs: null },
     relayInvites: [],
     portal: DISCONNECTED_PORTAL_SNAPSHOT,
@@ -563,6 +575,19 @@ export function peerToDtoTarget(peer: PeerEntry): DtoTarget {
   };
 }
 
+// The directory lists every 3 s. Drop the UI hint after two missed lists plus
+// one second for scheduling. Core independently gates T3 on the actual lease.
+const DIRECTORY_HINT_MS = 7_000;
+
+export function pairingTarget(peer: PeerEntry, nowMs: number): DtoTarget | null {
+  if (peer.addresses.length && peer.tcpPort > 0) return peerToDtoTarget(peer);
+  const hint = peer.directoryCandidate;
+  if (!hint || hint.expiresAtMs <= nowMs || (peer.trustState !== "Untrusted" && peer.trustState !== "Revoked")) {
+    return null;
+  }
+  return { peer_id: peer.peerId, addresses: [hint.address], tcp_port: hint.port };
+}
+
 export function isRelayPeer(peer: PeerEntry): boolean {
   return peer.tier === 2 || peer.tier === 3;
 }
@@ -680,6 +705,13 @@ function sanitizeDisplayLabel(value: string): string {
   return value.replace(/\s*·\s*/g, " ").replace(/\s{2,}/g, " ").trim();
 }
 
+function peerLabel(peer: PeerEntry): string {
+  const alias = peer.alias?.trim();
+  const fallback = peer.discoverySource === "directory" &&
+    (peer.trustState === "Untrusted" || peer.trustState === "Pending") && peer.directoryCandidate?.name;
+  return sanitizeDisplayLabel(alias || fallback || peer.deviceName || "未命名设备");
+}
+
 export function getPeerDisplayName(state: DesktopState, peerId: string | null): string {
   if (peerId === null) {
     return "未知设备";
@@ -688,30 +720,20 @@ export function getPeerDisplayName(state: DesktopState, peerId: string | null): 
   if (found === undefined) {
     return "未命名设备";
   }
-  const alias = found.alias?.trim() ?? "";
-  if (alias.length > 0) {
-    return sanitizeDisplayLabel(alias);
-  }
-  return found.deviceName.trim().length > 0 ? sanitizeDisplayLabel(found.deviceName) : "未命名设备";
+  return peerLabel(found);
 }
 
 export function getPeerDisplayLabel(
   peer: PeerEntry,
   allPeers: Readonly<Record<string, PeerEntry>>,
 ): string {
-  const alias = peer.alias?.trim() ?? "";
-  const rawName = alias.length > 0 ? alias : peer.deviceName.trim() || "未命名设备";
-  const baseName = sanitizeDisplayLabel(rawName);
-  const hasDuplicate = Object.values(allPeers).some((other) => {
-    if (other.peerId === peer.peerId) {
-      return false;
-    }
-    const otherAlias = other.alias?.trim() ?? "";
-    const otherName = otherAlias.length > 0 ? otherAlias : other.deviceName.trim() || "未命名设备";
-    return otherName === baseName;
-  });
-  if (hasDuplicate && peer.addresses.length > 0 && peer.addresses[0] !== undefined) {
-    return `${baseName}（${peer.addresses[0]}）`;
+  const baseName = peerLabel(peer);
+  const hasDuplicate = Object.values(allPeers).some((other) =>
+    other.peerId !== peer.peerId && peerLabel(other) === baseName,
+  );
+  const addr = peer.addresses[0] ?? (peer.trustState === "Untrusted" ? peer.directoryCandidate?.address : undefined);
+  if (hasDuplicate && addr) {
+    return `${baseName}（${addr}）`;
   }
   return baseName;
 }
@@ -1002,6 +1024,33 @@ function clearViewedUnread(state: DesktopState, view: DesktopViewId, peerId: str
   return withUnread(others);
 }
 
+// Changing directory scope retires its unpaired candidates. Do not erase
+// trust, an active pairing, or devices found independently on the LAN.
+function retireDirectoryCandidates(state: DesktopState, nowMs = Infinity): DesktopState {
+  let peers: Record<string, PeerEntry> | undefined;
+  for (const peer of Object.values(state.peers)) {
+    if (!peer.directoryCandidate || peer.directoryCandidate.expiresAtMs > nowMs) continue;
+    peers ??= { ...state.peers };
+    if (peer.trustState === "Untrusted" && peer.tier === null && !peer.addresses.length &&
+        state.pairingModal?.peerId !== peer.peerId && state.pendingUnpairedSend?.peerId !== peer.peerId) {
+      delete peers[peer.peerId];
+    } else {
+      peers[peer.peerId] = {
+        ...peer,
+        discoverySource: peer.discoverySource === "directory" ? null : peer.discoverySource,
+        directoryCandidate: undefined,
+      };
+    }
+  }
+  if (!peers) return state;
+  const selected = state.selectedPeerForChat;
+  return {
+    ...state, peers,
+    peerOrder: state.peerOrder.filter((id) => peers?.[id]),
+    selectedPeerForChat: selected && peers[selected] ? selected : null,
+  };
+}
+
 function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
   const nowMs = state.nowMs;
 
@@ -1031,8 +1080,21 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
     }
 
     case "peer_discovered": {
+      if (event.source === "directory" && state.coordServer?.enabled === false) return state;
       const updated = upsertPeer(state, event.peer_id, (existing) => {
         const base = existing ?? makeDefaultPeer(event.peer_id, nowMs);
+        if (event.source === "directory") {
+          return {
+            ...base,
+            discoverySource: base.discoverySource ?? "directory",
+            directoryCandidate: {
+              address: event.address,
+              port: event.tcp_port,
+              name: event.device_name,
+              expiresAtMs: nowMs + DIRECTORY_HINT_MS,
+            },
+          };
+        }
         const addrs = base.addresses.includes(event.address)
           ? base.addresses
           : [...base.addresses, event.address].slice(0, 16);
@@ -1042,7 +1104,7 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           addresses: addrs,
           tcpPort: event.tcp_port,
           lastSeenMs: nowMs,
-          discoverySource: event.source ?? base.discoverySource ?? null,
+          discoverySource: event.source ?? (base.discoverySource === "directory" ? null : base.discoverySource),
         };
       });
       // Late replies remain discovery candidates, never a new preview.
@@ -1210,7 +1272,10 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           id: `sys-relay-${event.peer_id}-${String(index).padStart(8, "0")}`,
           peerId: event.peer_id,
           timestampMs: nowMs,
-          text: overRelay ? "已通过临时中继连接" : nextTier === 0 || nextTier === 1 ? "已切换为直连"
+          text: nextTier === 3 ? "已通过校内中继连接"
+            : nextTier === 2 ? "已通过临时中继连接"
+            : nextTier === 0 || nextTier === 1 ? "已切换为直连"
+            : previous?.tier === 3 ? "校内中继已断开。发送时会尝试重新连接。"
             : "临时中继已断开。发送时会尝试重新连接。",
           tone: overRelay ? "warning" : "neutral",
         });
@@ -1755,6 +1820,21 @@ function applyCoreEvent(state: DesktopState, event: CoreEvent): DesktopState {
           },
           nowMs,
         ),
+      };
+    }
+
+    case "coord_server_status_changed": {
+      const old = state.coordServer;
+      const stale = !event.enabled || event.state === "error" || (old && (old.addr !== event.addr || old.partition !== event.partition));
+      return {
+        ...(stale ? retireDirectoryCandidates(state) : state),
+        coordServer: event,
+        preferences: {
+          ...state.preferences,
+          coord_server_enabled: event.enabled,
+          coord_server_addr: event.addr,
+          coord_partition: event.partition,
+        },
       };
     }
 
@@ -2353,6 +2433,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         portal: DISCONNECTED_PORTAL_SNAPSHOT,
         portalBusy: false,
         portalWarning: null,
+        coordServer: null,
         relayHost: { listening: false, address: null, expiresAtMs: null },
         issuedRelayInvites: { sender: null, receiver: null },
       };
@@ -2731,12 +2812,13 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
         toasts: dismissToast(state.toasts, action.id),
       };
 
-    case "TICK_CLOCK":
+    case "TICK_CLOCK": {
+      const clock = retireDirectoryCandidates(state, action.nowMs);
       return {
-        ...state,
+        ...clock,
         nowMs: action.nowMs,
         ...expireAttempt(state, action.nowMs),
-        peers: expireRelayRequests(state.peers, action.nowMs),
+        peers: expireRelayRequests(clock.peers, action.nowMs),
         pendingUnpairedSend: state.pendingUnpairedSend && action.nowMs >= state.pendingUnpairedSend.expiresAtMs
           ? null : state.pendingUnpairedSend,
         pendingInquiry: state.pendingInquiry && action.nowMs >= state.pendingInquiry.deadline ? null : state.pendingInquiry,
@@ -2745,6 +2827,7 @@ export function reduceDesktopState(state: DesktopState, action: DesktopAction): 
           ? { address: state.pendingInquiry.address, reason: "no_reply" } : state.lastInquiryFailure,
         toasts: pruneExpiredToasts(state.toasts, action.nowMs),
       };
+    }
 
     case "SET_CONVERSATIONS_TAB":
       return { ...state, conversationsTab: action.tab };

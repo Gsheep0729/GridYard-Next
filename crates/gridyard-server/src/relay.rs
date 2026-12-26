@@ -846,12 +846,38 @@ impl CoordRelayActor {
                     None => self.tickets.random_session_id()?,
                 };
                 let (sender, receiver) = self.tickets.issue_pair(sid, relay_addr, now_ms)?;
+                self.directory.enqueue(
+                    &partition,
+                    target_peer_id,
+                    crate::directory::PendingInvite {
+                        peer_id,
+                        invite: receiver.clone(),
+                    },
+                );
                 Ok(CoordResponse::RelayPair {
                     partition,
                     session_id: sid,
                     sender,
                     receiver,
                 })
+            }
+            CoordRequest::PollInvites {
+                partition,
+                auth_token,
+                peer_id,
+                pop,
+            } => {
+                self.directory.authorize(
+                    &partition,
+                    peer_id,
+                    auth_token.as_deref(),
+                    pop.as_ref(),
+                    "poll_invites",
+                    &[],
+                    now_ms,
+                )?;
+                let invites = self.directory.take_invites(&partition, peer_id, now_ms);
+                Ok(CoordResponse::PendingInvites { partition, invites })
             }
             CoordRequest::Unregister {
                 partition,

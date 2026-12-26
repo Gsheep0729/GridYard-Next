@@ -514,7 +514,10 @@ impl HostActor {
 }
 
 /// 每次恰好读一帧；绝不越过 RelayReady 边界预读 TLS 字节。
-async fn read_preface(stream: &mut TcpStream, expected: MsgType) -> Result<Vec<u8>, NetError> {
+pub(crate) async fn read_preface(
+    stream: &mut TcpStream,
+    expected: MsgType,
+) -> Result<Vec<u8>, NetError> {
     let mut bytes = [0u8; FRAME_HEADER_LEN];
     stream.read_exact(&mut bytes).await?;
     let header = FrameHeader::validate(&RawFrameHeader::decode_exact(bytes), PROTO_VER_1_0)
@@ -522,7 +525,7 @@ async fn read_preface(stream: &mut TcpStream, expected: MsgType) -> Result<Vec<u
     if !matches!(header.msg_type, MsgType::Error) && header.msg_type != expected {
         return Err(error(ErrorCode::TicketMalformed, "relay_preface_type"));
     }
-    if header.len > MAX_RELAY_CONTROL_PAYLOAD {
+    if expected != MsgType::Coord && header.len > MAX_RELAY_CONTROL_PAYLOAD {
         return Err(error(ErrorCode::TicketMalformed, "relay_preface_length"));
     }
     let mut payload = vec![0u8; header.len as usize];
@@ -535,7 +538,7 @@ async fn read_preface(stream: &mut TcpStream, expected: MsgType) -> Result<Vec<u
     Ok(payload)
 }
 
-async fn send_message<M: ControlMessage>(
+pub(crate) async fn send_message<M: ControlMessage>(
     stream: &mut TcpStream,
     message: &M,
 ) -> Result<(), NetError> {
@@ -630,7 +633,11 @@ async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 pub(crate) async fn join(
     ctx: Arc<NodeCtx>,
     invite: RelayInvite,
+    tier: LinkTier,
 ) -> Result<(RpkStream<TcpStream>, Role), NetError> {
+    if !tier.is_relay() {
+        return Err(NetError::violation("invalid_relay_tier"));
+    }
     mac_input(&invite.ticket)?;
     if invite.ticket.expires_at_ms <= now_ms() {
         return Err(error(ErrorCode::TicketExpired, "relay_ticket_expired"));
@@ -671,7 +678,7 @@ pub(crate) async fn join(
                 ctx.identity.signing_key(),
                 ctx.identity.pubkey(),
                 None,
-                LinkTier::Tier2PeerRelay,
+                tier,
                 Some(addr.port()),
             )
             .await
@@ -680,7 +687,7 @@ pub(crate) async fn join(
                 stream,
                 ctx.identity.signing_key(),
                 ctx.identity.pubkey(),
-                LinkTier::Tier2PeerRelay,
+                tier,
                 Some(addr.port()),
             )
             .await

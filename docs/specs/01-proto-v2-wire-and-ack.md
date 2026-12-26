@@ -1,8 +1,9 @@
 # 01 — 协议 v2 线编码、两级代次与四阶段确认（Proto v2 Wire & ACK）
 
-- **文档状态**：**`FROZEN (v1.4, 2026-12-26)`** —— `gridyard-proto`（`T-010`）、`gridyard-net` / `gridyard-core`（`T-011`）与 `gridyard-server`（`Phase 1.5`）的唯一协议基准，亦是 `tests/e2e-oracle/README.md` 独立黑盒验收的对齐基准（v1.3 合入 `DEC-024` B14 存在性询问与 `DEC-026` B9 中继宿主会话级授权/配额/`GYR1-` 整串邀请及 Wave 2 增量夹具口径；§1–§11、`MsgType` 与附录 A 零线协议变更）。
+- **文档状态**：**`FROZEN (v1.5, 2026-12-26)`** —— `gridyard-proto`（`T-010`）、`gridyard-net` / `gridyard-core`（`T-011`）与 `gridyard-server`（`Phase 1.5`）的唯一协议基准，亦是 `tests/e2e-oracle/README.md` 独立黑盒验收的对齐基准（v1.3 合入 `DEC-024` B14 存在性询问与 `DEC-026` B9 中继宿主会话级授权/配额/`GYR1-` 整串邀请及 Wave 2 增量夹具口径；§1–§11、`MsgType` 与附录 A 零线协议变更）。
+- **v1.5 增量**：§12 扩展 TCP 分区目录、邀请信箱与中继回退，§13 冻结新增夹具。
 - **v1.4 增量**：§12 冻结中继聊天的双端授权，§10/§13 明确本机群发回执与新增夹具。
-- **依据来源**：`AGENTS.md` §2.1–2.3；`docs/decisions/DECISION-REGISTER.md` v2.5（`DEC-004`/`005`/`016`/`017`/`018`/`019`/`022`/`024`/`026`/`028`、`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.5（§1.2、§3.3、§4 模块 2–4、§5）；`docs/handoffs/batch2-decision-sheet.md` §8 终局签收（`B2-D01`–`D10`）；升格对象 `docs/handoffs/spec-drafts/01-proto-v2-wire-and-ack.draft.md`；`P0-M1`/`M3b`/`M4`/`M5`/`M7`/`M8` 实测收据。
+- **依据来源**：`AGENTS.md` §2.1–2.3；`docs/decisions/DECISION-REGISTER.md` v2.6（`DEC-004`/`005`/`016`/`017`/`018`/`019`/`022`/`024`/`026`/`028`/`029`、`OPEN-03`）；`docs/adr/ADR-001-architecture.md` v1.5（§1.2、§3.3、§4 模块 2–4、§5）；`docs/handoffs/batch2-decision-sheet.md` §8 终局签收（`B2-D01`–`D10`）；升格对象 `docs/handoffs/spec-drafts/01-proto-v2-wire-and-ack.draft.md`；`P0-M1`/`M3b`/`M4`/`M5`/`M7`/`M8` 实测收据。
 - **变更控制**：本文件任何线字段、码位、常量或状态转移的变更，必须先在 `DECISION-REGISTER.md` 登记并取得用户确认，再修订本文件并递增版本；执行代理严禁擅自变更。
 - **收据迁移声明**：`m4`（`18 B` 帧头 / `14 B` 流头）、`m8`（`256 KiB` 帧）、`m3b`（`1,000,000 B` 块）的既有收据基于已被终稿推翻的布局，**不直接迁移**；本文只沿用其语义结论，字节级行为以 §13 金标准向量与重跑 Oracle 为准。
 
@@ -99,7 +100,7 @@ Kind  : 0x01 Control | 0x02 FileData | 0x03 Chat | 0x04 Probe
 | | `0x0403` | `Error` | 控制 | 双向 | 可选 `session_id` 可选 `transfer_generation` `error_code` 可选 `detail` | 会话级或连接级致命错误 → `Failed` 或断连 |
 | `0x05` 聊天 | `0x0501` | `ChatMsg` | 控制 | 双向（仅 `Chat` 流） | `msg_id` `utc_ms` `content_type` `body` 可选 `reply_to` | `msg_id` 幂等去重。中继路径未获双端授权时拒开（§12） |
 | | `0x0502` | `ChatAck` | 控制 | 接收方→发送方（仅 `Chat` 流） | `msg_id` `status` | 仅表“已送达并落库”，绝不表已读 |
-| `0x06` 协调与中继 | `0x0601` | `Coord` | 控制 | 端点↔校内服 | `op` + 随 `op` 载荷 | 归 `Phase 1.5`（`T3`） |
+| `0x06` 协调与中继 | `0x0601` | `Coord` | 控制 | 端点↔校内服 | `op` + 随 `op` 载荷 | TCP 见 §12，WSS 部署待实测 |
 | | `0x0602` | `Dcutr` | 控制 | 端点↔端点/辅助节点 | `op` + 随 `op` 载荷 | 归 `Phase 2`（`T1`） |
 | | `0x0603` | `RelayInvite` | 控制 | 中继宿主→受邀端点 | `relay_addr` `ticket` | `T2` 一次性双角色票据 |
 | | `0x0604` | `RelayJoin` | 控制 | 端点→中继宿主 | `ticket` `claimed_role` | 票据校验失败回 `Error(Ticket*)` |
@@ -140,7 +141,7 @@ Kind  : 0x01 Control | 0x02 FileData | 0x03 Chat | 0x04 Probe
 | `ChatMsg` / `ChatAck` | `msg_id`(小写带连字符 UUID) `utc_ms`(u64s) `content_type`(v1.0 恒 `text/plain`) `body`(string) 可选 `reply_to`(UUID)；`ChatAck` 含 `status`(`Delivered` \| `Duplicate`) | `body` ≤ `MAX_CONTROL_PAYLOAD` |
 | `DiscoPing` / `DiscoPong` | `tx_id`(24 位小写 hex) `sent_at_mono_ns`(u64s)；`DiscoPong` 另含 `observed_addr`(string) | 未认证 |
 | `RelayInvite` / `RelayJoin` / `RelayReady` | `relay_addr`(string) `ticket`(`RelayTicket`)；`claimed_role`(`sender` \| `receiver`)；`ticket_id` `role` | `RelayTicket { session_id(hex32) ticket_id(string) role expires_at_ms(u64s) mac_hex(hex64) }`，HMAC-SHA256、一次性 |
-| `Coord` / `Dcutr` | `op`(string) + 随 `op` 载荷 | 归 `Phase 1.5` / `Phase 2` |
+| `Coord` / `Dcutr` | `op`(string) + 随 `op` 载荷 | TCP 见 §12 / 归 `Phase 2` |
 
 - **`manifest_id` 定义**：`manifest_id = BLAKE3(清单核心 JSON)`，清单核心为 `TransferReq` 去除 `session_id`、`transfer_generation`、`manifest_id` 三字段后的 serde 序列化结果（结构体字段序固定，`files`/`empty_dirs` 按 `index` 升序）。
 - **自由文本字段上限（`DEC-022` / `m7`）**：所有控制帧的 `reason`、`Error.detail` 上限 **`1024 B`**（UTF-8 字节）；`DiscoPong.observed_addr` 上限 **`256 B`**（UTF-8 字节）；超限 → `ProtocolViolation`。兼容发布模式下 `FileVerifyAck(verified=true)` 必须待 `03` §7.3 五步全部完成后发出（`M3`）。
@@ -275,8 +276,11 @@ stateDiagram-v2
 ## 12. Tier 0–4、一期范围与 `DEC-016` 端点守卫
 
 - **留域底线**（B6/R3）：零公网控制面、零 STUN、零公网中继、零公共 DNS、零遥测；探测仅面向用户选定或获准目标，包速率 ≤ `32 pkt/s`、单次超时 ≤ `3 s`。
-- **一期范围**（`DEC-004`/`DEC-017`/`DEC-018`）：实施 **`T0` + `T2` + `T4`**；`T1`（`DCUtR` 与 `quinn`）归 `Phase 2`；`T3`（`gridyard-server`）归 `Phase 1.5`。
+- **一期范围**（`DEC-004`/`DEC-017`/`DEC-018`）：实施 **`T0` + `T2` + `T4`**；`T1`（`DCUtR` 与 `quinn`）归 `Phase 2`；`T3`（`gridyard-server`）的可选 TCP 客户端按 DEC-029 解锁。
 - **`OPEN-03` 参数初值**（schema 与合法边界已冻结，GA 以 `P0-A` 校准锁定）：单候选连接超时 `3 s`；Happy Eyeballs 交替间隔 `250 ms`；`T0` 总预算 `8 s`；`T2` 建链预算 `10 s`；固定端口 + 小范围回退。
+- **T3 校内协调服（v1.5，DEC-029）**。默认关闭，仅连接显式内网或回环 IP 字面量与端口，禁 DNS。沿用纯 TCP Coord 的 Register、List、IssueRelay、Unregister。每次操作默认使用节点 Ed25519 签名 DirectoryPop，兼容服务端可选或强制验签。目录准入口令经 TCP 发送，仅适用于受控校内网络，PoP 不提供通道保密性。续租、查询、轮询均须限频、有界退避，停机有界注销（≤500 ms）并汇合任务。
+  - IssueRelay 成功仍返回 RelayPair，同时在 (partition, target_peer_id) 信箱加入记录 `{ peer_id, invite }`（发起节点标识与接收角色邀请）。按签发顺序保留最近 8 条，票据到期即失效，注销或租约到期清空。新增 `PollInvites { partition, auth_token?, peer_id, pop? }` → `PendingInvites { partition, invites }`（op 为 `poll_invites` / `pending_invites`，PoP 操作为 `poll_invites`，空上下文），执行同一分区准入、限流、持有证明与防重放校验后原子取走，禁止跨分区投递。
+  - `DiscoverySource::Directory` 编码为 `directory`，目录只作候选来源。ConnectPeer 在 T0 不可达且无 T2 邀请、同分区在线时可自动申请 `Tier3ServerRelay`。两端均须绑定预期对端，沿用 RPK TLS、TrustGate、首次 SAS 和已信指纹校验。只在配置的协调服建中继，禁任意重定向。文件沿用四阶段 ACK，聊天执行下述 DEC-016 方案 A，断连复位。
 - **`T2` 中继契约**（沿用 `P0-M5`/`P0-M8` 实测语义）：临时 Peer Relay 须两端均可 TCP 触达且其使用者显式授权开启；配额保护（限速/连接上限/TTL 自动过期，`PENDING_IDLE = 30 s`、清扫周期 `200 ms`、转发缓冲 `64 KiB`）；双角色一次性 HMAC 票据（`RelayTicket`）防重放、错角色与过期（`TicketMalformed`/`TicketInvalid`/`TicketRoleMismatch`/`TicketExpired`/`TicketReplayed`）；`RelayReady` 之后仅盲转发单层 E2E TLS 1.3 密文，零落盘、零明文注入。
 - **`DEC-016` 方案 A，端点侧守卫**。本地路径与 `SessionOpen.path_tier` 只要一方为 `Tier2PeerRelay` 或 `Tier3ServerRelay` 即按中继处理。直连行为不变。
   1. 每条新连接的本端和对端意愿均初始化为 `ChatRelayPolicy::Forbid`。握手 `SessionOpen`、首个 `SessionAccept` 均发 `Forbid`，即使收到握手 `Allow` 也不视为用户授权。断连、连接替换、重连后不保留授权，不写历史、偏好或备份。
@@ -303,6 +307,7 @@ stateDiagram-v2
 - **通用结构**：每个文件为 `{ "schemaVersion": 1, "frozen": "FROZEN (v1.1, 2026-12-20)", "vectors": [ { "name": string, "input": object, "expect": object } ] }`；负向向量以 `expect.error` 给出 `02` 中的规范错误码字符串。
 - **Wave 1 / Wave 2 增量夹具口径（`DEC-024`–`DEC-027`）**：既有 `crates/gridyard-proto/tests/fixtures/*.v1.json` 与 `crates/gridyard-core/tests/fixtures/core_dtos.{v1,v1_2_ext,v1_3_wave1}.json` 保持零修改；Wave 2 全部新增命令/事件与边界样本统一写入独立夹具 `crates/gridyard-core/tests/fixtures/core_dtos.v1_3_wave2.json`（`schema: "gridyard.core_dto.v1_3_wave2"`）并配独立集成单测校验（`CoreCommand::TAGS = 36`、`CoreEvent::TAGS = 44`）。
 
+- **T-028**：新增 `core_dtos.v1_5_t028.json`，五份旧夹具及协议夹具保持原字节，见 04 §2.2。
 - **T-027**：只新增 `crates/gridyard-core/tests/fixtures/core_dtos.v1_4_t027.json`（`schema: "gridyard.core_dto.v1_4_t027"`），覆盖 §10、§12 的增量命令、状态及反例。保留上述四份 Core 夹具及全部协议夹具字节，TAGS 见 `04` §2。
 
 | 文件名 | 覆盖 | `input` / `expect` 要点 |
@@ -347,7 +352,7 @@ stateDiagram-v2
 | Tier 0–4 端口、回退端口范围与 Happy Eyeballs 超时默认数值锁定 | GA | `P0-A` 校园实网 `NET-01..06` 实测入库（`OPEN-03`） |
 | `quinn` QUIC 协商条件、`Hello.quic_port`、`CAPS_QUIC` | `Phase 2` | `quinn` 离线缓存与许可审查 + `P0-A` UDP 可达性数据 |
 | `Dcutr`（`0x0602`）载荷细则 | `Phase 2` | `T1` 立项且存在双方可达的获准辅助节点 |
-| `Coord`（`0x0601`）、`gridyard-server` WSS 443 帧封装与分区目录配额 | `Phase 1.5`（`T3`） | `P0-A` 证实跨 VLAN 仅 443 可达需求（`O4`）且 `OPEN-03` 闭环 |
+| `Coord`（`0x0601`）的 WSS 443 校园部署与实网配额校准 | `Phase 1.5`（`T3`） | `P0-A` 证实跨 VLAN 仅 443 可达需求（`O4`）且 `OPEN-03` 闭环 |
 | `Spake2Pake` 配对方法与 `CAPS_SPAKE2` | `Phase 2` | `spake2` 离线缓存与许可审查 |
 | `RelayTicket` MAC 规范串、密钥分发与 `RelayInvite` 传递通道；`.part.meta` 内部编码格式（路径与 `replace_owned_state_file` 不变量已冻结于 `03`） | `T-011`（`gridyard-net` 实现细则，`M7`） | `T-010` 验收合并；线字段补遗须先登记 `DECISION-REGISTER` |
 | `chat_relay_policy = Allow` 生效与常驻“经中继”徽章 | GA 前（T-027） | 方案 A 已批准，独立 Oracle 仍按 GA 门禁验收 |

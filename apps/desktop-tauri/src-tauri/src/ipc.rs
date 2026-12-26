@@ -601,6 +601,38 @@ mod tests {
     };
 
     #[test]
+    fn coordination_bridge_is_validated_and_events_are_public_only(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use gridyard_core::{CoreCommand, CoreEvent};
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../crates/gridyard-core/tests/fixtures/core_dtos.v1_5_t028.json"
+        ))?;
+        for row in fixture["commands"].as_array().ok_or("commands")? {
+            let cmd: CoreCommand = serde_json::from_value(row["json"].clone())?;
+            cmd.validate()?;
+            assert_eq!(cmd.tag(), "configure_coord_server");
+        }
+        let mut invalid = fixture["commands"][1]["json"].clone();
+        let marker = "x".repeat(257);
+        invalid["auth_token"] = serde_json::Value::from(marker.clone());
+        let cmd: CoreCommand = serde_json::from_value(invalid)?;
+        assert!(!format!("{cmd:?}").contains(&marker));
+        assert!(!cmd
+            .validate()
+            .err()
+            .ok_or("accepted oversized credential")?
+            .to_string()
+            .contains(&marker));
+        for row in fixture["events"].as_array().ok_or("events")? {
+            let event: CoreEvent = serde_json::from_value(row["json"].clone())?;
+            let payload = serde_json::to_value(event)?;
+            assert_eq!(payload, row["json"]);
+            assert!(payload.get("auth_token").is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn sanitize_picked_path_accepts_clean_absolute_and_rejects_traversal() {
         #[cfg(not(windows))]
         {
