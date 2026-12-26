@@ -130,3 +130,11 @@
 - 未覆盖/Blocked/NotRun：<Win/macOS 实机、pwsh 解析(如无)、校园实网 P0-A、iOS Safari、dpkg -i、远端 CI 复跑、T3 接线>
 - 需总控注意的异常或待拍板点：<无 / 具体项>
 ```
+
+---
+
+## 总架构师验收评语（2026-12-26，已归档）
+
+- **裁决**：`Accept & Merge`（特性提交 `e3a8073`，`--no-ff` 合入 `main @ 201a1c9`；同步 `platform/windows` 与 `platform/macos`）。
+- **独立复核收据**：红线 `diff` 为空、`P0-SETUP` 6/6 基线全匹配、根仓 617/617（含 `t027_dec028_dec016` 7/7）、桌面壳 23/23 单一 `zbus v5.19.0`、前端 165/165（全仓 G1–G14=0，5 视图 `≤551` 行）、`gates-4` 30/30、`shots-4` 69 图/115 DOM 检查、`.deb` `8,678,930 B`（SHA `7de47fc2e7be`）、`embedded.mjs` Brotli 逐字节一致、隔离冒烟（宿主机 D-Bus 会话）`0o600`/`0o700`/二开 32ms/`SIGTERM` 16ms/0 残留/0 泄密。
+- **诚实边界**：第 2 轮独立视觉/代码复审问题已全量修复并回归验证，但 `shots-4` 之后的独立 PNG 读图终审记 `NotRun`；Windows 独立原型 `P0-M2`（`number_of_links()` nightly）待另卡修复；`T3` 客户端接线归下一独立卡 `T-028`，门户下载 `B17` 维持排除。
