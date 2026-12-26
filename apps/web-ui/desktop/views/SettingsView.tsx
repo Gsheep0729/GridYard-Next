@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // View 5: Settings — flat sections with zero primary filled buttons, zero nested cards,
-// zero engineering jargon. Delegates B11 14-key preferences & B9 relay host/GYR1- invite
-// controls to desktop/settings/{PreferencesSection,RelaySection}.tsx to stay <= 600 lines.
+// zero engineering jargon. Controls are grouped under desktop/settings/.
 
 import type { JSX } from "react";
 
 import { Icon } from "../icons.js";
+import { CoordServerSection } from "../settings/CoordServerSection.js";
 import { PreferencesSection } from "../settings/PreferencesSection.js";
 import { RelaySection } from "../settings/RelaySection.js";
 import type { DesktopState } from "../state.js";
@@ -29,12 +29,14 @@ export function SettingsView({
           <div>
             <h1 className="gy-view-title">设置</h1>
             <p className="gy-view-subtitle">
-              管理设备偏好、接收目录、外观通知、连接排查与临时中继。
+              管理设备偏好、接收目录、外观通知、校内协调服与连接排查。
             </p>
           </div>
         </header>
 
         <PreferencesSection state={state} actions={actions} />
+
+        <CoordServerSection state={state} actions={actions} />
 
         <section className="gy-flat-panel" aria-label="连接排查">
           <div className="gy-flat-panel-head">

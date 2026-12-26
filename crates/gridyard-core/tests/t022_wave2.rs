@@ -96,8 +96,8 @@ where
 fn core_dtos_v1_3_wave2_fixture_round_trips_and_rejects_invalid() {
     let fx: Value = serde_json::from_str(WAVE2_FIXTURE).expect("parse wave2 fixture");
     assert_eq!(fx["schema"].as_str(), Some("gridyard.core_dto.v1_3_wave2"));
-    assert_eq!(CoreCommand::TAGS.len(), 37);
-    assert_eq!(CoreEvent::TAGS.len(), 46);
+    assert_eq!(CoreCommand::TAGS.len(), 38);
+    assert_eq!(CoreEvent::TAGS.len(), 47);
 
     for entry in fx["commands"].as_array().expect("commands array") {
         let raw = entry["json"].clone();
@@ -168,7 +168,7 @@ async fn b14_refresh_presence_is_silent_when_disco_disabled_and_pref_defaults_tr
     })
     .await;
     if let CoreEvent::PreferencesSnapshot { values } = ev {
-        assert_eq!(values.len(), 14);
+        assert_eq!(values.len(), 17);
         assert_eq!(values.get("presence_auto_refresh"), Some(&json!(true)));
     }
 

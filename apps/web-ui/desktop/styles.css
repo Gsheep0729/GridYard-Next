@@ -2441,3 +2441,19 @@ body {
   animation-name: gy-view-enter-reduced;
   animation-duration: var(--gy-dur-fade-reduced);
 }
+
+.gy-coord-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: var(--gy-space-3);
+}
+
+.gy-coord-fields .gy-input {
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .gy-coord-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

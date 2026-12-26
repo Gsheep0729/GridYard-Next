@@ -524,6 +524,21 @@ impl HistoryHandle {
         self.write_preferences(vec![value]).await
     }
 
+    /// DEC-029：三项协调服配置同一事务提交，访问口令不进入存储层。
+    pub async fn save_coord_server(
+        &self,
+        enabled: bool,
+        addr: String,
+        partition: String,
+    ) -> Result<(), StorageError> {
+        self.write_preferences(vec![
+            PreferenceValue::CoordServerEnabled(enabled),
+            PreferenceValue::CoordServerAddr(addr),
+            PreferenceValue::CoordPartition(partition),
+        ])
+        .await
+    }
+
     /// B7: only an explicit port is saved, atomically with enabled=true.
     pub async fn save_portal_start(&self, port: Option<u16>) -> Result<(), StorageError> {
         let mut values = vec![PreferenceValue::WebPortalEnabled(true)];

@@ -15,7 +15,7 @@ import {
 } from "../../shared/ime_guard.js";
 import { ChangeReceiveDirAction, ProgressBar, TierBadge, TrustBadge } from "../components.js";
 import { Icon } from "../icons.js";
-import { canSendChat, deliveryErrorCopy, getPeerDisplayName, isRelayPeer, peerToDtoTarget } from "../state.js";
+import { canSendChat, deliveryErrorCopy, getPeerDisplayName, isRelayPeer, pairingTarget } from "../state.js";
 import type { DesktopState, PeerEntry, TransferRecord } from "../state.js";
 import type { ViewActions } from "../views/types.js";
 import { buildPeerTimeline, formatTimeShort } from "./timeline_model.js";
@@ -116,7 +116,8 @@ export function ConversationTimelinePane({
               {peer.trustState !== "Trusted" && <TrustBadge state={peer.trustState} />}
             </div>
             <div className="gy-timeline-meta gy-mono gy-tabular">
-              {peer.addresses[0] ?? "未知地址"}
+              {peer.tier === 3 ? "校内中继  " : peer.discoverySource === "directory" ? "同分区目录  " : ""}
+              {peer.addresses[0] ?? (isPaired ? undefined : peer.directoryCandidate?.address) ?? "未知地址"}
             </div>
           </div>
         </div>
@@ -338,8 +339,11 @@ export function ConversationTimelinePane({
             <button
               type="button"
               className="gy-btn gy-btn-sm"
-              disabled={peer.addresses.length === 0 || peer.tcpPort <= 0}
-              onClick={() => void actions.runCommand({ type: "start_pairing", target: peerToDtoTarget(peer) }, "已发起配对请求")}
+              disabled={!pairingTarget(peer, state.nowMs)}
+              onClick={() => {
+                const target = pairingTarget(peer, Date.now());
+                if (target) void actions.runCommand({ type: "start_pairing", target }, "已发起配对请求");
+              }}
             >
               {peer.trustState === "Revoked" ? "重新配对" : "配对"}
             </button>
@@ -352,7 +356,7 @@ export function ConversationTimelinePane({
                   : chat.request ? (chat.request.allow ? "正在申请开启聊天" : "正在关闭聊天")
                   : chat.failed === "close" ? "尚未确认关闭，已暂停发送。请重试关闭。"
                   : chat.state === "awaiting_peer" ? "等待对方同意，仍可发送文件。"
-                  : confirmRelay ? "聊天内容同样经临时中继转发，仅本次连接有效，断开即恢复关闭。"
+                  : confirmRelay ? "聊天内容同样经中继转发，仅本次连接有效，断开即恢复关闭。"
                   : chat.failed === "open" ? "未能确认开启聊天，请重试。"
                   : "经中继聊天默认关闭，双方同意后才能聊天。"}
               </span>
@@ -361,6 +365,9 @@ export function ConversationTimelinePane({
               )}
             </div>
             <div className="gy-row gy-wrap">
+              <button type="button" className="gy-btn gy-btn-sm" onClick={() => void actions.pickFilesForPeer(peer)}>
+                发送文件
+              </button>
               {chat?.failed === "open" && !confirmRelay && closeChat}
               {chat?.state === "awaiting_peer" || chat?.failed === "close" ? closeChat
                 : chat && !chat.request && (confirmRelay ? (
@@ -373,13 +380,10 @@ export function ConversationTimelinePane({
                     </button>
                   </>
                 ) : (
-                  <button type="button" className="gy-btn gy-btn-sm" onClick={() => setConfirmRelay(true)}>
+                  <button type="button" className="gy-btn gy-btn-link gy-btn-sm" onClick={() => setConfirmRelay(true)}>
                     本会话允许聊天
                   </button>
                 ))}
-              <button type="button" className="gy-btn gy-btn-sm" onClick={() => void actions.pickFilesForPeer(peer)}>
-                发送文件
-              </button>
             </div>
           </div>
         ) : (

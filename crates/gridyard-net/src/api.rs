@@ -119,16 +119,19 @@ pub enum DiscoverySource {
     Inquiry,
     /// 已连接/已知对端在线线索。
     Presence,
+    /// 校内协调服同分区目录，未经认证。
+    Directory,
 }
 
 impl DiscoverySource {
-    /// 规范线字符串表示（`"broadcast" | "inquiry" | "presence"`）。
+    /// 规范线字符串表示（`"broadcast" | "inquiry" | "presence" | "directory"`）。
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Broadcast => "broadcast",
             Self::Inquiry => "inquiry",
             Self::Presence => "presence",
+            Self::Directory => "directory",
         }
     }
 }
@@ -166,6 +169,8 @@ pub struct PeerTarget {
 /// 已建立的连接信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionInfo {
+    /// 本机主动直连并经 RPK 校验的真实对端套接字。被动连接与中继均不提供。
+    pub direct_endpoint: Option<SocketAddr>,
     /// 对端标识（`BLAKE3(公钥)`）。
     pub peer_id: PeerId,
     /// 对端原始公钥。
@@ -523,6 +528,20 @@ pub enum NetCommand {
 /// 传输层上报给组合根的事件。
 #[derive(Debug)]
 pub enum NetEvent {
+    /// 校内协调服周期轮询状态，仅报告固定错误类别。
+    CoordStatus {
+        /// 当前配置代次。
+        generation: u64,
+        /// 成功为 None。
+        error: Option<&'static str>,
+    },
+    /// 目录候选与当前配置代次，绝不直接授予信任。
+    DirectoryPeer {
+        /// 当前配置代次。
+        generation: u64,
+        /// 同分区候选。
+        info: DiscoveredPeer,
+    },
     /// 连接建立后索取信任闸门裁决（必须回执；超时按 `NotPaired` 处理）。
     AuthorizePeer {
         /// 对端标识。

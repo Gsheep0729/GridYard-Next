@@ -68,7 +68,7 @@ export function TierBadge({ tier }: { readonly tier: ConnTier | null }): JSX.Ele
   return (
     <span className={cls}>
       <Icon name={tierIconName(tier)} size={13} />
-      <span>{meta.label}</span>
+      <span>{tier === 3 ? "经中继" : meta.label}</span>
     </span>
   );
 }

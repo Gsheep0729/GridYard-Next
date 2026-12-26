@@ -168,6 +168,7 @@ const SENSITIVE_FIELDS: &[&str] = &[
     "access_token",
     "session_token",
     "auth_token",
+    "coord_token",
     "bearer_token",
     "authorization",
     "proxy_authorization",
@@ -319,6 +320,8 @@ fn value_end(bytes: &[u8], start: usize, value_quote: Option<u8>, whole_rest: bo
     loop {
         match bytes.get(idx) {
             None => return idx,
+            // Skip an escaped quote together with its escape, including JSON credentials.
+            Some(b'\\') if value_quote.is_some() && idx + 1 < bytes.len() => idx += 2,
             Some(&byte) if Some(byte) == value_quote => return idx + 1,
             Some(b',') | Some(b';') | Some(b')') | Some(b']') | Some(b'}') | Some(b'"')
             | Some(b'\'')
@@ -734,6 +737,20 @@ mod tests {
         assert_eq!(redact(&t("Bearer {T}")), "Bearer [REDACTED]");
         // 过短的普通词不误伤。
         assert_eq!(redact("Bearer token scheme"), "Bearer token scheme");
+    }
+
+    #[test]
+    fn redacts_coord_credentials() {
+        for field in ["auth_token", "coord_token"] {
+            let marker = "temporary-coordination-secret";
+            assert!(!redact(&format!(r#"{{"{field}":"quoted\"{marker}"}}"#)).contains(marker));
+            for line in [
+                format!("{field}={marker}"),
+                format!(r#"{{"{field}":"{marker}"}}"#),
+            ] {
+                assert!(!redact(&line).contains(marker));
+            }
+        }
     }
 
     #[test]

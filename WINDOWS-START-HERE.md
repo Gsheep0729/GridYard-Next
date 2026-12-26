@@ -48,7 +48,7 @@ Start-Process -FilePath (Join-Path $run 'gridyard-desktop.exe')
 - 用中文和空格文件名从资源管理器拖入未配对会话，核对配对码后再发送。检查已读行、离线发送保稿、实时来信与导航未读数同步。「文件管理」可定位、转发或复制已保存文件的路径，移走测试文件后应显示失效。清记录不得删文件。
 - 群发给两台已配对设备，其中一台暂时不可达。确认逐台结果，恢复连接后仅重试未启动设备，第一台不应重复收到。用第三台设备开启临时中继，双端逐一开启聊天，核对等待态、标题和输入框徽章、关闭以及重连复位。手机传文件默认关闭。
 - **P0-B2** 按 [现场工具箱 §4](docs/phase0/field-kit/README.md) 单独构建原型，填 [W-WEB-01 至 W-PKG-01](docs/phase0/field-kit/b2-windows-manual.template.json)。要求非管理员实测 NSIS、便携包、冷启毫秒和空闲 RSS。交回 `target/phase0/field-reports/b2-windows-manual.json`。
-- **P0-M2 暂受阻**。独立原型 [harness.rs 第 158 行](docs/phase0/workspace/prototypes/m2-fs-atomic/src/harness.rs#L158) 将 `MetadataExt::number_of_links()` 与整数比较。Rust 1.101 的该 API 仅在 nightly 可用，返回 `Option<u32>`。若编译失败，保留命令、`rustc -vV`、首个诊断与退出码，标记实机门禁 `Blocked`。不要跳过硬链接计数检查或代填报告。此项不影响产品构建与 P0-B2。原型修订后在全新测试目录按 [Windows full](docs/phase0/workspace/prototypes/m2-fs-atomic/README.md) 运行，保留 100/100/200 次无覆盖验证原始 `windows.json`，交回 `target/phase0/m2-platform-reports/`。
+- **P0-M2 已完成源码修复，待 Windows 实机采集 `windows.json`**。T-028 的独立原型通过 `GetFileInformationByHandle` 读取硬链接数，可使用稳定版 Rust。在全新测试目录按 [Windows full](docs/phase0/workspace/prototypes/m2-fs-atomic/README.md) 运行，保留 100/100/200 次无覆盖验证原始 `windows.json`，交回 `target/phase0/m2-platform-reports/`。若无法完成，记录命令、`rustc -vV`、首个诊断与退出码，标记实机门禁 `Blocked`。不要跳过硬链接计数检查或代填报告。
 - **P0-A** 按 [现场工具箱 §3](docs/phase0/field-kit/README.md) 仅在获准设备间记录 NET-01 至 NET-06 的现场事实，合并六份报告交回 `target/phase0/field-reports/p0-a-survey.json`。无对应现场时标 Blocked。
 
 ### 在独立副本构建 P0-B2 原型

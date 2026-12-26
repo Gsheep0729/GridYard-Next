@@ -153,7 +153,13 @@ async fn collect(ctx: Arc<NodeCtx>, target: PeerTarget) -> Result<R3DiagnosticRe
             ));
             if let Some(invite) = target.relay.clone() {
                 let started = Instant::now();
-                match crate::relay::join(Arc::clone(&ctx), invite).await {
+                match crate::relay::join(
+                    Arc::clone(&ctx),
+                    invite,
+                    gridyard_proto::control::LinkTier::Tier2PeerRelay,
+                )
+                .await
+                {
                     Ok((stream, _))
                         if gridyard_proto::control::hello::peer_id_from_pubkey(
                             &stream.peer_pubkey(),

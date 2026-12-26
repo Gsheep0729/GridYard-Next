@@ -1,8 +1,9 @@
 # 03 — SQLite 存储、信任库隔离、业务备份与跨平台原子发布（Storage, Trust Pins & fs-atomic）
 
-- **文档状态**：**`FROZEN (v1.4, 2026-12-26)`** —— `gridyard-storage` 与 `gridyard-fs-atomic`（`T-010`）的唯一实现依据，亦是 `gridyard-core` / `gridyard-web-portal`（`T-011`）调用二者时的契约（v1.3 合入 `DEC-024`–`DEC-027` Wave 2：`B4`/`B18` 复用既有三表与 FIFO 只读查询、硬删 `transfer_items` 零磁盘副作用、`app_preferences` 扩为 **14 键**［新增 `presence_auto_refresh`］、`B11` 严格校验显式 `ProtocolViolation`、`B7` 门户启停与端口落库、`B15` 两档通知脱敏矩阵与 `B16` 只读路径解析；迁移表保持 `LATEST_SCHEMA_VERSION = 2` 与导出白名单 6 键不变）。
+- **文档状态**：**`FROZEN (v1.5, 2026-12-26)`** —— `gridyard-storage` 与 `gridyard-fs-atomic`（`T-010`）的唯一实现依据，亦是 `gridyard-core` / `gridyard-web-portal`（`T-011`）调用二者时的契约（v1.3 合入 `DEC-024`–`DEC-027` Wave 2：`B4`/`B18` 复用既有三表与 FIFO 只读查询、硬删 `transfer_items` 零磁盘副作用、`app_preferences` 扩为 **14 键**［新增 `presence_auto_refresh`］、`B11` 严格校验显式 `ProtocolViolation`、`B7` 门户启停与端口落库、`B15` 两档通知脱敏矩阵与 `B16` 只读路径解析；迁移表保持 `LATEST_SCHEMA_VERSION = 2` 与导出白名单 6 键不变）。
+- **v1.5 增量**：§3.4 扩至 17 键，保持原有导出白名单。
 - **v1.4 增量**：§8 冻结按目录派生的 Windows 单实例名称，§3 明确已收记录的路径授权条件。
-- **依据来源**：`AGENTS.md` §2.2、§2.3、§2.5；`docs/decisions/DECISION-REGISTER.md` v2.5（`DEC-007`/`008`/`009`/`017`/`018`/`020`/`022`/`024`–`028`）；`docs/adr/ADR-001-architecture.md` v1.5（§1.2、§4 模块 4–5）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D16`–`D19`）；`docs/design/03-screens-and-security-ux-spec.md` §7.1；升格对象 `docs/handoffs/spec-drafts/03-storage-sqlite-and-backup.draft.md`；`P0-M2`/`M6` 实测收据与 `T-010` Wave 1/4 实测。
+- **依据来源**：`AGENTS.md` §2.2、§2.3、§2.5；`docs/decisions/DECISION-REGISTER.md` v2.6（`DEC-007`/`008`/`009`/`017`/`018`/`020`/`022`/`024`–`029`）；`docs/adr/ADR-001-architecture.md` v1.5（§1.2、§4 模块 4–5）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D16`–`D19`）；`docs/design/03-screens-and-security-ux-spec.md` §7.1；升格对象 `docs/handoffs/spec-drafts/03-storage-sqlite-and-backup.draft.md`；`P0-M2`/`M6` 实测收据与 `T-010` Wave 1/4 实测。
 - **变更控制**：表结构、迁移策略、PRAGMA、隔离命名、信任库格式与 `fs-atomic` API 签名的变更，必须先在 `DECISION-REGISTER.md` 登记并取得用户确认。
 - **关联规格**：错误码见 `02`；`.part` 生命周期与续传语义见 `01` §11。
 
@@ -153,8 +154,12 @@ ALTER TABLE peers_cache ADD COLUMN last_tcp_port INTEGER CHECK (last_tcp_port IS
 | `web_portal_port` | 整数（`1024..=65535`） | `8443` | 否 |
 | `listen_port` | 整数（`1024..=65535`，`MIN_LISTEN_PORT = 1024`） | 无（首启 OS 分配后落库；冲突沿 `LISTEN_FALLBACK_PORTS = 8` 回退并写回；`GY_LISTEN_PORT` 仅作开发调试覆盖） | 否 |
 | `presence_auto_refresh` | boolean（严格 `bool`，拒 `"true"`/`1`） | `true`（`DEC-024` B14 默认开启；关闭仅停自动轮询，手动刷新仍可用） | 否 |
+| `coord_server_enabled` | boolean | `false` | 否 |
+| `coord_server_addr` | 空串或内网、回环 IP 字面量与端口（IPv6 加方括号，端口 1..65535，禁 DNS、公网） | `""` | 否 |
+| `coord_partition` | 空串或 1..64 字节 ASCII `[A-Za-z0-9._-]` | `""` | 否 |
 
-- **14 键封闭集与 `B11` 严格校验口径（`DEC-025` Wave 2）**：无 DDL 变更、`LATEST_SCHEMA_VERSION` 保持 `2`，导出白名单仍为 **6 键**。写入仅接受上表 14 键与严格 JSON 类型（`resume_quota_bytes` 须十进制字符串，`resume_ttl_hours` `1..=8760` 与两端口 `1024..=65535` 须 JSON 整数，字符串与数字绝不互换）；**非法键（含 `http_compat_enabled`）/类型/超范围在命令边界显式拒绝并返回 `ProtocolViolation`，绝不静默回退默认值**；`receive_dir` 转调 `SetReceiveDir` 同一校验（门户运行中禁改）；`compat_publish_mode`/`web_portal_enabled` 先执行运行时 handler 成功再落库、落库失败回滚并返回 `HistoryStoreCorrupt`；`listen_port` 仅落库下次启动生效；只读库拒写统一返回 `HistoryStoreCorrupt`。**未知旧键保留不删、不导出**。HTTP 兼容档开启状态不落库（`04` §1.5）。
+- **DEC-029（v1.5）**。统一配置见 04 §2.2，启用时两项均非空。访问口令 `auth_token` 只在本次运行的内存使用，禁止作为偏好键、落库、导出、写日志或回显。
+- **17 键封闭集与 `B11` 严格校验口径（`DEC-025` Wave 2）**：无 DDL 变更、`LATEST_SCHEMA_VERSION` 保持 `2`，导出白名单仍为 **6 键**。写入仅接受上表 17 键与严格 JSON 类型（`resume_quota_bytes` 须十进制字符串，`resume_ttl_hours` `1..=8760` 与两端口 `1024..=65535` 须 JSON 整数，字符串与数字绝不互换）；**非法键（含 `http_compat_enabled`）/类型/超范围在命令边界显式拒绝并返回 `ProtocolViolation`，绝不静默回退默认值**；`receive_dir` 转调 `SetReceiveDir` 同一校验（门户运行中禁改）；`compat_publish_mode`/`web_portal_enabled` 先执行运行时 handler 成功再落库、落库失败回滚并返回 `HistoryStoreCorrupt`；`listen_port` 仅落库下次启动生效；只读库拒写统一返回 `HistoryStoreCorrupt`。**未知旧键保留不删、不导出**。HTTP 兼容档开启状态不落库（`04` §1.5）。
 - **`B7` 门户启停持久化规则（`DEC-026` Wave 2）**：启动读取 `web_portal_enabled`（默认 `false`）与 `web_portal_port`（默认 `8443`），仅 `enabled == true` 且 `receive_dir` 已配置且无 `GY_DISABLE_PORTAL` 时初始监听；`Start` 成功写回 `enabled=true`（仅显式带 `port` 时写回 `web_portal_port`，`GY_PORTAL_PORT` 覆盖不写回）；`ChangePort` 运行态换绑成功写回、停止态仅写回不隐式拉起；`Stop` 写回 `enabled=false` 并保留端口值。
 - **`B15` 通知脱敏矩阵（`DEC-027` Wave 2）**：`hide_content`（默认）标题固定 `"GridYard"`，正文仅通用占位（`"收到文件传输请求"`/`"收到新消息"`）；`show_sender_and_count` 仅可带 `device_name` 与文件数/未读数。两档均禁文件名/清单、聊天正文、64-hex 或 16+16 hex 指纹、6 位 PIN、绝对路径、群发其他接收方名及「安全」字样。读取失败回落 `hide_content`。
 

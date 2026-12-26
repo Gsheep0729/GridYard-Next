@@ -95,6 +95,7 @@ pub(crate) enum HubMsg {
     },
     TransportReady {
         stream: Box<RpkStream<TcpStream>>,
+        scope: Option<CancellationToken>,
         role: Role,
         reply: Option<ConnectReply>,
     },
@@ -134,6 +135,7 @@ pub(crate) struct TransferResumeState {
 
 /// 所有连接只共享不可变配置、短小索引和通信句柄，不共享跨 I/O 的巨型锁。
 pub(crate) struct NodeCtx {
+    pub coord: watch::Sender<Option<crate::coord_client::Route>>,
     pub config: NetConfig,
     device_name: watch::Receiver<String>,
     pub identity: Identity,
@@ -228,6 +230,8 @@ impl NodeCtx {
 /// 节点拥有者；调用方必须保留它并显式调用 `shutdown()` 或 `wait()` 汇合。
 #[must_use = "保留节点拥有者并显式 shutdown/wait，不能丢弃后台任务"]
 pub struct NetNode {
+    pub(crate) ctx: std::sync::Weak<NodeCtx>,
+    pub(crate) coord_task: Option<JoinHandle<()>>,
     device_name: watch::Sender<String>,
     local_addr: SocketAddr,
     disco_local_addr: Option<SocketAddr>,
@@ -382,6 +386,7 @@ impl NetNode {
         let initial_relay_authorized = config.relay_host_enabled;
         let (device_name, name_rx) = watch::channel(config.device_name.clone());
         let ctx = Arc::new(NodeCtx {
+            coord: watch::channel(None).0,
             device_name: name_rx,
             config,
             identity,
@@ -407,6 +412,7 @@ impl NetNode {
         });
         let tracker = Arc::clone(&ctx.tracker);
         let actor_tracker = TaskTracker::new();
+        let weak_ctx = Arc::downgrade(&ctx);
         let actor = actor_tracker.spawn(
             NodeActor {
                 ctx,
@@ -431,6 +437,8 @@ impl NetNode {
         );
         Ok((
             Self {
+                ctx: weak_ctx,
+                coord_task: None,
                 device_name,
                 local_addr,
                 disco_local_addr,
@@ -697,7 +705,7 @@ impl NodeActor {
             if let Ok(Ok(stream)) = result {
                 ctx.hub(HubMsg::TransportReady {
                     stream: Box::new(stream),
-                    role: Role::Responder,
+                    role: Role::Responder, scope:None,
                     reply: None,
                 })
                 .await;
@@ -724,10 +732,11 @@ impl NodeActor {
         self.ctx.tracker.spawn(async move {
             let result = connect_path(Arc::clone(&ctx), target).await;
             match result {
-                Ok((stream, role)) => {
+                Ok((stream, role, scope)) => {
                     ctx.hub(HubMsg::TransportReady {
                         stream: Box::new(stream),
                         role,
+                        scope,
                         reply: None,
                     })
                     .await;
@@ -747,6 +756,7 @@ impl NodeActor {
             HubMsg::TransportReady {
                 stream,
                 role,
+                scope,
                 reply,
             } => {
                 let peer_id =
@@ -755,9 +765,20 @@ impl NodeActor {
                     self.pending.entry(peer_id).or_default().push(reply);
                 }
                 let peer = self.peers.entry(peer_id).or_default();
-                if let Err(error) =
-                    Link::spawn(Arc::clone(&self.ctx), *stream, role, Arc::clone(peer))
-                {
+                // Never persist UI-supplied candidates, a relay address or an inbound
+                // ephemeral port. Carry only the winning outbound socket with its link.
+                let direct_endpoint = match (role, stream.path_tier()) {
+                    (Role::Initiator, LinkTier::Tier0Direct) => stream.peer_addr(),
+                    _ => None,
+                };
+                if let Err(error) = Link::spawn(
+                    Arc::clone(&self.ctx),
+                    *stream,
+                    role,
+                    Arc::clone(peer),
+                    scope,
+                    direct_endpoint,
+                ) {
                     self.reject_pending(peer_id, error);
                 }
             }
@@ -909,10 +930,11 @@ impl NodeActor {
         let ctx = Arc::clone(&self.ctx);
         self.ctx.tracker.spawn(async move {
             match connect_path(Arc::clone(&ctx), target).await {
-                Ok((stream, role)) => {
+                Ok((stream, role, scope)) => {
                     ctx.hub(HubMsg::TransportReady {
                         stream: Box::new(stream),
                         role,
+                        scope,
                         reply: None,
                     })
                     .await;
@@ -1615,11 +1637,14 @@ impl NodeActor {
             NetCommand::JoinViaRelay { invite, reply } => {
                 let ctx = Arc::clone(&self.ctx);
                 self.ctx.tracker.spawn(async move {
-                    match crate::relay::join(Arc::clone(&ctx), invite).await {
+                    match crate::relay::join(Arc::clone(&ctx), invite, LinkTier::Tier2PeerRelay)
+                        .await
+                    {
                         Ok((stream, role)) => {
                             ctx.hub(HubMsg::TransportReady {
                                 stream: Box::new(stream),
                                 role,
+                                scope: None,
                                 reply: Some(reply),
                             })
                             .await
@@ -2056,14 +2081,20 @@ pub(crate) async fn connect_happy_eyeballs(
 pub(crate) async fn connect_path(
     ctx: Arc<NodeCtx>,
     target: PeerTarget,
-) -> Result<(RpkStream<TcpStream>, Role), NetError> {
+) -> Result<(RpkStream<TcpStream>, Role, Option<CancellationToken>), NetError> {
+    let directory = ctx.coord.borrow().clone();
     match connect_happy_eyeballs(Arc::clone(&ctx), target.clone()).await {
-        Ok(stream) => Ok((stream, Role::Initiator)),
+        Ok(stream) => Ok((stream, Role::Initiator, None)),
         Err(direct_error) => {
             let Some(invite) = target.relay else {
+                if let Some(directory) = directory
+                    && direct_error.code != ErrorCode::TrustMismatch
+                {
+                    return directory.connect(ctx, target.peer_id).await;
+                }
                 return Err(direct_error);
             };
-            let (stream, role) = crate::relay::join(ctx, invite).await?;
+            let (stream, role) = crate::relay::join(ctx, invite, LinkTier::Tier2PeerRelay).await?;
             if gridyard_proto::control::hello::peer_id_from_pubkey(&stream.peer_pubkey())
                 != target.peer_id
             {
@@ -2072,7 +2103,7 @@ pub(crate) async fn connect_path(
                     "relay_target_peer_id_mismatch",
                 ));
             }
-            Ok((stream, role))
+            Ok((stream, role, None))
         }
     }
 }
@@ -2661,6 +2692,7 @@ mod tests {
         .unwrap();
         let identity = Identity::load_or_create(&dir.0).unwrap().0;
         let ctx = Arc::new(NodeCtx {
+            coord: watch::channel(None).0,
             device_name: watch::channel(dir.config().device_name).1,
             config: dir.config(),
             identity,
@@ -2807,6 +2839,7 @@ mod tests {
         .unwrap();
         let identity = Identity::load_or_create(&dir.0).unwrap().0;
         let ctx = Arc::new(NodeCtx {
+            coord: watch::channel(None).0,
             device_name: watch::channel(dir.config().device_name).1,
             config: dir.config(),
             identity,
