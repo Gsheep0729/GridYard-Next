@@ -1,7 +1,8 @@
 # 03 — SQLite 存储、信任库隔离、业务备份与跨平台原子发布（Storage, Trust Pins & fs-atomic）
 
-- **文档状态**：**`FROZEN (v1.3, 2026-12-25)`** —— `gridyard-storage` 与 `gridyard-fs-atomic`（`T-010`）的唯一实现依据，亦是 `gridyard-core` / `gridyard-web-portal`（`T-011`）调用二者时的契约（v1.3 合入 `DEC-024`–`DEC-027` Wave 2：`B4`/`B18` 复用既有三表与 FIFO 只读查询、硬删 `transfer_items` 零磁盘副作用、`app_preferences` 扩为 **14 键**［新增 `presence_auto_refresh`］、`B11` 严格校验显式 `ProtocolViolation`、`B7` 门户启停与端口落库、`B15` 两档通知脱敏矩阵与 `B16` 只读路径解析；迁移表保持 `LATEST_SCHEMA_VERSION = 2` 与导出白名单 6 键不变）。
-- **依据来源**：`AGENTS.md` §2.2、§2.3、§2.5；`docs/decisions/DECISION-REGISTER.md` v2.4（`DEC-007`/`008`/`009`/`017`/`018`/`020`/`022`/`024`–`027`）；`docs/adr/ADR-001-architecture.md` v1.5（§1.2、§4 模块 4–5）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D16`–`D19`）；`docs/design/03-screens-and-security-ux-spec.md` §7.1；升格对象 `docs/handoffs/spec-drafts/03-storage-sqlite-and-backup.draft.md`；`P0-M2`/`M6` 实测收据与 `T-010` Wave 1/4 实测。
+- **文档状态**：**`FROZEN (v1.4, 2026-12-26)`** —— `gridyard-storage` 与 `gridyard-fs-atomic`（`T-010`）的唯一实现依据，亦是 `gridyard-core` / `gridyard-web-portal`（`T-011`）调用二者时的契约（v1.3 合入 `DEC-024`–`DEC-027` Wave 2：`B4`/`B18` 复用既有三表与 FIFO 只读查询、硬删 `transfer_items` 零磁盘副作用、`app_preferences` 扩为 **14 键**［新增 `presence_auto_refresh`］、`B11` 严格校验显式 `ProtocolViolation`、`B7` 门户启停与端口落库、`B15` 两档通知脱敏矩阵与 `B16` 只读路径解析；迁移表保持 `LATEST_SCHEMA_VERSION = 2` 与导出白名单 6 键不变）。
+- **v1.4 增量**：§8 冻结按目录派生的 Windows 单实例名称，§3 明确已收记录的路径授权条件。
+- **依据来源**：`AGENTS.md` §2.2、§2.3、§2.5；`docs/decisions/DECISION-REGISTER.md` v2.5（`DEC-007`/`008`/`009`/`017`/`018`/`020`/`022`/`024`–`028`）；`docs/adr/ADR-001-architecture.md` v1.5（§1.2、§4 模块 4–5）；`docs/handoffs/batch2-decision-sheet.md` §8（`B2-D16`–`D19`）；`docs/design/03-screens-and-security-ux-spec.md` §7.1；升格对象 `docs/handoffs/spec-drafts/03-storage-sqlite-and-backup.draft.md`；`P0-M2`/`M6` 实测收据与 `T-010` Wave 1/4 实测。
 - **变更控制**：表结构、迁移策略、PRAGMA、隔离命名、信任库格式与 `fs-atomic` API 签名的变更，必须先在 `DECISION-REGISTER.md` 登记并取得用户确认。
 - **关联规格**：错误码见 `02`；`.part` 生命周期与续传语义见 `01` §11。
 
@@ -126,7 +127,7 @@ ALTER TABLE peers_cache ADD COLUMN last_tcp_port INTEGER CHECK (last_tcp_port IS
   - `B4` 复用 `transfer_sessions`/`transfer_items`/`chat_messages` 三表与既有索引，`HistoryHandle::list_peer_timeline` 在 Actor 内两路各取 `LIMIT limit + 1` 后按 `(ts DESC, kind_rank DESC, stable_id DESC)` 归并（`transfer=1 > chat=0`）；`list_recent_conversations`（`limit ≤ 50`）仅聚合 `peer_id IS NOT NULL`，未读为 `CoreRuntime` 内存 `last_viewed_ms` 水位之后的入站聊天数（重启归 `0`，不改 `delivery_state`、绝无 `read` 态）。
   - `B18` `list_received_files`（`limit ≤ 100`）仅取 `direction IN ('recv','web_recv') AND item_state = 'saved' AND terminal_state = 'PeerSaved'`（排除 `send`）；来源展示名仅关联 `peers_cache`（`web_portal` 恒为 `"手机网页上传"`，`p2p` 回退 `alias → display_name → peer:<前8位>`，绝不把 P2P 回退成 `"手机网页上传"`）。`(item_state, session_id)` 索引非必需，仅留作后续另行评审的 `v3` 可选优化。
   - `B18` `RemoveReceivedRecords`/`ClearMissingReceivedRecords` **仅执行 `DELETE FROM transfer_items WHERE session_id = ? AND file_index = ? AND item_state = 'saved'` 独立短事务**；严禁删除父 `transfer_sessions` 行（遵守 `ON DELETE RESTRICT`，不改写 `saved_files`/`terminal_state`），**严禁调用 `remove_file`/`remove_dir`/`remove_dir_all` 触碰任何磁盘文件**。
-  - `B16` 只读解析 `direction`（仅 `recv`/`web_recv`）、`item_state = 'saved'`、`rel_path` 父目录与单段 `final_name`，不做写库或 `create_dir_all`。
+  - `B16` 只读解析 `direction`（仅 `recv`/`web_recv`）、`item_state = 'saved'`、`rel_path` 父目录与单段 `final_name`，不做写库或 `create_dir_all`。同一记录用于 `DEC-028a` 时还须父会话 `terminal_state=PeerSaved`、`exists_on_disk=true`，操作时重查当前接收目录与磁盘，见 `04` §2。
 
 ### 3.3 迁移策略
 
@@ -241,8 +242,10 @@ ALTER TABLE peers_cache ADD COLUMN last_tcp_port INTEGER CHECK (last_tcp_port IS
 ## 8. OS 级进程单实例锁（`DEC-020` ④）
 
 - 由 `gridyard-storage` 在打开历史库与信任库**之前**获取，进程生命周期内持有；FFI 实现落在 `gridyard-fs-atomic`。
-- Linux：对 `<app_data_dir>/gridyard.lock` 执行 `flock(LOCK_EX | LOCK_NB)`，`EWOULDBLOCK` 即判定已有实例；Windows：命名互斥量 `Local\GridYard-Next.SingleInstance`（`CreateMutexW`，`ERROR_ALREADY_EXISTS` 即已有实例；`Local\` 作用域为当前登录会话，`M9`）。两种情形均返回 `AnotherInstanceRunning`。
+- Linux：对 `<app_data_dir>/gridyard.lock` 执行 `flock(LOCK_EX | LOCK_NB)`，`EWOULDBLOCK` 即判定已有实例；Windows：命名互斥量 `Local\GridYard-Next.SingleInstance.<hash16>`（`CreateMutexW`，`ERROR_ALREADY_EXISTS` 即已有实例；`Local\` 作用域为当前登录会话，`M9`）。两种情形均返回 `AnotherInstanceRunning`。
 - 锁文件从不删除（避免删除与加锁之间的竞态）。
+
+- Windows 以已存在的 `app_data_dir` 的规范路径为输入。统一斜杠为反斜杠，折叠大小写与末尾分隔符，等价的 verbatim 盘符或 UNC 表示须同名。`hash16` 是归一化路径 UTF-8 字节的 SHA-256 摘要前 16 位小写十六进制。激活管道与互斥量共享目录隔离口径。相同目录跨进程或进程内二开均互斥，不同目录可并行。目录缺失或无法解析须报错，禁回退到全局固定名。
 
 ## 9. 四阶段有序停机（`TaskTracker`）
 

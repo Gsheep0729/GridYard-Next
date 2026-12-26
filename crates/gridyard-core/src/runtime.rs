@@ -13,6 +13,7 @@ use gridyard_net::api::{
     ConnectionInfo, NetCommand, NetEvent, NetHandle, PeerTarget, RelayHostInfo, TransferSource,
     TrustGate,
 };
+use gridyard_net::api::{RelayChatSnapshot, RelayChatState};
 use gridyard_net::config::NetConfig;
 use gridyard_proto::control::LinkTier;
 use gridyard_proto::error_code::ErrorCode;
@@ -37,6 +38,8 @@ use crate::{
     DtoFile, DtoTarget,
 };
 
+mod batches;
+use batches::{BatchLedger, BatchOutcomes, StartFailure};
 mod dispatch;
 mod wave2_handlers;
 use wave2_handlers::{PortalChange, StopIntent};
@@ -70,6 +73,7 @@ enum HostQuery {
     ResolveSavedItem {
         session_id: String,
         item_index: u32,
+        require_complete_file: bool,
         reply: oneshot::Sender<Result<PathBuf, CoreError>>,
     },
     RefreshState {
@@ -188,6 +192,24 @@ impl CoreHandle {
         session_id: &str,
         item_index: u32,
     ) -> Result<PathBuf, CoreError> {
+        self.resolve_saved_item(session_id, item_index, false).await
+    }
+
+    /// DEC-028a: reauthorize a single completed regular file for the desktop host.
+    pub async fn resolve_saved_file_path(
+        &self,
+        session_id: &str,
+        item_index: u32,
+    ) -> Result<PathBuf, CoreError> {
+        self.resolve_saved_item(session_id, item_index, true).await
+    }
+
+    async fn resolve_saved_item(
+        &self,
+        session_id: &str,
+        item_index: u32,
+        require_complete_file: bool,
+    ) -> Result<PathBuf, CoreError> {
         let (reply, _ack) = oneshot::channel();
         let (q_tx, q_rx) = oneshot::channel();
         self.commands
@@ -196,6 +218,7 @@ impl CoreHandle {
                 reply,
                 summary_reply: None,
                 host_query: Some(HostQuery::ResolveSavedItem {
+                    require_complete_file,
                     session_id: session_id.to_owned(),
                     item_index,
                     reply: q_tx,
@@ -274,13 +297,17 @@ pub struct CoreRuntime {
     net_events: mpsc::Receiver<NetEvent>,
     pairing: PairingActor,
     last_reported_tiers: HashMap<Hex64, LinkTier>,
+    relay_policies: HashMap<Hex64, RelayChatSnapshot>,
     // Public address and ticket-time reference only. The listener has no ticket TTL.
     relay_host: Option<RelayHostInfo>,
     relay_change_pending: bool,
     disco_inquiry_port: u16,
     known_target_hints: HashMap<Hex64, (Vec<String>, u16)>,
     ledger: TransferLedger,
+    batches: HashMap<String, BatchLedger>,
     receive_dir: Option<PathBuf>,
+    // Bind the host's read-only path grant to the directory selected at startup or by the user.
+    receive_dir_anchor: Option<PathBuf>,
     device_name: String,
     compat_publish_mode: Arc<AtomicBool>,
     show_sender_and_count: Arc<AtomicBool>,
@@ -570,6 +597,10 @@ impl CoreRuntime {
             portal.as_ref().map(Portal::handle),
         ));
         let live_receive_dir = Arc::new(tokio::sync::RwLock::new(config.receive_dir.clone()));
+        let receive_dir_anchor = match config.receive_dir.as_deref() {
+            Some(dir) => tokio::fs::canonicalize(dir).await.ok(),
+            None => None,
+        };
 
         Ok((
             Self {
@@ -582,12 +613,15 @@ impl CoreRuntime {
                 net_events,
                 pairing,
                 last_reported_tiers: HashMap::new(),
+                relay_policies: HashMap::new(),
                 relay_host: None,
                 relay_change_pending: false,
                 disco_inquiry_port,
                 known_target_hints: HashMap::new(),
                 ledger: TransferLedger::new(),
+                batches: HashMap::new(),
                 receive_dir: config.receive_dir,
+                receive_dir_anchor,
                 device_name: config.device_name,
                 compat_publish_mode: Arc::clone(&compat_publish_mode),
                 show_sender_and_count: Arc::clone(&show_sender_and_count),
@@ -993,11 +1027,12 @@ impl CoreRuntime {
         command.validate()?;
         match command {
             CoreCommand::SendFiles { target, sources } => {
-                self.start_broadcast(vec![target], sources).await
+                self.start_broadcast(vec![target], sources, None).await
             }
             CoreCommand::BroadcastFiles { targets, sources } => {
-                self.start_broadcast(targets, sources).await
+                self.start_broadcast(targets, sources, None).await
             }
+            CoreCommand::BroadcastBatch(batch) => self.start_batch(batch).await,
             _ => Err(CoreError::new(
                 ErrorCode::ProtocolViolation,
                 "command is outside the transfer actor",
@@ -1009,6 +1044,7 @@ impl CoreRuntime {
         &mut self,
         targets: Vec<DtoTarget>,
         source_paths: Vec<String>,
+        mut batch: Option<&mut BatchOutcomes>,
     ) -> Result<(), CoreError> {
         let sources = transfer_sources(&source_paths).await?;
         for target in &targets {
@@ -1051,6 +1087,14 @@ impl CoreRuntime {
                     });
                     connected.insert(info.peer_id, info);
                 }
+                Err(error) if batch.is_some() => {
+                    if let Some(outcomes) = batch.as_deref_mut() {
+                        outcomes.insert(
+                            dispatch::parse_peer(&target.peer_id)?,
+                            Err(StartFailure::Known(error.code)),
+                        );
+                    }
+                }
                 Err(error) if error.code == ErrorCode::NoReachablePath => {
                     // Offline candidates are excluded before session allocation and history.
                 }
@@ -1086,7 +1130,7 @@ impl CoreRuntime {
             &sessions,
             &connected,
             &sources,
-            now_ms(),
+            batch,
         )
         .await;
         // Once Net has started any target, a later event-channel failure must not make
@@ -1497,15 +1541,15 @@ async fn start_fanout_target<'a>(
     session: &FanoutSession,
     connected: &'a HashMap<Hex64, ConnectionInfo>,
     sources: &[TransferSource],
-) -> Result<(&'a ConnectionInfo, gridyard_net::api::TransferStart), ErrorCode> {
+) -> Result<(&'a ConnectionInfo, gridyard_net::api::TransferStart), StartFailure> {
     let info = connected
         .get(&session.target.peer_id)
         .ok_or(ErrorCode::NoReachablePath)?;
     match info.trust {
         TrustGate::TrustedMatch => {}
-        TrustGate::NotPaired { .. } => return Err(ErrorCode::TrustRequired),
-        TrustGate::TrustedMismatch => return Err(ErrorCode::TrustMismatch),
-        TrustGate::StoreCorrupt => return Err(ErrorCode::TrustPinsCorrupted),
+        TrustGate::NotPaired { .. } => return Err(ErrorCode::TrustRequired.into()),
+        TrustGate::TrustedMismatch => return Err(ErrorCode::TrustMismatch.into()),
+        TrustGate::StoreCorrupt => return Err(ErrorCode::TrustPinsCorrupted.into()),
     }
     let target = PeerTarget {
         peer_id: session.target.peer_id,
@@ -1523,14 +1567,14 @@ async fn start_fanout_target<'a>(
     .map_err(|_| ErrorCode::IoError)?;
     let start = response
         .await
-        .map_err(|_| ErrorCode::IoError)?
+        .map_err(|_| StartFailure::Unknown)?
         .map_err(|err| err.code)?;
     if start.session_id != session.session_id
         || start.transfer_generation != 1
         || start.request.session_id != session.session_id
         || start.request.transfer_generation != 1
     {
-        return Err(ErrorCode::ProtocolViolation);
+        return Err(StartFailure::Unknown);
     }
     Ok((info, start))
 }
@@ -1542,19 +1586,28 @@ async fn start_fanout_sessions(
     sessions: &[FanoutSession],
     connected: &HashMap<Hex64, ConnectionInfo>,
     sources: &[TransferSource],
-    created_at_ms: u64,
+    mut batch: Option<&mut BatchOutcomes>,
 ) -> Result<(), CoreError> {
+    let created_at_ms = now_ms();
     let mut first_error = None;
     let mut started = false;
     for session in sessions {
         let (info, start) = match start_fanout_target(net, session, connected, sources).await {
             Ok(started) => started,
-            Err(code) => {
+            Err(failure) => {
+                let code = failure.code();
                 first_error.get_or_insert(code.clone());
-                report_start_error(events, code, Some(session.session_id)).await?;
+                if let Some(outcomes) = batch.as_deref_mut() {
+                    outcomes.insert(session.target.peer_id, Err(failure));
+                } else {
+                    report_start_error(events, code, Some(session.session_id)).await?;
+                }
                 continue;
             }
         };
+        if let Some(outcomes) = batch.as_deref_mut() {
+            outcomes.insert(session.target.peer_id, Ok(session.session_id));
+        }
         started = true;
         ledger.register_outgoing(
             session.session_id,
@@ -2722,12 +2775,82 @@ mod tests {
             &sessions,
             &connected,
             &[],
-            123,
+            None,
         )
         .await;
         assert!(matches!(result, Err(err) if err.code == ErrorCode::TrustMismatch));
         assert!(net_rx.try_recv().is_err());
         assert!(ledger.active().is_empty());
+    }
+
+    #[tokio::test]
+    async fn batch_dropped_net_ack_is_not_a_retryable_failure() -> Result<(), CoreError> {
+        let sessions = [1, 2, 3].map(|idx| FanoutSession {
+            target: target(idx),
+            session_id: SessionId::from_bytes([idx; 16]),
+        });
+        let connected = sessions
+            .iter()
+            .map(|session| (session.target.peer_id, connection(&session.target)))
+            .collect();
+        let (net, mut commands) = mpsc::channel(3);
+        let (events, mut observed) = mpsc::channel(3);
+        let mut ledger = TransferLedger::new();
+        let mut outcomes = BatchOutcomes::new();
+        let launch = start_fanout_sessions(
+            &net,
+            &events,
+            &mut ledger,
+            &sessions,
+            &connected,
+            &[],
+            Some(&mut outcomes),
+        );
+        let respond = async {
+            for (index, session) in sessions.iter().enumerate() {
+                let Some(NetCommand::SendTransferWithSession {
+                    session_id, reply, ..
+                }) = commands.recv().await
+                else {
+                    return false;
+                };
+                assert_eq!(session_id, session.session_id);
+                match index {
+                    0 => drop(reply),
+                    1 => {
+                        let _ =
+                            reply.send(Err(NetError::new(ErrorCode::NoReachablePath, "offline")));
+                    }
+                    _ => {
+                        let _ = reply.send(Ok(TransferStart {
+                            session_id,
+                            transfer_generation: 1,
+                            request: test_manifest(session_id),
+                        }));
+                    }
+                }
+            }
+            true
+        };
+        let (result, complete) = tokio::join!(launch, respond);
+        result?;
+        assert!(complete);
+        assert!(matches!(
+            outcomes.get(&sessions[0].target.peer_id),
+            Some(Err(StartFailure::Unknown))
+        ));
+        assert!(matches!(
+            outcomes.get(&sessions[1].target.peer_id),
+            Some(Err(StartFailure::Known(ErrorCode::NoReachablePath)))
+        ));
+        assert!(
+            matches!(outcomes.get(&sessions[2].target.peer_id), Some(Ok(id)) if *id == sessions[2].session_id)
+        );
+        assert!(
+            matches!(observed.try_recv(), Ok(CoreEvent::TransferStarted {session_id, ..}) if session_id == sessions[2].session_id.to_hex_string())
+        );
+        assert!(observed.try_recv().is_err());
+        Ok(())
     }
 
     #[tokio::test]
@@ -2784,7 +2907,7 @@ mod tests {
             &[first, second],
             &connected,
             &sources,
-            123,
+            None,
         )
         .await
         .expect("dispatch continues after an individual target failure");
@@ -2824,6 +2947,15 @@ mod tests {
         runtime.pairing.record_connection(direct.clone());
         runtime.sync_peer_connection_events().await?;
         let relay_event = events.try_recv()?;
+        let policy_event = events.try_recv()?;
+        assert!(matches!(
+            &policy_event,
+            CoreEvent::RelayChatPolicyChanged {
+                state: RelayChatState::Forbid,
+                session_id: 1,
+                ..
+            }
+        ));
         let direct_event = events.try_recv()?;
         assert!(matches!(&relay_event, CoreEvent::PeerConnectionChanged {
             connected: true, path_tier: Some(tier), ..
@@ -2854,6 +2986,7 @@ mod tests {
             ));
             if remaining > 0 {
                 assert_eq!(events.try_recv()?, relay_event);
+                assert_eq!(events.try_recv()?, policy_event);
             }
             if remaining == 2 {
                 assert_eq!(events.try_recv()?, direct_event);
@@ -2910,6 +3043,14 @@ mod tests {
             }) if peer_id == peer.peer_id.to_hex_string() && tier == "Tier2PeerRelay"
         ));
 
+        assert!(matches!(
+            events.recv().await,
+            Some(CoreEvent::RelayChatPolicyChanged {
+                state: RelayChatState::Forbid,
+                session_id: 1,
+                ..
+            })
+        ));
         runtime
             .sync_peer_connection_events()
             .await

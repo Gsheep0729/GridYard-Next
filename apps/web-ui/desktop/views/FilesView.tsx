@@ -3,15 +3,17 @@
 // real SQLite pagination/search/7-category/3-source/3-sort, honest missing-file dimming,
 // inline confirm guaranteeing zero disk file deletion, and B16 session_id+item_index reveal.
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 
 import { formatBytes } from "../../shared/format.js";
 import type {
   DtoReceivedFile,
+  HostCommandError,
   ReceivedFileCategory,
   ReceivedFileSort,
 } from "../../shared/schemas.js";
+import { copySavedItemPath, resolveSavedItemForForward, revealSavedItem } from "../bridge.js";
 import { EmptyGeoMark, useImeSubmit } from "../components.js";
 import { Icon } from "../icons.js";
 import type { DesktopIconName } from "../icons.js";
@@ -44,6 +46,69 @@ const CATEGORY_ICON: Readonly<Record<Exclude<ReceivedFileCategory, "all">, Deskt
   other: "file",
 };
 
+const ITEM_FAILURES: Record<HostCommandError["code"], string> = {
+  ProtocolViolation: "无法使用这条记录，请重新搜索文件。",
+  HistoryStoreCorrupt: "暂时无法核对接收记录，请检查本地存储。",
+  PermissionDenied: "无法访问接收目录，请检查目录和权限。",
+  UnsafePath: "无法在当前接收目录核实文件，请检查文件位置。",
+  UnsupportedPlatform: "此操作在当前环境不可用，请使用桌面端。",
+  IoError: "未能读取文件位置，请检查文件后重试。",
+};
+
+type SavedOperation = "reveal" | "forward" | "copy";
+
+function canUseSavedFile(item: DtoReceivedFile, kind?: SavedOperation): boolean {
+  // A zero-length file can be valid. Only the host knows whether the
+  // original transfer recorded a directory, regardless of its name.
+  return item.exists_on_disk === true && (kind === "reveal" || item.category !== "folder");
+}
+
+export function isCurrentSavedFile(
+  item: DtoReceivedFile, rows: readonly DtoReceivedFile[], kind?: SavedOperation,
+): boolean {
+  return canUseSavedFile(item, kind) && rows.some((row) =>
+    row.item_id === item.item_id && row.session_id === item.session_id &&
+    row.file_index === item.file_index && row.category === item.category && row.exists_on_disk &&
+    row.rel_path === item.rel_path && row.file_name === item.file_name && row.saved_at_ms === item.saved_at_ms);
+}
+
+export async function actOnSavedItem(
+  item: DtoReceivedFile,
+  kind: SavedOperation,
+  actions: ViewActions,
+  isCurrent: () => boolean,
+): Promise<void> {
+  if (!canUseSavedFile(item, kind) || !isCurrent()) return;
+  const result = kind === "reveal" ? await revealSavedItem(item.session_id, item.file_index)
+    : kind === "forward" ? await resolveSavedItemForForward(item.session_id, item.file_index)
+    : await copySavedItemPath(item.session_id, item.file_index, isCurrent);
+  if (!isCurrent()) return;
+  if (!result.ok) {
+    const { code, detail } = result.error;
+    actions.dispatch({
+      type: "PUSH_TOAST", id: "saved-item-unavailable", tone: "warning",
+      message: kind === "copy" && code === "IoError" && detail === "clipboard unavailable"
+        ? "未能复制路径，请检查剪贴板权限后重试。" : ITEM_FAILURES[code],
+    });
+    if (code === "PermissionDenied" || code === "UnsafePath" || code === "ProtocolViolation") {
+      // Fail closed even if the refresh itself fails or times out.
+      actions.dispatch({ type: "INVALIDATE_SAVED_ITEM", item });
+      void actions.loadReceivedFiles();
+    }
+    return;
+  }
+  if (kind === "reveal") return;
+  if (kind === "forward") {
+    if (!("path" in result) || typeof result.path !== "string") return;
+    actions.dispatch({ type: "ADD_PENDING_SOURCES", paths: [result.path] });
+    actions.dispatch({ type: "SET_VIEW", view: "fanout" });
+  }
+  actions.dispatch({
+    type: "PUSH_TOAST", id: "saved-item-ok", tone: "success",
+    message: kind === "forward" ? "文件已在待发列表中，请核对接收设备。" : "已复制文件路径。",
+  });
+}
+
 export function FilesView({
   state,
   actions,
@@ -55,6 +120,43 @@ export function FilesView({
   const [searchDraft, setSearchDraft] = useState(filter.query);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [confirmClearMissing, setConfirmClearMissing] = useState(false);
+  const [busyItem, setBusyItem] = useState<string | null>(null);
+  const pending = useRef<{ item: DtoReceivedFile; kind: SavedOperation } | null>(null);
+  const live = useRef<DesktopState | null>(state);
+  useLayoutEffect(() => {
+    live.current = state;
+    // Invalidate immediately, even if a later refresh restores the row
+    // before the earlier IPC promise resolves.
+    if (pending.current && !isCurrentSavedFile(pending.current.item, state.receivedFiles, pending.current.kind)) {
+      pending.current = null;
+      setBusyItem(null);
+    }
+    return () => { live.current = null; };
+  }, [state]);
+  useLayoutEffect(() => {
+    pending.current = null;
+    setBusyItem(null);
+  }, [state.serviceStatus, state.receiveDirOverride, filter]);
+
+  const handleSavedItem = async (item: DtoReceivedFile, kind: SavedOperation): Promise<void> => {
+    if (pending.current || !canUseSavedFile(item, kind)) return;
+    const request = { item, kind };
+    pending.current = request;
+    setBusyItem(item.item_id);
+    try {
+      await actOnSavedItem(item, kind, actions, () => {
+        const current = live.current;
+        return pending.current === request && current?.serviceStatus === "connected" && !current.isPreview &&
+          current.receiveDirOverride === state.receiveDirOverride &&
+          isCurrentSavedFile(item, current.receivedFiles, kind);
+      });
+    } finally {
+      if (pending.current === request) {
+        pending.current = null;
+        if (live.current) setBusyItem(null);
+      }
+    }
+  };
 
   const receiveDir = state.receiveDirOverride ?? state.hostEnv.receive_dir;
   const hasMissing = state.receivedFiles.some((item) => !item.exists_on_disk);
@@ -101,6 +203,9 @@ export function FilesView({
     const savedMs = parseMsString(item.saved_at_ms) ?? state.nowMs;
     const isConfirming = confirmRemoveId === item.item_id;
     const hasSubdir = item.rel_path.includes("/");
+    const unavailable = !item.exists_on_disk || state.isPreview || state.serviceStatus !== "connected";
+    const fileOnlyDisabled = unavailable || busyItem !== null || !canUseSavedFile(item);
+    const reasonId = !canUseSavedFile(item) ? "gy-item-reason-" + item.item_id : undefined;
     return (
       <div
         className={`gy-file-row ${item.exists_on_disk ? "" : "gy-file-row-missing"}`}
@@ -113,9 +218,6 @@ export function FilesView({
           <div className="gy-file-row-text">
             <div className="gy-file-row-name">
               <span>{item.file_name}</span>
-              {!item.exists_on_disk && (
-                <span className="gy-badge gy-badge-muted">文件已移动或删除</span>
-              )}
             </div>
             <div className="gy-file-row-meta">
               <span className="gy-mono gy-tabular">{formatBytes(item.size_bytes)}</span>
@@ -123,9 +225,14 @@ export function FilesView({
               {hasSubdir && <span className="gy-mono">{item.rel_path}</span>}
               <span className="gy-mono gy-tabular">{formatTimeShort(savedMs)}</span>
             </div>
+            {reasonId && (
+              <span className="gy-muted-text" id={reasonId}>
+                {item.exists_on_disk ? "文件夹不支持转发或复制路径。" : "文件已移动或删除，或暂时无法核验。"}
+              </span>
+            )}
           </div>
         </div>
-        <div className="gy-file-row-actions">
+        <div className="gy-file-row-actions" aria-busy={busyItem === item.item_id}>
           {isConfirming ? (
             <>
               <span className="gy-muted-text">仅移除记录，不删除硬盘文件</span>
@@ -149,8 +256,9 @@ export function FilesView({
               <button
                 type="button"
                 className="gy-btn gy-btn-sm"
-                disabled={!item.exists_on_disk || state.isPreview}
-                onClick={() => void actions.revealSavedItem(item.session_id, item.file_index)}
+                aria-describedby={!item.exists_on_disk ? reasonId : undefined}
+                disabled={unavailable || busyItem !== null}
+                onClick={() => void handleSavedItem(item, "reveal")}
               >
                 <Icon name="folder" size={14} />
                 <span>打开所在文件夹</span>
@@ -158,7 +266,25 @@ export function FilesView({
               <button
                 type="button"
                 className="gy-btn gy-btn-link gy-btn-sm"
-                disabled={state.isPreview}
+                aria-describedby={reasonId}
+                disabled={fileOnlyDisabled}
+                onClick={() => void handleSavedItem(item, "forward")}
+              >
+                转发
+              </button>
+              <button
+                type="button"
+                className="gy-btn gy-btn-link gy-btn-sm"
+                aria-describedby={reasonId}
+                disabled={fileOnlyDisabled}
+                onClick={() => void handleSavedItem(item, "copy")}
+              >
+                复制路径
+              </button>
+              <button
+                type="button"
+                className="gy-btn gy-btn-link gy-btn-sm"
+                disabled={state.isPreview || busyItem === item.item_id}
                 onClick={() => setConfirmRemoveId(item.item_id)}
               >
                 {item.exists_on_disk ? "移除记录" : "清除失效记录"}
@@ -194,7 +320,7 @@ export function FilesView({
 
         {confirmClearMissing && (
           <div className="gy-notice-bar gy-notice-warning gy-wrap" role="alert">
-            <span>将清除所有失效记录，包括其他分页和未显示的筛选结果。不会删除硬盘文件。</span>
+            <span>仅清除已确认缺失的记录，包括其他分页和未显示的筛选结果。无法核对的记录会跳过。不会删除硬盘文件。</span>
             <div className="gy-row">
               <button
                 type="button"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Wave 2 核心辅助逻辑：`GYR1-` 整串邀请无填充 Base64url 编码、B18/B16 接收目录边界校验与只读定位解析。
 //!
-//! - **零 `unsafe`**：仅使用 `std::fs::canonicalize` / `strip_prefix` 与纯 Rust 字节编码。
+//! - **零 `unsafe`**：仅使用标准库只读路径/元数据检查与纯 Rust 字节编码。
 //! - **零磁盘写/删副作用**：绝不调用 `create_dir_all` / `remove_file` / `remove_dir`。
 //! - **零秘密日志**：绝不打印 `GYR1-`、`ticket_id`、`mac_hex` 或用户绝对路径。
 
@@ -76,9 +76,9 @@ pub fn encode_relay_invite_code(invite: &RelayInvite) -> Result<String, CoreErro
 /// B18 / B16 单文件存在性检查结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiskPresence {
-    /// 经 `canonicalize` + `strip_prefix` 证实严格位于当前接收目录内且存在。
+    /// 证实为当前接收目录内与记录类型一致的普通文件或目录，路径未被换成链接。
     Present,
-    /// 明确不存在（已移动/删除/悬空符号链接）。
+    /// 已确认普通目录下缺少指定条目（不含悬空链接）。
     Missing,
     /// 路径非法、越界逃逸、方向非接收或 `final_name` 缺失/非法。
     UnsafeOrInvalid,
@@ -114,7 +114,8 @@ fn safe_rel_parent(rel_path: &str) -> Option<PathBuf> {
     };
     for comp in parent.components() {
         match comp {
-            Component::Normal(seg) => clean.push(seg),
+            // 单独 push 时不能让嵌在中间的 Windows 盘符前缀重置根目录。
+            Component::Normal(seg) if Path::new(seg).file_name() == Some(seg) => clean.push(seg),
             Component::CurDir => {}
             _ => return None,
         }
@@ -198,6 +199,45 @@ pub fn resolve_item_inside_receive_dir(
     rel_path: &str,
     final_name: Option<&str>,
 ) -> Result<PathBuf, DiskPresence> {
+    resolve_received_entry(
+        canonical_receive_dir,
+        direction,
+        item_state,
+        rel_path,
+        final_name,
+    )
+    .map(|(path, _)| path)
+}
+
+/// B16 定位和 B18 列表、清理均核对入库类型，DEC-028a 另行排除目录记录。
+pub(crate) fn resolve_received_path(
+    canonical_receive_dir: &Path,
+    direction: SessionDirection,
+    item_state: ItemState,
+    rel_path: &str,
+    final_name: Option<&str>,
+    recorded_directory: bool,
+) -> Result<PathBuf, DiskPresence> {
+    let (path, meta) = resolve_received_entry(
+        canonical_receive_dir,
+        direction,
+        item_state,
+        rel_path,
+        final_name,
+    )?;
+    if meta.is_dir() != recorded_directory {
+        return Err(DiskPresence::UnsafeOrInvalid);
+    }
+    Ok(path)
+}
+
+fn resolve_received_entry(
+    canonical_receive_dir: &Path,
+    direction: SessionDirection,
+    item_state: ItemState,
+    rel_path: &str,
+    final_name: Option<&str>,
+) -> Result<(PathBuf, std::fs::Metadata), DiskPresence> {
     if !matches!(
         direction,
         SessionDirection::Recv | SessionDirection::WebRecv
@@ -216,21 +256,43 @@ pub fn resolve_item_inside_receive_dir(
     let Some(rel_parent) = safe_rel_parent(rel_path) else {
         return Err(DiskPresence::UnsafeOrInvalid);
     };
-    let candidate = canonical_receive_dir.join(rel_parent).join(name);
-    match std::fs::canonicalize(&candidate) {
-        Ok(canonical_target) => {
-            if is_strictly_inside_canonical_dir(canonical_receive_dir, &canonical_target) {
-                Ok(canonical_target)
-            } else {
-                Err(DiskPresence::UnsafeOrInvalid)
-            }
+    let mut candidate = canonical_receive_dir.to_path_buf();
+    for component in &rel_parent {
+        candidate.push(component);
+        if !checked_entry(&candidate)?.is_dir() {
+            return Err(DiskPresence::UnsafeOrInvalid);
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(DiskPresence::Missing),
+    }
+    candidate.push(name);
+    let meta = checked_entry(&candidate)?;
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(DiskPresence::UnsafeOrInvalid);
+    }
+    let target = std::fs::canonicalize(&candidate).map_err(|_| DiskPresence::Unreadable)?;
+    if target != candidate || !is_strictly_inside_canonical_dir(canonical_receive_dir, &target) {
+        return Err(DiskPresence::UnsafeOrInvalid);
+    }
+    Ok((target, meta))
+}
+
+/// 逐段查元数据，不跟随链接。只有父目录仍可确认时，才能把缺失交给批量清理。
+fn checked_entry(path: &Path) -> Result<std::fs::Metadata, DiskPresence> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_symlink() => Err(DiskPresence::UnsafeOrInvalid),
+        Ok(meta) => Ok(meta),
+        Err(err)
+            if err.kind() == std::io::ErrorKind::NotFound
+                && path.parent().is_some_and(|parent| {
+                    parent.is_dir() && parent.canonicalize().is_ok_and(|p| p == parent)
+                }) =>
+        {
+            Err(DiskPresence::Missing)
+        }
         Err(_) => Err(DiskPresence::Unreadable),
     }
 }
 
-/// B18 只读检查接收项是否存在于当前 `receive_dir` 边界内。
+/// 只读检查普通文件接收项是否存在于当前 `receive_dir` 边界内。
 #[must_use]
 pub fn check_item_disk_presence(
     canonical_receive_dir: Option<&Path>,
@@ -239,10 +301,35 @@ pub fn check_item_disk_presence(
     rel_path: &str,
     final_name: Option<&str>,
 ) -> DiskPresence {
+    check_recorded_disk_presence(
+        canonical_receive_dir,
+        direction,
+        item_state,
+        rel_path,
+        final_name,
+        false,
+    )
+}
+
+pub(crate) fn check_recorded_disk_presence(
+    canonical_receive_dir: Option<&Path>,
+    direction: SessionDirection,
+    item_state: ItemState,
+    rel_path: &str,
+    final_name: Option<&str>,
+    recorded_directory: bool,
+) -> DiskPresence {
     let Some(root) = canonical_receive_dir else {
         return DiskPresence::Unreadable;
     };
-    match resolve_item_inside_receive_dir(root, direction, item_state, rel_path, final_name) {
+    match resolve_received_path(
+        root,
+        direction,
+        item_state,
+        rel_path,
+        final_name,
+        recorded_directory,
+    ) {
         Ok(_) => DiskPresence::Present,
         Err(status) => status,
     }
@@ -274,6 +361,8 @@ mod tests {
 
     #[test]
     fn safe_rel_parent_rejects_backslash_abs_and_nul() {
+        #[cfg(windows)]
+        assert!(safe_rel_parent("nested/C:other/a.txt").is_none());
         assert!(safe_rel_parent(r"..\outside\a.txt").is_none());
         assert!(safe_rel_parent(r"sub\..\a.txt").is_none());
         assert!(safe_rel_parent("/abs/a.txt").is_none());

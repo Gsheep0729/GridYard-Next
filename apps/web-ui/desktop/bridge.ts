@@ -5,13 +5,16 @@
 import { z } from "zod";
 import {
   backupManifestSchema,
+  copySavedItemPathArgsSchema,
   coreCommandSchema,
   coreEventSchema,
   hostCommandErrorSchema,
   hostEnvSchema,
   portalSnapshotSchema,
+  resolveSavedItemForForwardArgsSchema,
   revealSavedItemArgsSchema,
   safeAbsolutePathSchema,
+  savedItemPathSchema,
 } from "../shared/schemas.js";
 import type {
   BackupManifest,
@@ -24,6 +27,10 @@ import type {
 
 export type HostActionResult =
   | { readonly ok: true }
+  | { readonly ok: false; readonly error: HostCommandError };
+
+type VerifiedItemResult =
+  | { readonly ok: true; readonly path: string }
   | { readonly ok: false; readonly error: HostCommandError };
 
 const nativeDropPayloadSchema = z.strictObject({
@@ -297,9 +304,78 @@ export async function revealSavedItem(
   }
 }
 
+async function verifiedItemPath(
+  command: "resolve_saved_item_for_forward" | "copy_saved_item_path",
+  sessionId: string,
+  itemIndex: number,
+): Promise<VerifiedItemResult> {
+  const schema = command === "copy_saved_item_path"
+    ? copySavedItemPathArgsSchema : resolveSavedItemForForwardArgsSchema;
+  const args = schema.safeParse({ session_id: sessionId, item_index: itemIndex });
+  if (!args.success) {
+    return { ok: false, error: { code: "ProtocolViolation", detail: "invalid item locator" } };
+  }
+  if (!isTauriRuntime()) {
+    return { ok: false, error: { code: "UnsupportedPlatform", detail: "preview mode" } };
+  }
+  try {
+    const result = savedItemPathSchema.safeParse(await invokeTauri(command, args.data));
+    return result.success
+      ? { ok: true, path: result.data }
+      : { ok: false, error: { code: "UnsafePath", detail: "invalid item path" } };
+  } catch (err) {
+    return { ok: false, error: normalizeHostError(err, "IoError", "cannot verify saved item") };
+  }
+}
+
+export function resolveSavedItemForForward(sessionId: string, itemIndex: number): Promise<VerifiedItemResult> {
+  return verifiedItemPath("resolve_saved_item_for_forward", sessionId, itemIndex);
+}
+
+export async function copySavedItemPath(
+  sessionId: string, itemIndex: number, isCurrent: () => boolean = () => true,
+): Promise<HostActionResult> {
+  const stale: HostActionResult = { ok: false, error: { code: "ProtocolViolation", detail: "stale item" } };
+  if (!isCurrent()) return stale;
+  const verification = verifiedItemPath("copy_saved_item_path", sessionId, itemIndex);
+  const unavailable: HostActionResult = { ok: false, error: { code: "IoError", detail: "clipboard unavailable" } };
+  // WKWebView and WebKitGTK require the clipboard operation during the
+  // original click. Supply promised text only after the host authorizes it.
+  if (typeof window !== "undefined" && "webkit" in window && typeof ClipboardItem === "function" &&
+      typeof navigator.clipboard?.write === "function") {
+    const text = verification.then((result) => {
+      if (!result.ok || !isCurrent()) throw new Error("unavailable item");
+      return new Blob([result.path], { type: "text/plain" });
+    });
+    // A denied write may reject before the browser consumes the promise.
+    void text.catch(() => {});
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
+      return { ok: true };
+    } catch {
+      const result = await verification;
+      return result.ok ? (isCurrent() ? unavailable : stale) : result;
+    }
+  }
+  const result = await verification;
+  if (!result.ok) return result;
+  if (!isCurrent()) return stale;
+  try {
+    await navigator.clipboard.writeText(result.path);
+    return { ok: true };
+  } catch {
+    return unavailable;
+  }
+}
+
+const connectionEventHeader = z.object({
+  type: z.enum(["peer_connection_changed", "relay_chat_policy_changed", "trust_changed",
+    "trust_mismatch_detected", "known_peers_snapshot", "started"]),
+});
+
 export async function subscribeEvents(
   onEvent: (ev: CoreEvent) => void,
-  onInvalidPayload?: (reason: string) => void,
+  onInvalidPayload?: (reason: string, affectsConnection: boolean) => void,
 ): Promise<() => void> {
   if (!isTauriRuntime()) {
     return () => {};
@@ -309,7 +385,7 @@ export async function subscribeEvents(
     if (parsed.success) {
       onEvent(parsed.data);
     } else {
-      onInvalidPayload?.("后端事件未通过契约校验，已丢弃");
+      onInvalidPayload?.("后端事件未通过契约校验，已丢弃", connectionEventHeader.safeParse(payload).success);
     }
   });
 }

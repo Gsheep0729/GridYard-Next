@@ -14,6 +14,7 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Node 24 action runtime on hosted runners. Keep the tested app toolchain on Node 22.
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
@@ -36,7 +37,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install Linux GTK / WebKitGTK dependencies
         if: runner.os == 'Linux'
@@ -58,7 +59,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
 
@@ -73,7 +74,20 @@ jobs:
         run: |
           python3 -I scripts/render_brand_icons.py --check
           python3 -I scripts/generate_sbom.py --self-test
-          bash -n scripts/package_linux.sh scripts/build_server_release.sh scripts/package_macos.sh
+          python3 -I scripts/render_brand_icons.py --self-test
+          for file in scripts/*.sh; do bash -n "$file"; done
+          bash scripts/package_macos.sh --arch universal --dry-run
+
+      - name: Parse Windows scripts and preview packaging
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($script in 'scripts/setup_windows.ps1', 'scripts/package_windows.ps1') {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path, [ref]$null, [ref]$errors)
+            if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
+          }
+          & ./scripts/package_windows.ps1 -DryRun
 
       - name: Frontend typecheck, build parity, and tests
         shell: bash
@@ -93,21 +107,30 @@ jobs:
         shell: bash
         run: |
           cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo clippy -p gridyard-fs-atomic --features audit-guard --all-targets -- -D warnings
-          cargo clippy -p gridyard-net --features audit-guard --all-targets -- -D warnings
-          cargo clippy -p gridyard-web-portal --features test-util --all-targets -- -D warnings
-          cargo test --workspace
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked -p gridyard-fs-atomic --features audit-guard --all-targets -- -D warnings
+          cargo clippy --locked -p gridyard-net --features audit-guard --all-targets -- -D warnings
+          cargo clippy --locked -p gridyard-web-portal --features test-util --all-targets -- -D warnings
+          cargo test --locked --workspace
           cargo deny --locked check licenses
-          ! cargo tree --locked -e normal | grep -Eq '\b(tauri|wry|tao|webkit2gtk)\b'
+          cargo tree --locked -e normal --prefix none > target/ci-core-tree.txt
+          test -s target/ci-core-tree.txt
+          if grep -E '^(tauri|wry|tao|gtk|webkit2gtk|electron)(-| )' target/ci-core-tree.txt; then
+            echo "::error::GUI dependency in the core workspace"
+            exit 1
+          fi
 
       - name: Desktop Tauri shell fmt, clippy, test, and license gate
         shell: bash
         working-directory: apps/desktop-tauri/src-tauri
         run: |
+          plugins="$(cargo tree --locked -e normal --prefix none --depth 1)"
+          for plugin in tauri-plugin-dialog tauri-plugin-notification tauri-plugin-opener; do
+            grep -F "$plugin v2." <<< "$plugins"
+          done
           cargo fmt -- --check
-          cargo clippy --all-targets -- -D warnings
-          cargo test
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
           cargo deny --locked check licenses
 
       - name: Verify single zbus 5.x on Linux desktop shell

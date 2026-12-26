@@ -390,6 +390,8 @@ async fn degraded_history_unavailable_keeps_core_alive_and_isolates_bad_chat() {
     ] {
         let (reply_tx, reply_rx) = oneshot::channel();
         rt_b.handle_net_event(NetEvent::ChatReceived {
+            conn_gen: 1,
+            policy_revision: 0,
             peer_id,
             message: ChatMsg {
                 msg_id: msg_id.to_owned(),
@@ -414,6 +416,8 @@ async fn degraded_history_unavailable_keeps_core_alive_and_isolates_bad_chat() {
 
     let (reply_tx, reply_rx) = oneshot::channel();
     rt_b.handle_net_event(NetEvent::ChatReceived {
+        conn_gen: 1,
+        policy_revision: 0,
         peer_id,
         message: ChatMsg {
             msg_id: "00000000-0000-4000-8000-000000000004".to_owned(),

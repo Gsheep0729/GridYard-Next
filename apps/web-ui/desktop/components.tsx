@@ -24,6 +24,7 @@ import { getTrustStatePresentation } from "../shared/trust_state_view.js";
 import type { TrustBackendState } from "../shared/trust_state_view.js";
 
 import { Icon } from "./icons.js";
+import { portalOrigins } from "./portal_addresses.js";
 import type { DesktopIconName } from "./icons.js";
 
 function tierIconName(tier: ConnTier): DesktopIconName {
@@ -48,9 +49,8 @@ function tierBadgeClass(tier: ConnTier): string | null {
     case 1:
       return "gy-badge gy-badge-holepunch";
     case 2:
-      return "gy-badge gy-badge-relay";
     case 3:
-      return "gy-badge gy-badge-server-relay";
+      return "gy-badge gy-badge-relay";
     case 4:
       return "gy-badge gy-badge-neutral";
   }
@@ -70,6 +70,20 @@ export function TierBadge({ tier }: { readonly tier: ConnTier | null }): JSX.Ele
       <Icon name={tierIconName(tier)} size={13} />
       <span>{meta.label}</span>
     </span>
+  );
+}
+
+export function ChangeReceiveDirAction({ running, pick }: {
+  readonly running: boolean;
+  readonly pick: () => Promise<void>;
+}): JSX.Element {
+  return (
+    <div className="gy-row">
+      {running && <span>请先关闭手机传文件，再更改目录。</span>}
+      <button type="button" className="gy-btn gy-btn-sm" disabled={running} onClick={() => void pick()}>
+        换一个接收文件夹
+      </button>
+    </div>
   );
 }
 
@@ -337,9 +351,7 @@ export function HttpCompatAlertDialog({
   onConfirmEnable,
 }: HttpCompatAlertDialogProps): JSX.Element | null {
   const [acknowledged, setAcknowledged] = useState(false);
-  const fallbackHttpsUrls = httpsUrls
-    .map((u) => u.trim())
-    .filter((u) => /^https:\/\/.+:\d+/i.test(u));
+  const fallbackHttpsUrls = portalOrigins(httpsUrls).map(({ url }) => url);
   const safeBtnRef = useRef<HTMLButtonElement | null>(null);
   const dangerBtnRef = useRef<HTMLButtonElement | null>(null);
   const checkboxRef = useRef<HTMLInputElement | null>(null);
@@ -450,7 +462,7 @@ export function HttpCompatAlertDialog({
             <strong>内容不加密，可能被他人看到</strong>：PIN、文件内容与消息在局域网内以明文传输，可能被截获或篡改。
           </li>
           <li>
-            <strong>仅限可信近距离临时互传</strong>：开启后，本页原按钮位置会出现「立即关闭并切回 HTTPS」按钮，用完后点它即可恢复加密连接。
+            <strong>仅限可信近距离临时互传</strong>：使用完毕后，点击窗口顶部的「立即关闭并切回 HTTPS」。
           </li>
         </ul>
         {fallbackHttpsUrls.length > 0 && (

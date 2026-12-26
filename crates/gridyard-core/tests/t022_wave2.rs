@@ -96,8 +96,8 @@ where
 fn core_dtos_v1_3_wave2_fixture_round_trips_and_rejects_invalid() {
     let fx: Value = serde_json::from_str(WAVE2_FIXTURE).expect("parse wave2 fixture");
     assert_eq!(fx["schema"].as_str(), Some("gridyard.core_dto.v1_3_wave2"));
-    assert_eq!(CoreCommand::TAGS.len(), 36);
-    assert_eq!(CoreEvent::TAGS.len(), 44);
+    assert_eq!(CoreCommand::TAGS.len(), 37);
+    assert_eq!(CoreEvent::TAGS.len(), 46);
 
     for entry in fx["commands"].as_array().expect("commands array") {
         let raw = entry["json"].clone();
@@ -670,15 +670,15 @@ async fn b4_b18_degraded_history_returns_empty_page_and_error() {
     core.command(CoreCommand::ListRecentConversations { limit: 10 })
         .await
         .expect("degraded recent convs ok");
-    let _ = wait_for_event(&mut events, Duration::from_secs(3), |e| {
-        matches!(e, CoreEvent::RecentConversationsSnapshot { conversations, .. } if conversations.is_empty())
-    })
-    .await;
     let _ = wait_for_event(
         &mut events,
         Duration::from_secs(3),
         |e| matches!(e, CoreEvent::Error { code, .. } if code == "HistoryStoreCorrupt"),
     )
+    .await;
+    let _ = wait_for_event(&mut events, Duration::from_secs(3), |e| {
+        matches!(e, CoreEvent::RecentConversationsSnapshot { conversations, .. } if conversations.is_empty())
+    })
     .await;
 
     core.command(CoreCommand::Shutdown).await.expect("shutdown");
@@ -946,10 +946,10 @@ async fn t026_read_only_history_returns_all_empty_pages_with_one_warning()
         })
         .await?;
     assert!(
-        matches!(events.try_recv()?, CoreEvent::ReceivedFilesPage { items, has_more: false, total_matched, .. } if items.is_empty() && total_matched == "0")
+        matches!(events.try_recv()?, CoreEvent::Error { code, .. } if code == "HistoryStoreCorrupt")
     );
     assert!(
-        matches!(events.try_recv()?, CoreEvent::Error { code, .. } if code == "HistoryStoreCorrupt")
+        matches!(events.try_recv()?, CoreEvent::ReceivedFilesPage { items, has_more: false, total_matched, .. } if items.is_empty() && total_matched == "0")
     );
     runtime
         .handle_command(CoreCommand::ListRecentConversations { limit: 10 })

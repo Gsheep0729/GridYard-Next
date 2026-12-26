@@ -492,6 +492,22 @@ body {
   min-width: 0;
 }
 
+.gy-batch-report details {
+  color: var(--gy-text-secondary);
+  font-size: var(--gy-text-xs);
+  overflow-wrap: anywhere;
+}
+
+.gy-batch-sources {
+  cursor: pointer;
+  color: var(--gy-accent-text);
+}
+
+.gy-batch-report .gy-error-text {
+  max-width: 70%;
+  text-align: end;
+}
+
 .gy-empty-inline {
   padding: var(--gy-space-3) 0;
   font-size: var(--gy-text-sm);
@@ -1248,6 +1264,14 @@ body {
 }
 
 /* ===== Bidirectional Empty Onboarding ===== */
+.gy-lookup-row {
+  flex-wrap: nowrap;
+}
+
+.gy-lookup-row > .gy-btn {
+  height: var(--gy-input-height);
+}
+
 .gy-empty-onboard-wrap {
   flex: 1;
   min-width: 0;
@@ -1386,6 +1410,13 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.gy-timeline-title > :first-child,
+.gy-timeline-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gy-timeline-meta {
@@ -1537,6 +1568,17 @@ body {
   gap: var(--gy-space-3);
   font-size: var(--gy-text-sm);
   color: var(--gy-status-relay-text);
+}
+
+.gy-relay-explanation {
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.gy-relay-draft {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ===== Right 320px Inspector ===== */
@@ -1708,6 +1750,12 @@ body {
   padding: var(--gy-space-2) var(--gy-space-3);
   border-radius: var(--gy-radius-sm);
   background: var(--gy-surface-muted);
+}
+
+.gy-portal-grid .gy-addr-row .gy-mono,
+.gy-https-url-list,
+.gy-flat-panel > .gy-muted-text.gy-mono {
+  overflow-wrap: anywhere;
 }
 
 .gy-addr-main {
@@ -2037,6 +2085,7 @@ body {
   font-size: var(--gy-text-xs);
   color: var(--gy-text-tertiary);
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .gy-file-row-actions {

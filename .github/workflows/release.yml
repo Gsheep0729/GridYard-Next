@@ -8,8 +8,9 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
+# Node 24 action runtime on hosted runners. Keep the tested app toolchain on Node 22.
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
@@ -20,7 +21,7 @@ jobs:
     name: Package Linux (amd64 .deb + server)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
@@ -34,7 +35,7 @@ jobs:
             gir1.2-gdkpixbuf-2.0 \
             librsvg2-common
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
       - name: Install packaging tools
@@ -51,65 +52,93 @@ jobs:
           ! printf '%s\n' "${ZBUS_VERSIONS}" | grep -Eq '^zbus v([^5]|5[0-9])'
           bash scripts/build_server_release.sh
           bash scripts/package_linux.sh
-          (cd target/dist/linux && sha256sum gridyard-server gridyard-desktop_*.deb sbom.json > SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
+          (cd target/dist/linux && sha256sum gridyard-server gridyard-desktop_*.deb sbom.json deb-report.json > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v6
         with:
           name: gridyard-linux-amd64
+          if-no-files-found: error
           path: target/dist/linux/*
 
   package-windows:
     name: Package Windows (x64 portable zip + installer + server)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
       - name: Install packaging tools
         shell: pwsh
         run: |
           npm install -g typescript@5 license-checker-rseidelsohn
+          if ($LASTEXITCODE -ne 0) { throw "npm install failed ($LASTEXITCODE)" }
           cargo install tauri-cli --version "^2" --locked
       - name: Build Windows artifacts
         shell: pwsh
-        run: pwsh ./scripts/package_windows.ps1
-      - uses: actions/upload-artifact@v4
+        run: pwsh -NoProfile -File ./scripts/package_windows.ps1 -RequireInstaller
+      - uses: actions/upload-artifact@v6
         with:
           name: gridyard-windows-x64
+          if-no-files-found: error
           path: target/dist/windows/*
 
   package-macos:
-    name: Package macOS (arm64 unsigned pilot dmg + server)
+    name: Package macOS (arm64 ad-hoc pilot dmg + server)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
       - name: Install packaging tools
         run: npm install -g typescript@5 license-checker-rseidelsohn
-      - name: Build macOS artifacts (unsigned pilot unless secret configured)
+      - name: Build macOS artifacts (ad-hoc, not notarized)
         run: bash scripts/package_macos.sh --arch arm64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: gridyard-macos-arm64
+          if-no-files-found: error
           path: target/dist/macos/*
 
   draft-release:
     name: Create Draft GitHub Release (tags only)
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     needs: [package-linux, package-windows, package-macos]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: artifacts
+      - name: Verify each platform, disambiguate shared names and checksum release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release
+          for platform in linux-amd64 windows-x64 macos-arm64; do
+            dir="artifacts/gridyard-$platform"
+            (cd "$dir" && sha256sum --strict --check SHA256SUMS.txt)
+            # Reject stale build outputs that were never part of the verified manifest.
+            test "$(wc -l < "$dir/SHA256SUMS.txt")" -eq "$(find "$dir" -maxdepth 1 -type f ! -name SHA256SUMS.txt | wc -l)"
+            for file in "$dir"/*; do
+              name="$(basename "$file")"
+              if [[ "$name" == SHA256SUMS.txt ]]; then continue; fi
+              grep -Fx -- "$(sha256sum < "$file" | cut -d ' ' -f1)  $name" "$dir/SHA256SUMS.txt" >/dev/null
+              case "$name" in
+                gridyard-server|gridyard-server.exe|sbom.json|deb-report.json) name="$platform-$name" ;;
+              esac
+              test ! -e "release/$name"
+              cp "$file" "release/$name"
+            done
+          done
+          (cd release && sha256sum -- * > SHA256SUMS.txt && sha256sum --strict --check SHA256SUMS.txt)
       - name: Upload all artifacts to Draft Release
         uses: softprops/action-gh-release@v2
         with:
           draft: true
           generate_release_notes: true
-          files: |
-            artifacts/**/*
+          fail_on_unmatched_files: true
+          files: release/*

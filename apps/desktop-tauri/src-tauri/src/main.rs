@@ -580,6 +580,8 @@ fn main() -> ExitCode {
             ipc::pick_files,
             ipc::pick_directory,
             ipc::reveal_saved_item,
+            ipc::resolve_saved_item_for_forward,
+            ipc::copy_saved_item_path,
             ipc::open_receive_dir,
         ])
         .setup(move |app| {

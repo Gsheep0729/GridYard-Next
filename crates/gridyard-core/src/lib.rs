@@ -42,9 +42,10 @@ pub mod wave2;
 
 pub use config::{CoreConfig, WebPortalSettings};
 pub use dto::{
-    BackupSummaryDto, BackupSummaryPreferencesDto, CoreCommand, CoreEvent, DtoFile, DtoKnownPeer,
-    DtoReceivedFile, DtoRecentConversation, DtoTarget, DtoTimelineFileItem, DtoTimelineItem,
-    MAX_KNOWN_PEERS, MAX_PEER_ALIAS_BYTES, RelayInviteRoleDto, WebPortalAction,
+    BackupSummaryDto, BackupSummaryPreferencesDto, BroadcastBatch, BroadcastStartResult,
+    CoreCommand, CoreEvent, DtoFile, DtoKnownPeer, DtoReceivedFile, DtoRecentConversation,
+    DtoTarget, DtoTimelineFileItem, DtoTimelineItem, MAX_KNOWN_PEERS, MAX_PEER_ALIAS_BYTES,
+    RelayInviteRoleDto, WebPortalAction,
 };
 pub use error::CoreError;
 pub use fanout::{FanoutPlan, FanoutSession, FanoutTarget, Leakage};

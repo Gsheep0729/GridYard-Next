@@ -145,6 +145,7 @@ impl CoreRuntime {
         closed.sort_by_key(Hex64::to_hex_string);
         for peer_id in closed {
             self.last_reported_tiers.remove(&peer_id);
+            self.relay_policies.remove(&peer_id);
             self.sync_paired_peer_from_live(peer_id, false).await;
             self.publish_event(CoreEvent::PeerConnectionChanged {
                 peer_id: peer_id.to_hex_string(),
@@ -154,7 +155,22 @@ impl CoreRuntime {
             .await?;
         }
         for (peer_id, tier) in live {
-            if self.last_reported_tiers.get(&peer_id) != Some(&tier) {
+            let Some(info) = self.pairing.connection(&peer_id) else {
+                continue;
+            };
+            let conn_gen = info.conn_gen;
+            let new_relay = tier.is_relay()
+                && self
+                    .relay_policies
+                    .get(&peer_id)
+                    .is_none_or(|p| p.conn_gen != conn_gen);
+            if new_relay {
+                self.relay_policies
+                    .insert(peer_id, RelayChatSnapshot::initial(conn_gen));
+            } else if !tier.is_relay() {
+                self.relay_policies.remove(&peer_id);
+            }
+            if new_relay || self.last_reported_tiers.get(&peer_id) != Some(&tier) {
                 self.last_reported_tiers.insert(peer_id, tier);
                 self.sync_paired_peer_from_live(peer_id, false).await;
             } else if !replay {
@@ -166,8 +182,99 @@ impl CoreRuntime {
                 connected: true,
             })
             .await?;
+            if let Some(snapshot) = self.relay_policies.get(&peer_id).copied() {
+                self.publish_chat_policy(peer_id, snapshot).await?;
+            }
         }
         Ok(())
+    }
+
+    async fn publish_chat_policy(
+        &self,
+        peer_id: Hex64,
+        snapshot: RelayChatSnapshot,
+    ) -> Result<(), CoreError> {
+        self.publish_event(CoreEvent::RelayChatPolicyChanged {
+            peer_id: peer_id.to_hex_string(),
+            session_id: snapshot.conn_gen,
+            state: snapshot.state,
+        })
+        .await
+    }
+
+    async fn apply_chat_policy(
+        &mut self,
+        peer_id: Hex64,
+        snapshot: RelayChatSnapshot,
+        local: bool,
+    ) -> Result<(), CoreError> {
+        let Some(info) = self.pairing.connection(&peer_id) else {
+            return Ok(());
+        };
+        if !info.path_tier.is_relay() || info.conn_gen != snapshot.conn_gen {
+            return Ok(());
+        }
+        self.sync_peer_connection_events().await?;
+        let Some(previous) = self.relay_policies.get(&peer_id) else {
+            return Ok(());
+        };
+        if snapshot.revision < previous.revision
+            || (!local
+                && (snapshot.revision == previous.revision
+                    || (previous.state == RelayChatState::Forbid
+                        && snapshot.state != RelayChatState::Forbid)))
+        {
+            return Ok(());
+        }
+        if snapshot.state != RelayChatState::Forbid
+            && self.authorized_connection(peer_id).await?.is_none()
+        {
+            return Ok(());
+        }
+        self.relay_policies.insert(peer_id, snapshot);
+        self.publish_chat_policy(peer_id, snapshot).await
+    }
+
+    async fn set_relay_chat_policy(
+        &mut self,
+        peer_id: Hex64,
+        conn_gen: u64,
+        allow: bool,
+    ) -> Result<(), CoreError> {
+        let Some(info) = self.authorized_connection(peer_id).await? else {
+            return Err(CoreError::new(
+                ErrorCode::TrustRequired,
+                "no trusted relay connection",
+            ));
+        };
+        if info.conn_gen != conn_gen {
+            return Err(CoreError::new(
+                ErrorCode::StaleGeneration,
+                "stale relay connection",
+            ));
+        }
+        if !info.path_tier.is_relay() {
+            return Err(CoreError::new(
+                ErrorCode::ProtocolViolation,
+                "relay connection required",
+            ));
+        }
+        let (reply, response) = oneshot::channel();
+        self.net_handle
+            .command_tx()
+            .send(NetCommand::SetRelayChatPolicy {
+                peer_id,
+                conn_gen,
+                allow,
+                reply,
+            })
+            .await
+            .map_err(|_| channel_closed())?;
+        if !allow && let Some(current) = self.relay_policies.get_mut(&peer_id) {
+            current.state = RelayChatState::Forbid;
+        }
+        let snapshot = self.await_net_reply(response).await?;
+        self.apply_chat_policy(peer_id, snapshot, true).await
     }
 
     pub(super) async fn execute_request(&mut self, mut request: CoreRequest) {
@@ -176,6 +283,7 @@ impl CoreRuntime {
                 HostQuery::ResolveSavedItem {
                     session_id,
                     item_index,
+                    require_complete_file,
                     reply,
                 } => {
                     let result = match self.storage.as_ref() {
@@ -183,8 +291,10 @@ impl CoreRuntime {
                             wave2_handlers::resolve_saved_item_for_host(
                                 storage.history(),
                                 &self.live_receive_dir,
+                                self.receive_dir_anchor.clone(),
                                 &session_id,
                                 item_index,
+                                require_complete_file,
                             )
                             .await
                         }
@@ -246,11 +356,19 @@ impl CoreRuntime {
             | CoreCommand::ConfirmPairing { .. }
             | CoreCommand::ReportPairingMismatch { .. }
             | CoreCommand::CancelPairing { .. }) => self.handle_pairing_command(command).await,
-            command @ (CoreCommand::SendFiles { .. } | CoreCommand::BroadcastFiles { .. }) => {
-                self.handle_transfer_command(command).await
-            }
+            command @ (CoreCommand::SendFiles { .. }
+            | CoreCommand::BroadcastFiles { .. }
+            | CoreCommand::BroadcastBatch(_)) => self.handle_transfer_command(command).await,
             command @ CoreCommand::WebPortal { .. } => self.handle_portal_command(command).await,
             command @ CoreCommand::Probe { .. } => self.handle_probe_command(command).await,
+            CoreCommand::SetRelayChatPolicy {
+                peer_id,
+                session_id,
+                allow,
+            } => {
+                self.set_relay_chat_policy(parse_peer(&peer_id)?, session_id, allow)
+                    .await
+            }
             CoreCommand::RevokeTrust { peer_id } => {
                 let peer_id = parse_peer(&peer_id)?;
                 self.storage_ref()?
@@ -263,6 +381,11 @@ impl CoreRuntime {
                     .send(NetCommand::DisconnectPeer { peer_id })
                     .await
                     .map_err(|_| channel_closed())?;
+                if let Some(snapshot) = self.relay_policies.get_mut(&peer_id) {
+                    snapshot.state = RelayChatState::Forbid;
+                    let closed = *snapshot;
+                    self.publish_chat_policy(peer_id, closed).await?;
+                }
                 self.sync_paired_peer_cache(
                     peer_id,
                     None,
@@ -652,12 +775,28 @@ impl CoreRuntime {
         self.record_target_hint(&target);
         let target = parse_target(target)?;
         let peer_id = target.peer_id;
-        let info = self.connect_command_target(target.clone()).await?;
+        let info = self.connect_command_target(target).await?;
+        let relay_revision = if info.path_tier.is_relay() {
+            let policy = self
+                .relay_policies
+                .get(&peer_id)
+                .filter(|policy| {
+                    policy.conn_gen == info.conn_gen && policy.state == RelayChatState::Allowed
+                })
+                .ok_or_else(|| {
+                    CoreError::new(ErrorCode::ChatRelayForbidden, "relay chat not authorized")
+                })?;
+            Some(policy.revision)
+        } else {
+            None
+        };
         let (reply, response) = oneshot::channel();
         self.net_handle
             .command_tx()
-            .send(NetCommand::SendChat {
-                target,
+            .send(NetCommand::SendChatOnConnection {
+                peer_id,
+                conn_gen: info.conn_gen,
+                relay_revision,
                 body: body.clone(),
                 reply,
             })
@@ -670,11 +809,7 @@ impl CoreRuntime {
                 msg_id: msg_id.clone(),
                 peer_id: peer_id.to_hex_string(),
                 direction: ChatDirection::Send,
-                path_tier: if info.path_tier == LinkTier::Tier1HolePunch {
-                    ChatPathTier::HolePunch
-                } else {
-                    ChatPathTier::Direct
-                },
+                path_tier: chat_path_tier(info.path_tier),
                 delivery_state: ChatDeliveryState::Delivered,
                 body,
                 utc_ms: now_ms(),
@@ -803,7 +938,13 @@ impl CoreRuntime {
                 }
                 Ok(None)
             }
+            NetEvent::RelayChatPolicyChanged { peer_id, snapshot } => {
+                self.apply_chat_policy(peer_id, snapshot, false).await?;
+                Ok(None)
+            }
             NetEvent::ChatReceived {
+                conn_gen,
+                policy_revision,
                 peer_id,
                 message,
                 reply,
@@ -812,10 +953,14 @@ impl CoreRuntime {
                     drop(reply);
                     return Ok(None);
                 };
-                if matches!(
-                    info.path_tier,
-                    LinkTier::Tier2PeerRelay | LinkTier::Tier3ServerRelay
-                ) {
+                if info.conn_gen != conn_gen
+                    || info.path_tier.is_relay()
+                        && !self.relay_policies.get(&peer_id).is_some_and(|policy| {
+                            policy.conn_gen == conn_gen
+                                && policy.state == RelayChatState::Allowed
+                                && policy.revision == policy_revision
+                        })
+                {
                     drop(reply);
                     return Ok(None);
                 }
@@ -837,11 +982,7 @@ impl CoreRuntime {
                         msg_id: message.msg_id.clone(),
                         peer_id: peer_id.to_hex_string(),
                         direction: ChatDirection::Recv,
-                        path_tier: if info.path_tier == LinkTier::Tier1HolePunch {
-                            ChatPathTier::HolePunch
-                        } else {
-                            ChatPathTier::Direct
-                        },
+                        path_tier: chat_path_tier(info.path_tier),
                         delivery_state: ChatDeliveryState::Delivered,
                         body: message.body.clone(),
                         utc_ms: message.utc_ms,
@@ -1240,6 +1381,15 @@ impl CoreRuntime {
             return Ok(None);
         }
         Ok(Some(info))
+    }
+}
+
+fn chat_path_tier(tier: LinkTier) -> ChatPathTier {
+    match tier {
+        LinkTier::Tier0Direct => ChatPathTier::Direct,
+        LinkTier::Tier1HolePunch => ChatPathTier::HolePunch,
+        LinkTier::Tier2PeerRelay => ChatPathTier::PeerRelay,
+        LinkTier::Tier3ServerRelay => ChatPathTier::ServerRelay,
     }
 }
 

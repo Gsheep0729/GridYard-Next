@@ -50,6 +50,7 @@ pub use corrupt::MAX_CORRUPT_BACKUP_ATTEMPTS;
 pub use error::{
     CorruptReason, HistoryFailure, QuarantineInfo, StorageError, TrustError, TrustRequiredDetail,
 };
+pub use gridyard_fs_atomic::process_lock::{windows_directory_hash, windows_instance_hash};
 pub use history::{
     HistoryHandle, HistoryMeta, MAX_PEER_ALIAS_BYTES, MAX_PEER_LAST_ADDRS, PeerCacheRecord,
     PeerCacheUpsert, STORAGE_QUEUE_CAPACITY, normalize_peer_alias,

@@ -18,7 +18,7 @@ export interface R3DiagnosticModel {
   readonly guessesAllowed: false;
 }
 
-const RELAY_CHAT_DISABLED_REASON = "当前为中继路径，按开发期路径策略在线聊天仅限直连";
+const RELAY_CHAT_DISABLED_REASON = "经中继聊天需要双方在本次连接中开启。";
 const UNREACHABLE_CHAT_DISABLED_REASON =
   "当前尚未建立直连路径，在线聊天已停用；可查看历史记录或打开连接排查。";
 const UNKNOWN_TIER_META: ConnTierMeta = {
@@ -58,7 +58,7 @@ const CONN_TIER_MAP: Readonly<Record<ConnTier, ConnTierMeta>> = {
   3: {
     tier: 3,
     shortCode: "T3",
-    label: "校内服中继",
+    label: "经中继",
     isDirect: false,
     chatAllowed: false,
     disabledReason: RELAY_CHAT_DISABLED_REASON,

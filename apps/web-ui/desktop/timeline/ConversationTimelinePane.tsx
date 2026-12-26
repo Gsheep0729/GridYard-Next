@@ -3,10 +3,9 @@
 // offline on-demand send probing (never locks Send button), relay chat block preserving draft,
 // unsupported-FS honest banner, and 4-layer IME guard.
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { JSX, KeyboardEvent } from "react";
 
-import { isChatAllowedForTier } from "../../shared/conn_tier_badge.js";
 import { formatBytes } from "../../shared/format.js";
 import {
   createImeGuardState,
@@ -14,9 +13,9 @@ import {
   handleCompositionStart,
   shouldSubmitOnKeydown,
 } from "../../shared/ime_guard.js";
-import { ProgressBar, TierBadge, TrustBadge } from "../components.js";
+import { ChangeReceiveDirAction, ProgressBar, TierBadge, TrustBadge } from "../components.js";
 import { Icon } from "../icons.js";
-import { deliveryErrorCopy, getPeerDisplayName, peerToDtoTarget } from "../state.js";
+import { canSendChat, deliveryErrorCopy, getPeerDisplayName, isRelayPeer, peerToDtoTarget } from "../state.js";
 import type { DesktopState, PeerEntry, TransferRecord } from "../state.js";
 import type { ViewActions } from "../views/types.js";
 import { buildPeerTimeline, formatTimeShort } from "./timeline_model.js";
@@ -52,6 +51,7 @@ export function ConversationTimelinePane({
   readonly actions: ViewActions;
 }): JSX.Element {
   const imeRef = useRef(createImeGuardState());
+  const [confirmRelay, setConfirmRelay] = useState(false);
 
   const messages = state.chatMessagesByPeer[peer.peerId] ?? [];
   const systemEvents = state.systemEventsByPeer[peer.peerId] ?? [];
@@ -63,16 +63,35 @@ export function ConversationTimelinePane({
     systemEvents,
   );
   const draft = state.chatDraftsByPeer[peer.peerId] ?? "";
-  const isRelay = peer.tier === 2 || peer.tier === 3;
+  const isRelay = isRelayPeer(peer);
+  const chat = peer.relayChat?.bootstrap === "awaiting_replay_policy" ? undefined : peer.relayChat;
   const isLocked = peer.trustState === "MismatchLocked";
   const isCorrupt = state.trustStoreState === "corrupt_or_unreadable";
   const isPaired = peer.trustState === "Trusted";
   const failedFiles = state.failedFilesByPeer[peer.peerId] ?? [];
   const unsupportedFs = state.persistentError?.code === "DiskPublishUnsupportedFs";
-  const chatBlockedByRelay = isRelay && !isChatAllowedForTier(peer.tier);
+  const chatBlockedByRelay = isRelay && !canSendChat(state, peer);
+
+  const changeRelayPolicy = async (allow: boolean): Promise<void> => {
+    if (!isRelay || !chat || chat.request || !isPaired || isCorrupt) return;
+    setConfirmRelay(false);
+    const request = { allow, deadline: Date.now() + 10_000 };
+    const scope = { peerId: peer.peerId, sessionId: chat.sessionId, request };
+    actions.dispatch({ type: "REQUEST_RELAY_CHAT", ...scope });
+    const ok = await actions.runCommand({
+      type: "set_relay_chat_policy", peer_id: peer.peerId, session_id: chat.sessionId, allow,
+    });
+    if (!ok) actions.dispatch({ type: "RELAY_CHAT_REQUEST_FAILED", ...scope });
+  };
+
+  const closeChat = (
+    <button type="button" className="gy-btn gy-btn-sm" onClick={() => void changeRelayPolicy(false)}>
+      {chat?.failed === "close" ? "重试关闭" : chat?.state === "awaiting_peer" ? "撤回同意" : "关闭聊天"}
+    </button>
+  );
 
   const submitChat = (): void => {
-    if (isLocked || isCorrupt || chatBlockedByRelay || !isPaired) return;
+    if (!canSendChat(state, peer)) return;
     const body = draft.trim();
     if (body.length === 0) return;
     void actions.sendChatWithOnDemandProbe(peer, body);
@@ -139,9 +158,7 @@ export function ConversationTimelinePane({
       {unsupportedFs && (
         <div className="gy-notice-bar gy-notice-danger" role="alert">
           <span>{state.persistentError?.detail}</span>
-          <button type="button" className="gy-btn gy-btn-sm" disabled={state.portal.running} title={state.portal.running ? "请先关闭手机传文件" : undefined} onClick={() => void actions.pickReceiveDir()}>
-            换一个接收文件夹
-          </button>
+          <ChangeReceiveDirAction running={state.portal.running} pick={actions.pickReceiveDir} />
         </div>
       )}
 
@@ -189,7 +206,9 @@ export function ConversationTimelinePane({
         {timeline.length === 0 ? (
           <div className="gy-empty-stream">
             <span>
-              {isPaired
+              {chatBlockedByRelay && isPaired
+                ? "还没有聊天或文件记录，可拖入文件发送。"
+                : isPaired
                 ? "还没有聊天或文件记录，可直接发送消息或拖入文件。"
                 : "拖入文件或点击上方「发文件」，将在核对配对码后自动发送。"}
             </span>
@@ -212,7 +231,7 @@ export function ConversationTimelinePane({
                     ? "已发送"
                     : msg.status === "delivered" || msg.status === "duplicate"
                       ? "已送达"
-                      : msg.status === "failed"
+                      : msg.status === "failed" || msg.status === "unconfirmed"
                         ? msg.statusNote ?? "未发送"
                         : "";
               return (
@@ -224,7 +243,7 @@ export function ConversationTimelinePane({
                   <div className="gy-tl-meta gy-mono gy-tabular">
                     <span>{formatTimeShort(item.timestampMs)}</span>
                     {statusText.length > 0 && <span>{statusText}</span>}
-                    {msg.status === "failed" && msg.direction === "out" && !chatBlockedByRelay && isPaired && !isCorrupt && (
+                    {(msg.status === "failed" || msg.status === "unconfirmed") && msg.direction === "out" && !chatBlockedByRelay && isPaired && !isCorrupt && (
                       <button
                         type="button"
                         className="gy-btn gy-btn-link gy-btn-sm"
@@ -313,22 +332,6 @@ export function ConversationTimelinePane({
       <footer className="gy-composer">
         {isLocked || isCorrupt ? (
           <div className="gy-muted-text">当前状态已暂停收发，请先处理上方提示。</div>
-        ) : chatBlockedByRelay ? (
-          <div className="gy-relay-bar" role="status">
-            <div className="gy-stack-sm">
-              <span>经中继连接仅支持传文件，草稿已保留</span>
-              {draft.trim().length > 0 && (
-                <span className="gy-muted-text">已保留草稿：{draft}</span>
-              )}
-            </div>
-            <button
-              type="button"
-              className="gy-btn gy-btn-sm"
-              onClick={() => void actions.pickFilesForPeer(peer)}
-            >
-              发送文件
-            </button>
-          </div>
         ) : !isPaired ? (
           <div className="gy-row-between">
             <span className="gy-muted-text">尚未配对，可点右侧发起配对，或直接拖入文件待发。</span>
@@ -341,12 +344,51 @@ export function ConversationTimelinePane({
               {peer.trustState === "Revoked" ? "重新配对" : "配对"}
             </button>
           </div>
+        ) : chatBlockedByRelay ? (
+          <div className="gy-relay-bar gy-wrap">
+            <div className="gy-stack-sm gy-relay-explanation" role="status">
+              <span>
+                {!chat ? "经中继连接仅支持传文件，草稿已保留"
+                  : chat.request ? (chat.request.allow ? "正在申请开启聊天" : "正在关闭聊天")
+                  : chat.failed === "close" ? "尚未确认关闭，已暂停发送。请重试关闭。"
+                  : chat.state === "awaiting_peer" ? "等待对方同意，仍可发送文件。"
+                  : confirmRelay ? "聊天内容同样经临时中继转发，仅本次连接有效，断开即恢复关闭。"
+                  : chat.failed === "open" ? "未能确认开启聊天，请重试。"
+                  : "经中继聊天默认关闭，双方同意后才能聊天。"}
+              </span>
+              {draft.trim().length > 0 && (
+                <span className="gy-muted-text gy-relay-draft">已保留草稿：{draft}</span>
+              )}
+            </div>
+            <div className="gy-row gy-wrap">
+              {chat?.failed === "open" && !confirmRelay && closeChat}
+              {chat?.state === "awaiting_peer" || chat?.failed === "close" ? closeChat
+                : chat && !chat.request && (confirmRelay ? (
+                  <>
+                    <button type="button" className="gy-btn gy-btn-sm" onClick={() => void changeRelayPolicy(true)}>
+                      确认开启
+                    </button>
+                    <button type="button" className="gy-btn gy-btn-link gy-btn-sm" onClick={() => setConfirmRelay(false)}>
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="gy-btn gy-btn-sm" onClick={() => setConfirmRelay(true)}>
+                    本会话允许聊天
+                  </button>
+                ))}
+              <button type="button" className="gy-btn gy-btn-sm" onClick={() => void actions.pickFilesForPeer(peer)}>
+                发送文件
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="gy-composer-row">
+            {isRelay && <TierBadge tier={peer.tier} />}
             <input
               className="gy-input gy-input-grow"
               aria-label="输入消息"
-              placeholder="输入消息（离线时点击发送会自动探测）"
+              placeholder={isRelay ? "输入消息" : "输入消息（离线时点击发送会自动探测）"}
               value={draft}
               onChange={(ev) => actions.dispatch({ type: "SET_CHAT_DRAFT", peerId: peer.peerId, draft: ev.target.value })}
               onCompositionStart={() => {
@@ -381,6 +423,7 @@ export function ConversationTimelinePane({
               <Icon name="send" size={14} />
               <span>发送</span>
             </button>
+            {isRelay && closeChat}
           </div>
         )}
       </footer>

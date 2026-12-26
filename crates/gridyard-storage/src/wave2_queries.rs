@@ -814,7 +814,7 @@ fn scan_received_files(
     let mut stmt = connection.prepare(
         "SELECT i.session_id, i.file_index, i.rel_path, i.final_name, i.size_bytes, \
                 s.direction, s.peer_id, s.created_at_ms, s.finished_at_ms, \
-                p.alias, p.display_name \
+                p.alias, p.display_name, i.blake3_root IS NOT NULL \
          FROM transfer_items i \
          INNER JOIN transfer_sessions s ON i.session_id = s.session_id \
          LEFT JOIN peers_cache p ON s.peer_id = p.peer_id \
@@ -851,7 +851,15 @@ fn scan_received_files(
                     .unwrap_or(&rel_path)
                     .to_owned()
             });
-        let category = classify_file_category(&file_name, size_bytes);
+        // 文件名只能区分文件子类。入库类型优先，避免把带点的目录当文件、把空文件当目录。
+        let category = if crate::model::received_directory(direction, size_bytes, row.get(11)?) {
+            ReceivedFileCategory::Folder
+        } else {
+            match classify_file_category(&file_name, size_bytes) {
+                ReceivedFileCategory::Folder => ReceivedFileCategory::Other,
+                category => category,
+            }
+        };
         let source_label = format_source_label(
             direction,
             peer_id.as_deref(),
@@ -1026,35 +1034,30 @@ pub(crate) fn remove_received_records(
     })
 }
 
-/// B16 只读获取某会话指定条目的方向与记录。
+/// B16 / DEC-028a：`USING` 合并两个同名主键，保持 `ITEM_COLUMNS` 的列序不变。
 pub(crate) fn get_received_item_for_reveal(
     connection: &Connection,
     session_id: &str,
     file_index: u32,
-) -> Result<Option<(SessionDirection, TransferItem)>, StorageError> {
+) -> Result<Option<(SessionDirection, TerminalState, TransferItem)>, StorageError> {
     check_session_id(session_id)?;
-    let session_dir: Option<String> = {
-        let mut stmt =
-            connection.prepare("SELECT direction FROM transfer_sessions WHERE session_id = ?1")?;
-        let mut rows = stmt.query([session_id])?;
-        match rows.next()? {
-            Some(row) => Some(row.get(0)?),
-            None => None,
-        }
-    };
-    let Some(dir_raw) = session_dir else {
-        return Ok(None);
-    };
-    let direction = SessionDirection::parse(&dir_raw).ok_or_else(corrupt_row)?;
     let mut items = collect(
         connection,
         &format!(
-            "SELECT {ITEM_COLUMNS} FROM transfer_items WHERE session_id = ?1 AND file_index = ?2"
+            "SELECT {ITEM_COLUMNS}, direction, terminal_state
+             FROM transfer_items JOIN transfer_sessions USING (session_id)
+             WHERE session_id = ?1 AND file_index = ?2"
         ),
         rusqlite::params![session_id, i64::from(file_index)],
-        TransferItem::from_row,
+        |row| {
+            Ok((
+                row.get("direction")?,
+                row.get("terminal_state")?,
+                TransferItem::from_row(row)?,
+            ))
+        },
     )?;
-    Ok(items.pop().map(|item| (direction, item)))
+    Ok(items.pop())
 }
 
 #[cfg(test)]

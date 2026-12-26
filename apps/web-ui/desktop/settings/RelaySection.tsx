@@ -119,7 +119,7 @@ export function RelaySection({
           <span className="gy-label">临时中继宿主（仅本次运行有效）</span>
           <span className="gy-muted-text">
             {state.relayHost.listening
-              ? `正在监听：${state.relayHost.address ?? "地址待就绪"}（重启后自动关闭，经中继期间不支持聊天）`
+              ? `正在监听：${state.relayHost.address ?? "地址待就绪"}（重启后自动关闭，聊天需双方在本次连接中开启）`
               : "默认关闭，不会跨重启保留；仅在双方无法直连且需要临时中转时手动开启。"}
           </span>
         </div>
