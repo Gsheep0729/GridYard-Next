@@ -32,6 +32,7 @@ await build({
       'export * from "./desktop/portal_addresses.ts";',
       'export * from "./desktop/settings/PreferencesSection.tsx";',
       'export * from "./desktop/settings/RelaySection.tsx";',
+      'export * from "./desktop/settings/CoordServerSection.tsx";',
       'export {decodeCard} from "./shared/connect_card.ts";',
       'export {encodeRelayInvite} from "./shared/relay_invite.ts";',
       'export {coreEventSchema} from "./shared/schemas.ts";',
@@ -819,7 +820,7 @@ test("T-027 relay: keep draft, require both ends, show permanent route in header
   assert.equal(ui.canSendChat(connected, connected.peers[a]), false);
   assert.doesNotMatch(render(ui.ConversationsView, connected), /aria-label="输入消息"/);
   const closed = policy(connected, "forbid");
-  assert.match(render(ui.ConversationsView, closed), /本次草稿.*本会话允许聊天.*发送文件/);
+  assert.match(render(ui.ConversationsView, closed), /本次草稿.*发送文件.*gy-btn-link.*本会话允许聊天/);
   const scope = { peerId: a, sessionId: "7", request: { allow: true, deadline: 11_000 } };
   const asked = action(closed, "REQUEST_RELAY_CHAT", scope);
   assert.equal(ui.canSendChat(asked, asked.peers[a]), false);
@@ -1968,4 +1969,149 @@ test("T-027 portal: silent HTTP PIN rotation is read only while visible, one req
   live.session.close();
   assert.equal(timers.size, 0);
   assert.equal(live.calls.includes("web_portal"), false, "a refresh never rotates the HTTPS PIN");
+});
+
+test("T-028 settings are off by default, mask credentials and show actionable status without raw errors", () => {
+  const state = action(fresh(), "SERVICE_CONNECTED");
+  const section = (s) => render(ui.CoordServerSection, s);
+  assert.match(section(state), /校内协调服管理员获取地址和分区名.*校内协调服地址/);
+  assert.match(section(state), /默认关闭.*已关闭.*IP:端口.*type="password".*autoComplete="off".*访问口令仅本次运行有效，重启后需重新填写.*aria-checked="false".*开启并连接/i);
+  const config = { addr: "192.168.1.5:35201", partition: "lab-a", enabled: true };
+  const status = (s, phase, error = null) => event(s, "coord_server_status_changed", { ...config, state: phase, error });
+  const waiting = status(state, "connecting");
+  assert.match(section(waiting), /正在连接/);
+  const connected = status(waiting, "connected");
+  assert.match(section(connected), /已连接.*192.168.1.5:35201.*lab-a.*aria-checked="true".*关闭协调服/);
+  assert.equal(connected.preferences.coord_server_addr, config.addr);
+  assert.equal("auth_token" in connected.preferences, false);
+  const rejected = section(status(connected, "error", "permission_denied"));
+  assert.match(rejected, /未获准加入分区.*重试连接.*关闭协调服/);
+  assert.doesNotMatch(rejected, /permission_denied|gy-btn-primary|auth_token/);
+  assert.match(section(status(connected, "error", "unavailable")), /暂时连不上协调服/);
+  assert.doesNotMatch(section(action(connected, "SERVICE_DISCONNECTED")), /已连接/);
+});
+
+test("T-028 directory candidates can pair, school relay uses the per-session chat guard", () => {
+  const nearby = action(discovered(fresh(), a, "directory"), "SET_CONVERSATIONS_TAB", { tab: "nearby" });
+  assert.match(render(ui.ConversationsView, nearby), /同分区目录.*<button type="button" class="gy-btn gy-btn-sm">配对/);
+  const paired = event(nearby, "pairing_completed", { peer_id: a });
+  const selected = action(paired, "SELECT_CHAT_PEER", { peerId: a });
+  const connected = event(selected, "peer_connection_changed", { peer_id: a, connected: true, path_tier: "Tier3ServerRelay" });
+  const closed = policy(connected, "forbid");
+  assert.equal(ui.canSendChat(closed, closed.peers[a]), false);
+  assert.match(render(ui.ConversationsView, closed), /校内中继.*经中继聊天默认关闭/);
+  const asked = action(closed, "REQUEST_RELAY_CHAT", { peerId: a, sessionId: "7", request: { allow: true, deadline: 11_000 } });
+  const allowed = policy(policy(asked, "awaiting_peer"), "allowed");
+  assert.equal(ui.canSendChat(allowed, allowed.peers[a]), true);
+  assert.match(render(ui.ConversationsView, allowed), /gy-timeline-title.*经中继.*校内中继.*gy-composer-row.*经中继.*关闭聊天/);
+  const disconnected = event(allowed, "peer_connection_changed", { peer_id: a, connected: false, path_tier: null });
+  assert.equal(disconnected.peers[a].relayChat, undefined);
+  assert.match(render(ui.ConversationsView, disconnected), /校内中继已断开/);
+});
+
+test("T-028/B14: pairing reads the verified name without polling or delaying relay events", async (t) => {
+  let reads = 0;
+  let finishRead;
+  const mock = shell(t, (cmd, args, emit) => {
+    if (cmd === "host_env") {
+      emit(starting);
+      return ui.PREVIEW_HOST_ENV;
+    }
+    if (cmd === "portal_snapshot") return ui.DISCONNECTED_PORTAL_SNAPSHOT;
+    if (args.command.type === "get_preferences") {
+      emit({ type: "preferences_snapshot", values: { ...ui.DEFAULT_PREFERENCES, presence_auto_refresh: false } });
+    }
+    if (args.command.type === "list_known_peers" && ++reads === 2) {
+      return new Promise((resolve) => { finishRead = resolve; });
+    }
+  });
+  await turn();
+  assert.equal(reads, 1);
+  assert.equal(ui.mayRefreshPresence(mock.state()), false);
+  mock.emit({ type: "peer_discovered", peer_id: a, device_name: "临时目录名", address, tcp_port: 31234, source: "directory" });
+  assert.equal(ui.getPeerDisplayName(mock.state(), a), "临时目录名");
+  mock.emit({ type: "pairing_completed", peer_id: a });
+  mock.emit({ type: "peer_connection_changed", peer_id: a, connected: true, path_tier: "Tier3ServerRelay" });
+  assert.equal(reads, 2);
+  assert.equal(mock.state().peers[a].trustState, "Trusted");
+  assert.equal(mock.state().peers[a].tier, 3);
+  assert.notEqual(ui.getPeerDisplayName(mock.state(), a), "临时目录名");
+  mock.emit({ type: "known_peers_snapshot", truncated: false, peers: [{
+    peer_id: a, display_name: "核实名称", visual_state: "Trusted", presence: "unknown", last_addrs: [],
+  }] });
+  finishRead();
+  await turn();
+  assert.equal(ui.getPeerDisplayName(mock.state(), a), "核实名称");
+  assert.deepEqual(ui.deliveryTarget(mock.state().peers[a]).addresses, []);
+  assert.equal(mock.state().peers[a].tier, 3);
+  assert.equal(mock.calls.includes("refresh_presence"), false);
+  assert.equal(reads, 2);
+});
+
+test("T-028 switching directory scope drops only its unpaired candidates", () => {
+  const status = (s, partition) => event(s, "coord_server_status_changed", {
+    addr: "127.0.0.1:35201", partition, enabled: true, state: "connected", error: null,
+  });
+  const base = discovered(status(fresh(), "old"), a, "directory");
+  const fromLan = discovered(discovered(base, b), b, "directory");
+  const selected = action(fromLan, "SELECT_CHAT_PEER", { peerId: a });
+  const next = status(selected, "new");
+  assert.equal(next.selectedPeerForChat, null);
+  assert.equal(next.peers[a], undefined);
+  assert.equal(next.peers[b].discoverySource, "broadcast");
+  assert.deepEqual(next.peerOrder, [b]);
+  const paired = event(base, "pairing_completed", { peer_id: a });
+  const disabled = event(paired, "coord_server_status_changed", {
+    addr: "", partition: "", enabled: false, state: "disabled", error: null,
+  });
+  assert.equal(disabled.peers[a].trustState, "Trusted");
+  assert.equal(disabled.peers[a].discoverySource, null);
+});
+
+test("T-028 lease: a directory hint cannot replace a known name, direct route or port", () => {
+  const observed = (s) => event(s, "peer_discovered", {
+    source: "directory", peer_id: a, address: "192.168.1.6", tcp_port: 39654, device_name: "未核验目录名",
+  });
+  const trustedPeer = { peer_id: a, display_name: "原设备", visual_state: "Trusted", presence: "unknown",
+    last_addrs: [address], last_tcp_port: 31234 };
+  const known = (s) => event(s, "known_peers_snapshot", { truncated: false, peers: [trustedPeer] });
+  const target = { peer_id: a, addresses: [address], tcp_port: 31234 };
+  for (const seen of [known(observed(fresh())), observed(known(fresh()))]) {
+    assert.equal(ui.getPeerDisplayName(seen, a), "原设备");
+    assert.deepEqual(ui.peerToDtoTarget(seen.peers[a]), target);
+    const connected = event(seen, "peer_connection_changed", { peer_id: a, connected: true, path_tier: "Tier3ServerRelay" });
+    const expired = action(connected, "TICK_CLOCK", { nowMs: 8_000 });
+    assert.equal(expired.peers[a].directoryCandidate, undefined);
+    assert.equal(expired.peers[a].tier, 3);
+    assert.deepEqual(ui.deliveryTarget(expired.peers[a]), target);
+    const disconnected = event(expired, "peer_connection_changed", { peer_id: a, connected: false, path_tier: null });
+    assert.deepEqual(ui.deliveryTarget(disconnected.peers[a]), target);
+    assert.equal(ui.getPeerDisplayName(disconnected, a), "原设备");
+  }
+  const paired = event(observed(fresh()), "pairing_completed", { peer_id: a });
+  assert.deepEqual(ui.deliveryTarget(paired.peers[a]).addresses, []);
+  assert.equal(ui.pairingTarget(paired.peers[a], 1_000), null);
+  assert.notEqual(ui.getPeerDisplayName(paired, a), "未核验目录名");
+});
+
+test("T-028 lease: only explicit pairing can use a live hint, renewal extends it, LAN peers survive", () => {
+  const seen = discovered(fresh(), a, "directory");
+  const target = { peer_id: a, addresses: [address], tcp_port: 31234 };
+  assert.deepEqual(ui.pairingTarget(seen.peers[a], 7_999), target);
+  assert.equal(ui.pairingTarget(seen.peers[a], 8_000), null);
+  assert.deepEqual(ui.peerToDtoTarget(seen.peers[a]).addresses, []);
+  const renewed = discovered(action(seen, "TICK_CLOCK", { nowMs: 4_000 }), a, "directory");
+  const mixed = action(discovered(renewed, b), "SET_CONVERSATIONS_TAB", { tab: "nearby" });
+  assert.match(render(ui.ConversationsView, mixed), /附近设备.*同分区目录.*局域网发现/);
+  const first = action(mixed, "TICK_CLOCK", { nowMs: 8_000 });
+  assert.deepEqual(ui.pairingTarget(first.peers[a], 8_000), target);
+  const second = action(first, "TICK_CLOCK", { nowMs: 11_000 });
+  assert.equal(second.peers[a], undefined);
+  assert.deepEqual(second.peerOrder, [b]);
+  const laterLan = event(seen, "peer_discovered", {
+    source: "broadcast", peer_id: a, address: "10.1.2.3", tcp_port: 39555, device_name: "独立发现",
+  });
+  const after = action(laterLan, "TICK_CLOCK", { nowMs: 8_000 });
+  assert.deepEqual(ui.peerToDtoTarget(after.peers[a]), { peer_id: a, addresses: ["10.1.2.3"], tcp_port: 39555 });
+  assert.equal(ui.getPeerDisplayName(after, a), "独立发现");
 });

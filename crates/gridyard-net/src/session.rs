@@ -429,6 +429,7 @@ pub(crate) struct Link {
     peer_pubkey: [u8; 32],
     peer_id: PeerId,
     path_tier: LinkTier,
+    direct_endpoint: Option<std::net::SocketAddr>,
     exporter: [u8; 32],
 }
 
@@ -972,6 +973,8 @@ impl Link {
         stream: T,
         role: Role,
         peer_cell: Arc<PeerCell>,
+        scope: Option<CancellationToken>,
+        direct_endpoint: Option<std::net::SocketAddr>,
     ) -> Result<(), NetError> {
         let peer_pubkey = stream.peer_pubkey();
         let peer_id = peer_id_from_pubkey(&peer_pubkey);
@@ -983,7 +986,10 @@ impl Link {
             Role::Responder => 1,
         };
         let link_id = ctx.next_link_id();
-        let cancel = ctx.cancel.child_token();
+        let cancel = scope.unwrap_or_else(|| ctx.cancel.child_token());
+        if cancel.is_cancelled() {
+            return Err(NetError::io("coord_stopped"));
+        }
         let (cmd_tx, cmd_rx) = mpsc::channel(CONTROL_QUEUE);
         let (inbound_tx, inbound_rx) = mpsc::channel(INBOUND_QUEUE);
         let tap = TapContext {
@@ -1070,6 +1076,7 @@ impl Link {
             peer_pubkey,
             peer_id,
             path_tier,
+            direct_endpoint,
             exporter,
         };
         let tracker = Arc::clone(&ctx.tracker);
@@ -1256,6 +1263,9 @@ impl Link {
             path_tier: self.path_tier,
             conn_gen: self.conn_gen.unwrap_or(self.proposed_gen),
             trust: self.trust,
+            direct_endpoint: self
+                .direct_endpoint
+                .filter(|_| self.path_tier == LinkTier::Tier0Direct),
             sas_exporter: SasExporter::from_bytes(self.exporter),
         }
     }

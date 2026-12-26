@@ -204,6 +204,10 @@ export function connectDesktopService(
         if (read().unreadablePreference === event.key) void refreshPreferences();
         if (event.key === "receive_dir") void queryFiles().catch(() => {});
         break;
+      case "pairing_completed":
+        // Read the verified name from Core even when presence polling is off.
+        void sendCommand({ type: "list_known_peers" }).catch(() => {});
+        break;
       case "transfer_finished":
       case "web_portal_upload_completed":
         void sendCommand(recent).catch(() => {});

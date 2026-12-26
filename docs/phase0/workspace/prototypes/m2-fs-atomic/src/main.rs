@@ -7,7 +7,8 @@ mod harness;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let result = digest::known_answers().and_then(|()| harness::entry(std::env::args().skip(1).collect()));
+    let result =
+        digest::known_answers().and_then(|()| harness::entry(std::env::args().skip(1).collect()));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

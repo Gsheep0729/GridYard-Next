@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `app_preferences` 封闭键集（`03` §3.4，`B2-D18`）。
 //!
-//! 写入仅接受 13 个键与各自的严格类型（serde 模型）；库中 `value_json` 只存该键的 JSON 值本身。
+//! 写入仅接受 17 个键与各自的严格类型（serde 模型）；库中 `value_json` 只存该键的 JSON 值本身。
 //! 未知键由其他版本或人工写入时**保留不删、不导出**：本模块的类型根本无法寻址它们。
 //! HTTP 兼容档开启状态不落库（`04` §1.5），因此键集中没有它。
 
@@ -88,7 +88,7 @@ string_enum! {
     }
 }
 
-/// `app_preferences` 的 14 个封闭键。
+/// `app_preferences` 的 17 个封闭键。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PreferenceKey {
@@ -120,9 +120,15 @@ pub enum PreferenceKey {
     ListenPort,
     /// 在线存在性自动刷新：布尔，默认开启（`DEC-024` B14）；不导出。
     PresenceAutoRefresh,
+    /// 校内协调服开关，默认关闭。
+    CoordServerEnabled,
+    /// 目标 IP 字面量与端口。
+    CoordServerAddr,
+    /// 校内目录隔离分区。
+    CoordPartition,
 }
 
-const KEY_NAMES: [&str; 14] = [
+const KEY_NAMES: [&str; 17] = [
     "receive_dir",
     "resume_quota_bytes",
     "resume_ttl_hours",
@@ -137,11 +143,14 @@ const KEY_NAMES: [&str; 14] = [
     "web_portal_port",
     "listen_port",
     "presence_auto_refresh",
+    "coord_server_enabled",
+    "coord_server_addr",
+    "coord_partition",
 ];
 
 impl PreferenceKey {
-    /// 全部 14 个键（`03` §3.4 表序）。
-    pub const ALL: [Self; 14] = [
+    /// 全部 17 个键（`03` §3.4 表序）。
+    pub const ALL: [Self; 17] = [
         Self::ReceiveDir,
         Self::ResumeQuotaBytes,
         Self::ResumeTtlHours,
@@ -156,6 +165,9 @@ impl PreferenceKey {
         Self::WebPortalPort,
         Self::ListenPort,
         Self::PresenceAutoRefresh,
+        Self::CoordServerEnabled,
+        Self::CoordServerAddr,
+        Self::CoordPartition,
     ];
 
     /// 键名（即数据库主键与 JSON 键）。
@@ -206,6 +218,9 @@ impl PreferenceKey {
             )),
             Self::WebPortalEnabled => Some(PreferenceValue::WebPortalEnabled(false)),
             Self::WebPortalPort => Some(PreferenceValue::WebPortalPort(DEFAULT_WEB_PORTAL_PORT)),
+            Self::CoordServerEnabled => Some(PreferenceValue::CoordServerEnabled(false)),
+            Self::CoordServerAddr => Some(PreferenceValue::CoordServerAddr(String::new())),
+            Self::CoordPartition => Some(PreferenceValue::CoordPartition(String::new())),
             Self::PresenceAutoRefresh => Some(PreferenceValue::PresenceAutoRefresh(true)),
         }
     }
@@ -242,6 +257,12 @@ pub enum PreferenceValue {
     ListenPort(u16),
     /// 在线存在性自动刷新（布尔）。
     PresenceAutoRefresh(bool),
+    /// 协调服开关。
+    CoordServerEnabled(bool),
+    /// 目标地址或空串。
+    CoordServerAddr(String),
+    /// 分区名或空串。
+    CoordPartition(String),
 }
 
 impl PreferenceValue {
@@ -262,6 +283,9 @@ impl PreferenceValue {
             Self::WebPortalEnabled(_) => PreferenceKey::WebPortalEnabled,
             Self::WebPortalPort(_) => PreferenceKey::WebPortalPort,
             Self::ListenPort(_) => PreferenceKey::ListenPort,
+            Self::CoordServerEnabled(_) => PreferenceKey::CoordServerEnabled,
+            Self::CoordServerAddr(_) => PreferenceKey::CoordServerAddr,
+            Self::CoordPartition(_) => PreferenceKey::CoordPartition,
             Self::PresenceAutoRefresh(_) => PreferenceKey::PresenceAutoRefresh,
         }
     }
@@ -270,10 +294,14 @@ impl PreferenceValue {
     #[must_use]
     pub fn to_json(&self) -> Value {
         match self {
-            Self::ReceiveDir(path) | Self::DeviceName(path) => Value::String(path.clone()),
+            Self::CoordServerAddr(path)
+            | Self::CoordPartition(path)
+            | Self::ReceiveDir(path)
+            | Self::DeviceName(path) => Value::String(path.clone()),
             Self::ResumeQuotaBytes(bytes) => Value::String(bytes.to_string()),
             Self::ResumeTtlHours(hours) => Value::from(*hours),
-            Self::CompatPublishMode(flag)
+            Self::CoordServerEnabled(flag)
+            | Self::CompatPublishMode(flag)
             | Self::WebPortalEnabled(flag)
             | Self::PresenceAutoRefresh(flag) => Value::Bool(*flag),
             Self::MaterialMode(mode) => Value::String(mode.as_str().to_owned()),
@@ -329,6 +357,13 @@ impl PreferenceValue {
             (PreferenceKey::ListenPort, _) => {
                 Self::ListenPort(u16::deserialize(json).map_err(StorageError::from)?)
             }
+            (PreferenceKey::CoordServerEnabled, _) => {
+                Self::CoordServerEnabled(bool::deserialize(json)?)
+            }
+            (PreferenceKey::CoordServerAddr, _) => {
+                Self::CoordServerAddr(String::deserialize(json)?)
+            }
+            (PreferenceKey::CoordPartition, _) => Self::CoordPartition(String::deserialize(json)?),
             (PreferenceKey::PresenceAutoRefresh, _) => {
                 Self::PresenceAutoRefresh(bool::deserialize(json).map_err(StorageError::from)?)
             }
@@ -369,6 +404,17 @@ impl PreferenceValue {
             Self::WebPortalPort(port) if *port < MIN_WEB_PORTAL_PORT => {
                 return Err(invalid_argument("web_portal_port"));
             }
+            Self::CoordServerAddr(addr) if !addr.is_empty() && !valid_coord_addr(addr) => {
+                return Err(invalid_argument("coord_server_addr"));
+            }
+            Self::CoordPartition(partition)
+                if partition.len() > 64
+                    || !partition
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) =>
+            {
+                return Err(invalid_argument("coord_partition"));
+            }
             Self::ListenPort(port) if *port < MIN_LISTEN_PORT => {
                 return Err(invalid_argument("listen_port"));
             }
@@ -378,13 +424,65 @@ impl PreferenceValue {
     }
 }
 
+fn valid_coord_addr(addr: &str) -> bool {
+    use std::net::{IpAddr, SocketAddr};
+    let Ok(socket) = addr.parse::<SocketAddr>() else {
+        return false;
+    };
+    if socket.port() == 0
+        || addr.contains('%')
+        || addr
+            .rsplit_once(':')
+            .is_some_and(|(_, port)| port.starts_with('0'))
+    {
+        return false;
+    }
+    match socket.ip().to_canonical() {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_loopback() || ip.is_unicast_link_local(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn coordination_preferences_never_export_and_fail_closed() {
+        use PreferenceKey::*;
+        for key in [CoordServerEnabled, CoordServerAddr, CoordPartition] {
+            assert!(!key.is_exported());
+        }
+        assert_eq!(PreferenceKey::parse("auth_token"), None);
+        for addr in [
+            "example.invalid:9999",
+            "192.0.2.1:99",
+            "[2001:db8::1]:80",
+            "127.0.0.1:0",
+            "127.0.0.1:0001",
+            "[::ffff:192.0.2.1]:80",
+            "0.0.0.0:5",
+            "[::1%1]:123",
+        ] {
+            assert!(
+                PreferenceValue::CoordServerAddr(addr.to_owned())
+                    .validate()
+                    .is_err()
+            );
+        }
+        for part in ["x".repeat(65), "中文".into(), "a/b".into()] {
+            assert!(PreferenceValue::CoordPartition(part).validate().is_err());
+        }
+    }
+
     fn sample(key: PreferenceKey) -> PreferenceValue {
         match key {
-            PreferenceKey::ReceiveDir => PreferenceValue::ReceiveDir("/home/me/接收".to_owned()),
+            PreferenceKey::ReceiveDir => PreferenceValue::ReceiveDir(
+                std::env::temp_dir()
+                    .join("接收")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
             PreferenceKey::ResumeQuotaBytes => PreferenceValue::ResumeQuotaBytes(u64::MAX),
             PreferenceKey::ResumeTtlHours => PreferenceValue::ResumeTtlHours(24),
             PreferenceKey::CompatPublishMode => PreferenceValue::CompatPublishMode(false),
@@ -402,12 +500,17 @@ mod tests {
             PreferenceKey::WebPortalPort => PreferenceValue::WebPortalPort(8443),
             PreferenceKey::ListenPort => PreferenceValue::ListenPort(35200),
             PreferenceKey::PresenceAutoRefresh => PreferenceValue::PresenceAutoRefresh(true),
+            PreferenceKey::CoordServerEnabled => PreferenceValue::CoordServerEnabled(true),
+            PreferenceKey::CoordServerAddr => {
+                PreferenceValue::CoordServerAddr("[::1]:9000".to_owned())
+            }
+            PreferenceKey::CoordPartition => PreferenceValue::CoordPartition("test-lab".to_owned()),
         }
     }
 
     #[test]
-    fn closed_set_has_14_keys_with_exact_names() {
-        assert_eq!(PreferenceKey::ALL.len(), 14);
+    fn closed_set_has_17_keys_with_exact_names() {
+        assert_eq!(PreferenceKey::ALL.len(), 17);
         let names: Vec<&str> = PreferenceKey::ALL.iter().map(|key| key.as_str()).collect();
         assert_eq!(
             names,
@@ -426,6 +529,9 @@ mod tests {
                 "web_portal_port",
                 "listen_port",
                 "presence_auto_refresh",
+                "coord_server_enabled",
+                "coord_server_addr",
+                "coord_partition",
             ]
         );
         for key in PreferenceKey::ALL {

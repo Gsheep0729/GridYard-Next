@@ -207,6 +207,8 @@ pub(crate) fn ensure_web_portal_dir(app_data_dir: &Path) -> Result<PathBuf, Port
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             let mut builder = fs::DirBuilder::new();
+            // Never recreate the validated parent if it disappears before create().
+            builder.recursive(false);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::DirBuilderExt;
@@ -574,6 +576,9 @@ mod tests {
             .expect("first identity");
         assert!(!first.reused);
         let key_path = dir.path().join(WEB_PORTAL_DIR).join(TLS_KEY_FILE);
+        // On non-Unix platforms the helper reports no POSIX bits, not an ACL.
+        #[cfg(not(unix))]
+        assert_eq!(crate::testutil::mode_of(&key_path), 0);
         #[cfg(unix)]
         {
             assert_eq!(crate::testutil::mode_of(&key_path), KEY_FILE_MODE);

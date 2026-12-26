@@ -54,7 +54,7 @@ pub const DEFAULT_COORD_RATE_BURST: u32 = 16;
 pub const DEFAULT_COORD_RATE_PER_SEC: u32 = 8;
 
 /// `gridyard-server` 运行配置。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServerConfig {
     /// 原始 TCP 协调与盲中继监听地址（默认仅回环随机端口；生产通过配置设为内网地址或 `0.0.0.0:443`）。
@@ -103,6 +103,15 @@ pub struct ServerConfig {
     pub require_directory_pop: bool,
     /// 目录 PoP 时间戳允许的绝对偏差（毫秒）。
     pub directory_pop_max_skew_ms: u64,
+}
+
+impl std::fmt::Debug for ServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServerConfig")
+            .field("bind_addr", &self.bind_addr)
+            .field("require_directory_pop", &self.require_directory_pop)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for ServerConfig {

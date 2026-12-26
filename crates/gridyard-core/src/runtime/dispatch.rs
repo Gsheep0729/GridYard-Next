@@ -633,7 +633,19 @@ impl CoreRuntime {
             CoreCommand::MarkConversationRead { peer_id } => {
                 self.handle_mark_conversation_read(peer_id)
             }
-            CoreCommand::GetPreferences => self.handle_get_preferences().await,
+            CoreCommand::GetPreferences => {
+                self.handle_get_preferences().await?;
+                self.publish_event(self.coord.event()).await
+            }
+            CoreCommand::ConfigureCoordServer {
+                enabled,
+                addr,
+                partition,
+                auth_token,
+            } => {
+                self.configure_coord(enabled, addr, partition, auth_token)
+                    .await
+            }
             CoreCommand::SetPreference { key, value } => {
                 self.handle_set_preference(key, value).await
             }
@@ -772,7 +784,6 @@ impl CoreRuntime {
                 "too many pending chats",
             ));
         }
-        self.record_target_hint(&target);
         let target = parse_target(target)?;
         let peer_id = target.peer_id;
         let info = self.connect_command_target(target).await?;
@@ -1092,30 +1103,25 @@ impl CoreRuntime {
             // 未认证发现线索：仅作脱敏状态快照呈现给前端，绝不触发信任写入、自动建连或业务帧
             // 投递。`candidate_addrs` 由 disco 以「观察到的报文源地址」作为首项，故取其 IP 作为
             // 呈现的来源地址（不含端口）。
+            NetEvent::CoordStatus { generation, error } => {
+                if generation == self.coord.generation {
+                    self.coord.update(error);
+                    self.publish_event(self.coord.event()).await?;
+                }
+                Ok(None)
+            }
+            NetEvent::DirectoryPeer { generation, info } => {
+                if generation == self.coord.generation {
+                    self.handle_discovered_peer(info).await?;
+                }
+                Ok(None)
+            }
             NetEvent::PeerDiscovered { info } => {
                 self.handle_discovered_peer(info).await?;
                 Ok(None)
             }
             event => Ok(Some(event)),
         }
-    }
-
-    pub(super) fn record_target_hint(&mut self, target: &DtoTarget) {
-        let Some(peer_id) = Hex64::from_hex(&target.peer_id) else {
-            return;
-        };
-        let addrs = filter_allowed_last_addrs(target.addresses.iter().map(String::as_str));
-        if addrs.is_empty() || target.tcp_port == 0 {
-            return;
-        }
-        if self.known_target_hints.len() >= 512
-            && !self.known_target_hints.contains_key(&peer_id)
-            && let Some(evict) = self.known_target_hints.keys().next().copied()
-        {
-            self.known_target_hints.remove(&evict);
-        }
-        self.known_target_hints
-            .insert(peer_id, (addrs, target.tcp_port));
     }
 
     pub(super) async fn handle_discovered_peer(
@@ -1127,24 +1133,28 @@ impl CoreRuntime {
             .first()
             .map(|candidate| candidate.ip().to_string())
             .unwrap_or_default();
-        let last_addrs = filter_allowed_last_addrs(
-            info.candidate_addrs
-                .iter()
-                .map(|candidate| candidate.ip().to_string())
-                .collect::<Vec<_>>()
-                .iter()
-                .map(String::as_str),
-        );
-        self.sync_paired_peer_cache(
-            info.peer_id,
-            Some(info.device_name.clone()),
-            info.observed_at_ms,
-            None,
-            (!last_addrs.is_empty()).then_some(last_addrs),
-            (info.tcp_port > 0).then_some(info.tcp_port),
-            true,
-        )
-        .await;
+        // The directory is not authenticated. Never let directory-only hints
+        // replace a paired peer's address/port or trigger future presence probes.
+        if info.source != gridyard_net::api::DiscoverySource::Directory {
+            let last_addrs = filter_allowed_last_addrs(
+                info.candidate_addrs
+                    .iter()
+                    .map(|candidate| candidate.ip().to_string())
+                    .collect::<Vec<_>>()
+                    .iter()
+                    .map(String::as_str),
+            );
+            self.sync_paired_peer_cache(
+                info.peer_id,
+                Some(info.device_name.clone()),
+                info.observed_at_ms,
+                None,
+                (!last_addrs.is_empty()).then_some(last_addrs),
+                (info.tcp_port > 0).then_some(info.tcp_port),
+                true,
+            )
+            .await;
+        }
         self.publish_event(CoreEvent::PeerDiscovered {
             peer_id: info.peer_id.to_hex_string(),
             device_name: info.device_name,
@@ -1161,13 +1171,19 @@ impl CoreRuntime {
         require_trusted_only: bool,
     ) {
         let live = self.pairing.connection(&peer_id);
-        let hint = self.known_target_hints.get(&peer_id);
+        // A failed candidate, a reused link, and a directory-mediated relay
+        // prove nothing about any address in the submitted command. Persist
+        // only a socket actually authenticated for this live direct generation.
+        let direct = live
+            .filter(|info| info.path_tier == LinkTier::Tier0Direct)
+            .and_then(|info| info.direct_endpoint)
+            .filter(|addr| addr.port() != 0 && crate::dto::is_lan_or_loopback(addr.ip()));
         let display_name = live.map(|info| info.device_name.clone());
         let last_tier = live
             .map(|info| info.path_tier)
             .or_else(|| self.last_reported_tiers.get(&peer_id).copied());
-        let last_addrs = hint.map(|(addrs, _)| addrs.clone());
-        let last_tcp_port = hint.map(|(_, port)| *port);
+        let last_addrs = direct.map(|addr| vec![addr.ip().to_string()]);
+        let last_tcp_port = direct.map(|addr| addr.port());
         self.sync_paired_peer_cache(
             peer_id,
             display_name,

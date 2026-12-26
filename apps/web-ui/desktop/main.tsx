@@ -45,7 +45,7 @@ import {
   isTrustNotice,
   pairingFilePreview,
   parseMsString,
-  peerToDtoTarget,
+  pairingTarget,
   reduceDesktopState,
 } from "./state.js";
 import type { DesktopViewId, PeerEntry, ReceivedFilesFilter } from "./state.js";
@@ -82,6 +82,7 @@ const PREFERENCE_LABELS: Record<PreferenceKey, string> = {
   motion: "动效偏好", unknown_retention_path_policy: "未知路径保留策略", notification_privacy: "后台通知内容",
   device_name: "设备名", web_portal_enabled: "手机传文件开关", web_portal_port: "手机传文件端口",
   listen_port: "稳定监听端口", presence_auto_refresh: "自动刷新在线状态",
+  coord_server_enabled: "校内协调服开关", coord_server_addr: "校内协调服地址", coord_partition: "分区名",
 };
 
 function DesktopApp(): JSX.Element {
@@ -159,6 +160,9 @@ function DesktopApp(): JSX.Element {
         if (owner !== session.current) return false;
         if (inquiryId !== undefined) dispatch({ type: "INQUIRY_PUBLISHED", id: inquiryId, atMs: Date.now() });
         if (cmd.type === "repair_trust_store") reconnect();
+        if (cmd.type === "configure_coord_server" && stateRef.current.unreadablePreference?.startsWith("coord_")) {
+          void owner?.refreshPreferences();
+        }
         if (cmd.type === "web_portal") {
           await owner?.refreshPortal();
           if (typeof cmd.action === "object" && "change_port" in cmd.action) {
@@ -183,6 +187,7 @@ function DesktopApp(): JSX.Element {
           owner?.close();
           dispatch({ type: "SERVICE_DISCONNECTED" });
         }
+        if (cmd.type === "configure_coord_server") return false; // Never expose raw errors or credentials.
         if (cmd.type === "set_relay_chat_policy") return false; // Inline, scoped to the live connection.
         if (cmd.type === "broadcast_files" && cmd.batch_id && onUnconfirmed && !isDefiniteBatchRejection(err)) {
           // A lost acknowledgement (including Core's "broadcast start not
@@ -219,14 +224,15 @@ function DesktopApp(): JSX.Element {
       }
       if (peer.trustState === "Trusted") {
         const target = deliveryTarget(peer);
-        const ok = target.tcp_port > 0 && (target.addresses.length > 0 || peer.tier === 2 || peer.tier === 3) && await runCommand(
+        const ok = target.tcp_port > 0 && (target.addresses.length > 0 || peer.tier === 2 || peer.tier === 3 || cur.coordServer?.state === "connected") && await runCommand(
           { type: "send_files", target, sources: [...paths] },
           `已向 ${getPeerDisplayName(cur, peer.peerId)} 发起发送`,
         );
         dispatch({ type: "FILE_SEND_RESULT", peerId: peer.peerId, paths, ok });
         return;
       }
-      if (cur.pendingUnpairedSend || peer.trustState === "Pending" || !peer.addresses.length || !peer.tcpPort) {
+      const target = pairingTarget(peer, Date.now());
+      if (cur.pendingUnpairedSend || peer.trustState === "Pending" || !target) {
         dispatch({ type: "PUSH_TOAST", id: "pair-busy", tone: "warning", message: "未添加文件，请完成配对或重新查找设备后重试。" });
         return;
       }
@@ -234,7 +240,7 @@ function DesktopApp(): JSX.Element {
       dispatch({ type: "SET_PENDING_UNPAIRED_SEND", pending: {
         id, peerId: peer.peerId, paths: [...paths], expiresAtMs: Date.now() + 120_000,
       } });
-      if (!await runCommand({ type: "start_pairing", target: peerToDtoTarget(peer) })) {
+      if (!await runCommand({ type: "start_pairing", target })) {
         dispatch({ type: "CLEAR_STAGED_PAIRING", id });
       }
     },
@@ -415,7 +421,7 @@ function DesktopApp(): JSX.Element {
         dispatch({ type: "CHAT_SEND_FAILED", peerId, correlationId, statusNote, timedOut });
       };
       const target = deliveryTarget(live);
-      if ((!target.addresses.length && !live.relayChat) || target.tcp_port <= 0) {
+      if ((!target.addresses.length && !live.relayChat && cur.coordServer?.state !== "connected") || target.tcp_port <= 0) {
         fail("未发送，请重新查找设备", false);
         return;
       }

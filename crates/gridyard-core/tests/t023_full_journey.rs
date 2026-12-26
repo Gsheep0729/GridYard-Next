@@ -890,7 +890,7 @@ async fn b11_b4_b18_b16_full_journey_preserves_disk_and_delivery_state() {
     })
     .await;
     if let CoreEvent::PreferencesSnapshot { values } = ev {
-        assert_eq!(values.len(), 14, "expected 14 preference keys");
+        assert_eq!(values.len(), 17, "expected 17 preference keys");
         assert_eq!(values.get("presence_auto_refresh"), Some(&json!(true)));
         assert_eq!(values.get("web_portal_enabled"), Some(&json!(false)));
         assert!(!values.contains_key("http_compat_enabled"));

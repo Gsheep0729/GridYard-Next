@@ -301,7 +301,7 @@ export const peerAliasInputSchema = z
   .refine((s) => !hasControlChar(s) && utf8ByteLength(s.trim()) <= MAX_PEER_ALIAS_BYTES, {
     message: "peer alias must be <= 64 UTF-8 bytes without control characters",
   });
-export const discoverySourceSchema = z.enum(["broadcast", "inquiry", "presence"]);
+export const discoverySourceSchema = z.enum(["broadcast", "inquiry", "presence", "directory"]);
 export const inquiryFailReasonSchema = z.enum([
   "no_reply",
   "invalid_address",
@@ -492,6 +492,26 @@ export const hostCommandErrorSchema = z.strictObject({
     .refine((s) => utf8ByteLength(s) <= 256, "host error detail must be <= 256 UTF-8 bytes"),
 });
 
+// Coordination is one configuration. Never admit its keys via set_preference.
+export const coordAddressSchema = ipPortLiteralSchema.refine((value) => {
+  const host = value.startsWith("[")
+    ? value.slice(1, value.indexOf("]:"))
+    : value.slice(0, value.lastIndexOf(":"));
+  return isLanOrLoopbackIp(host);
+});
+export const coordPartitionSchema = z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/);
+export const coordTokenSchema = z.string().min(1).refine((value) => utf8ByteLength(value) <= 256);
+
+const coordFields = {
+  enabled: z.boolean(),
+  addr: coordAddressSchema.or(z.literal("")),
+  partition: coordPartitionSchema.or(z.literal("")),
+};
+
+function validCoordFields(config: { enabled: boolean; addr: string; partition: string }): boolean {
+  return !config.enabled || (config.addr !== "" && config.partition !== "");
+}
+
 export const PREFERENCE_KEYS = [
   "receive_dir",
   "resume_quota_bytes",
@@ -507,6 +527,9 @@ export const PREFERENCE_KEYS = [
   "web_portal_port",
   "listen_port",
   "presence_auto_refresh",
+  "coord_server_enabled",
+  "coord_server_addr",
+  "coord_partition",
 ] as const;
 
 export const preferenceKeySchema = z.enum(PREFERENCE_KEYS);
@@ -529,6 +552,9 @@ const preferenceValueSchemas = {
   web_portal_port: portalPortSchema,
   listen_port: portalPortSchema,
   presence_auto_refresh: z.boolean(),
+  coord_server_enabled: coordFields.enabled,
+  coord_server_addr: coordFields.addr,
+  coord_partition: coordFields.partition,
 } as const;
 
 export function isValidPreferenceEntry(key: string, value: unknown): boolean {
@@ -611,9 +637,22 @@ export const preferencesSnapshotValuesSchema = z.strictObject({
   web_portal_port: preferenceValueSchemas.web_portal_port,
   listen_port: preferenceValueSchemas.listen_port.nullable(),
   presence_auto_refresh: preferenceValueSchemas.presence_auto_refresh,
-});
+  // Older snapshots omit the whole group.
+  coord_server_enabled: coordFields.enabled.optional(),
+  coord_server_addr: coordFields.addr.optional(),
+  coord_partition: coordFields.partition.optional(),
+}).refine(({ coord_server_enabled: enabled, coord_server_addr: addr, coord_partition: partition }) =>
+  enabled === undefined
+    ? addr === undefined && partition === undefined
+    : addr !== undefined && partition !== undefined && validCoordFields({ enabled, addr, partition }),
+);
 
 export const coreCommandSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("configure_coord_server"),
+    ...coordFields,
+    auth_token: coordTokenSchema.optional(),
+  }).refine(validCoordFields),
   z.strictObject({ type: z.literal("start_pairing"), target: dtoTargetSchema }),
   z.strictObject({ type: z.literal("confirm_pairing"), peer_id: hex64Schema }),
   z.strictObject({ type: z.literal("report_pairing_mismatch"), peer_id: hex64Schema }),
@@ -724,7 +763,7 @@ export const coreCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("set_preference"),
     key: preferenceKeySchema,
     value: z.unknown(),
-  }).refine((cmd) => isValidPreferenceEntry(cmd.key, cmd.value), {
+  }).refine((cmd) => !cmd.key.startsWith("coord_") && isValidPreferenceEntry(cmd.key, cmd.value), {
     message: "preference value does not match strict schema for key",
   }),
   z.strictObject({
@@ -801,6 +840,14 @@ export const r3DiagnosticReportSchema = z.strictObject({
 
 export const coreEventSchema = z.discriminatedUnion("type", [
   z.strictObject({
+    type: z.literal("coord_server_status_changed"),
+    ...coordFields,
+    state: z.enum(["disabled", "connecting", "connected", "error"]),
+    error: z.enum(["permission_denied", "unavailable"]).nullable(),
+  }).refine((ev) => validCoordFields(ev)
+    && ev.enabled === (ev.state !== "disabled")
+    && (ev.state === "error") === (ev.error !== null)),
+  z.strictObject({
     type: z.literal("started"),
     device_id: hex64Schema,
     listen_port: z.number().int().min(0).max(65535),
@@ -815,7 +862,7 @@ export const coreEventSchema = z.discriminatedUnion("type", [
     tcp_port: portSchema,
     address: ipLiteralSchema,
     source: discoverySourceSchema.optional(),
-  }),
+  }).refine((ev) => ev.source !== "directory" || isLanOrLoopbackIp(ev.address)),
   z.strictObject({
     type: z.literal("trust_changed"),
     peer_id: hex64Schema,
@@ -1043,7 +1090,7 @@ export const coreEventSchema = z.discriminatedUnion("type", [
     type: z.literal("preference_updated"),
     key: preferenceKeySchema,
     value: z.unknown(),
-  }),
+  }).refine((ev) => !ev.key.startsWith("coord_")),
   z.strictObject({
     type: z.literal("received_files_page"),
     items: z.array(dtoReceivedFileSchema),

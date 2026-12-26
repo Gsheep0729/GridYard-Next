@@ -1405,6 +1405,7 @@ mod tests {
             trust: TrustGate::NotPaired {
                 detail: NotPairedDetail::Untrusted,
             },
+            direct_endpoint: None,
             sas_exporter: SasExporter::from_bytes([0x33; 32]),
         };
         let (net_tx, net_rx) = mpsc::channel(16);

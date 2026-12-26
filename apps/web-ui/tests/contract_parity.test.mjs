@@ -50,6 +50,66 @@ const errorCodesFx = JSON.parse(
   readFileSync(resolve(repoRoot, "crates/gridyard-proto/tests/fixtures/error_codes.v1.json"), "utf8"),
 );
 
+describe("T-028 v1.5 directory and coordination parity", () => {
+  const vectors = JSON.parse(
+    readFileSync(resolve(repoRoot, "crates/gridyard-core/tests/fixtures/core_dtos.v1_5_t028.json"), "utf8"),
+  );
+  const cmd = schemas.coreCommandSchema;
+  const ev = schemas.coreEventSchema;
+  const enabled = { type: "configure_coord_server", enabled: true, partition: "lab-1", addr: "127.0.0.1:35201" };
+
+  it("round-trips the incremental fixtures and rejects each negative vector", () => {
+    assert.equal(vectors.schema, "gridyard.core_dto.v1_5_t028");
+    assert.equal(vectors.u64Encoding, "decimal-string");
+    assert.ok(vectors.commands.length >= 3 && vectors.events.length >= 6 && vectors.invalid.length >= 9);
+    for (const { name, json } of vectors.commands) assert.deepEqual(cmd.parse(json), json, name);
+    for (const { name, json } of vectors.events) assert.deepEqual(ev.parse(json), json, name);
+    for (const { name, json, kind } of vectors.invalid) {
+      assert.equal((kind === "command" ? cmd : ev).safeParse(json).success, false, name);
+    }
+  });
+
+  it("checks private socket literals, partition characters, UTF-8 byte limits and closed status fields", () => {
+    for (const addr of ["192.168.1.5:80", "[::1]:65535", "[fd00::1]:1", "[fe80::5]:99", "[::ffff:10.0.0.1]:66"]) {
+      assert.ok(cmd.safeParse({ ...enabled, addr, auth_token: "测试".repeat(42) }).success);
+    }
+    for (const addr of ["host.invalid:443", "192.0.2.1:80", "100.64.1.1:1", "127.0.0.1:65536", "[fe80::5%1]:99",
+      "[::ffff:192.0.2.1]:660", "::1:400", "[2001:db8::1]:80", "0.0.0.0:44", "127.0.0.1:0", "127.1:1"]) {
+      for (const on of [true, false]) assert.equal(cmd.safeParse({ ...enabled, addr, enabled: on }).success, false, addr);
+    }
+    for (const auth_token of ["", "测".repeat(86), null, 123]) {
+      assert.equal(cmd.safeParse({ ...enabled, auth_token }).success, false);
+    }
+    for (const partition of ["bad:name", "bad/name", "bad name", "中文", "a".repeat(65)]) {
+      assert.equal(cmd.safeParse({ ...enabled, partition }).success, false);
+    }
+    const candidate = vectors.events.find(({ json }) => json.source === "directory").json;
+    for (const address of ["192.0.2.1", "example.invalid", "::ffff:192.0.2.1", "0.0.0.0"]) {
+      assert.equal(ev.safeParse({ ...candidate, address }).success, false);
+    }
+    const connected = { ...enabled, type: "coord_server_status_changed", state: "connected", error: null };
+    for (const patch of [{ auth_token: "" }, { enabled: false }, { error: "unavailable" },
+      { state: "error", error: "raw debug message" }, { state: "error", error: null }]) {
+      assert.equal(ev.safeParse({ ...connected, ...patch }).success, false);
+    }
+  });
+
+  it("accepts legacy snapshots or all three settings, never an addressable token or a partial edit", () => {
+    const wave2 = JSON.parse(readFileSync(resolve(repoRoot, "crates/gridyard-core/tests/fixtures/core_dtos.v1_3_wave2.json"), "utf8"));
+    const old = wave2.events.find(({ json }) => json.type === "preferences_snapshot").json;
+    const three = { coord_server_enabled: true, coord_server_addr: enabled.addr, coord_partition: enabled.partition };
+    const current = { ...old, values: { ...old.values, ...three } };
+    assert.equal(schemas.PREFERENCE_KEYS.length, 17);
+    assert.deepEqual(ev.parse(old), old);
+    assert.deepEqual(ev.parse(current), current);
+    for (const [key, value] of Object.entries({ ...three, auth_token: "" })) {
+      assert.equal(cmd.safeParse({ type: "set_preference", key, value }).success, false);
+      assert.equal(ev.safeParse({ type: "preference_updated", key, value }).success, false);
+      assert.equal(ev.safeParse({ ...old, values: { ...old.values, [key]: value } }).success, false);
+    }
+  });
+});
+
 describe("T-027 v1.4 cross-language parity and desktop-only item locators", () => {
   const vectors = JSON.parse(
     readFileSync(resolve(repoRoot, "crates/gridyard-core/tests/fixtures/core_dtos.v1_4_t027.json"), "utf8"),
@@ -63,7 +123,7 @@ describe("T-027 v1.4 cross-language parity and desktop-only item locators", () =
     const rust = readFileSync(resolve(repoRoot, "crates/gridyard-core/src/dto.rs"), "utf8");
     const registries = [...rust.matchAll(/pub const TAGS:[^=]+=\s*&\[([^\]]*)\]/g)];
     assert.equal(registries.length, 2);
-    for (const [i, schema, size, examples] of [[0, command, 37, vectors.commands], [1, event, 46, vectors.events]]) {
+    for (const [i, schema, size, examples] of [[0, command, 38, vectors.commands], [1, event, 47, vectors.events]]) {
       const tags = schema.options.map((s) => s.shape.type.value).sort();
       assert.equal(tags.length, size);
       assert.deepEqual(tags, [...registries[i][1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]).sort());

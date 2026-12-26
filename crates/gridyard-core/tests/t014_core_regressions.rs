@@ -318,6 +318,7 @@ async fn degraded_history_unavailable_keeps_core_alive_and_isolates_bad_chat() {
             conn_gen: 1,
             path_tier: gridyard_proto::control::LinkTier::Tier0Direct,
             trust: gridyard_net::TrustGate::TrustedMatch,
+            direct_endpoint: None,
             sas_exporter: gridyard_net::api::SasExporter::from_bytes([0u8; 32]),
         },
     })

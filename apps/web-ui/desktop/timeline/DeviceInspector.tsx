@@ -11,7 +11,7 @@ import { peerAliasInputSchema } from "../../shared/schemas.js";
 import { getTrustStatePresentation } from "../../shared/trust_state_view.js";
 import { FingerprintDisclosure } from "../components.js";
 import { Icon } from "../icons.js";
-import { getPeerDisplayName, peerToDtoTarget } from "../state.js";
+import { getPeerDisplayName, pairingTarget, peerToDtoTarget } from "../state.js";
 import { humanizeDiagnosticFact, humanizeDiagnosticUnknown } from "./timeline_model.js";
 import type { DesktopState, PeerEntry } from "../state.js";
 import type { ViewActions } from "../views/types.js";
@@ -106,6 +106,12 @@ export function DeviceInspector({
             <span className="gy-label">在线状态</span>
             <span>{presenceLabel(peer)}</span>
           </div>
+          {peer.discoverySource === "directory" && (
+            <div className="gy-kv-row">
+              <span className="gy-label">发现方式</span>
+              <span>同分区目录</span>
+            </div>
+          )}
           <div className="gy-kv-row">
             <span className="gy-label">当前路径</span>
             <span>{tierLabel}</span>
@@ -262,13 +268,11 @@ export function DeviceInspector({
             <button
               type="button"
               className="gy-btn gy-btn-sm"
-              disabled={state.trustStoreState === "corrupt_or_unreadable" || peer.addresses.length === 0 || peer.tcpPort <= 0}
-              onClick={() =>
-                void actions.runCommand(
-                  { type: "start_pairing", target: peerToDtoTarget(peer) },
-                  "已发起配对请求",
-                )
-              }
+              disabled={state.trustStoreState === "corrupt_or_unreadable" || !pairingTarget(peer, state.nowMs)}
+              onClick={() => {
+                const target = pairingTarget(peer, Date.now());
+                if (target) void actions.runCommand({ type: "start_pairing", target }, "已发起配对请求");
+              }}
             >
               {peer.trustState === "Revoked" ? "重新配对" : "发起配对"}
             </button>
