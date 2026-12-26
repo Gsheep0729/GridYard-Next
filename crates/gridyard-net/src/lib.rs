@@ -48,6 +48,7 @@ pub mod config;
 pub mod error;
 pub mod tls;
 
+mod coord_client;
 mod counters;
 mod disco;
 mod framing;

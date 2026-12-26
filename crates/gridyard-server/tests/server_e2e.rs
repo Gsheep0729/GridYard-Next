@@ -1021,7 +1021,8 @@ fn directory_pop_accepts_valid_signature_and_rejects_forged_and_stale() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn directory_pop_config_rejects_missing_forged_and_stale_coord_requests() {
+async fn directory_pop_config_rejects_missing_forged_and_stale_coord_requests()
+-> Result<(), Box<dyn std::error::Error>> {
     let document =
         ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
     let key = ring::signature::Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap();
@@ -1188,6 +1189,33 @@ async fn directory_pop_config_rejects_missing_forged_and_stale_coord_requests() 
         .unwrap_err();
     assert_eq!(replayed_relay, ErrorCode::PermissionDenied);
 
+    let poll = coord_from_json(serde_json::json!({
+        "op":"poll_invites","partition":partition,"peer_id":peer2,
+        "pop":make_directory_pop(&key2,"poll_invites",partition,peer2,&[],now)
+    }));
+    let mut unsigned = poll.clone();
+    unsigned.payload.remove("pop");
+    assert_eq!(
+        send_coord_tcp(addr, &unsigned).await,
+        Err(ErrorCode::PermissionDenied)
+    );
+    let pending = send_coord_tcp(addr, &poll)
+        .await
+        .map_err(|code| format!("signed poll failed: {code:?}"))?;
+    assert_eq!(pending.op, "pending_invites");
+    assert_eq!(
+        pending.payload["invites"][0]["invite"],
+        issued.payload["receiver"]
+    );
+    assert_eq!(
+        pending.payload["invites"][0]["peer_id"],
+        peer_id.to_hex_string()
+    );
+    assert_eq!(
+        send_coord_tcp(addr, &poll).await,
+        Err(ErrorCode::PermissionDenied)
+    );
+
     let unreg_pop = make_directory_pop(&key, "unregister", partition, peer_id, &[], now);
     let unreg_req = serde_json::json!({
         "op": "unregister",
@@ -1204,5 +1232,104 @@ async fn directory_pop_config_rejects_missing_forged_and_stale_coord_requests() 
         .unwrap_err();
     assert_eq!(replayed_unreg, ErrorCode::PermissionDenied);
 
-    server.shutdown().await.unwrap();
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn pending_invites_are_bounded_isolated_and_consumed_once()
+-> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::json;
+    let server = RelayServer::start(ServerConfig {
+        ticket_ttl_ms: 1000,
+        coord_rate_burst: 64,
+        partition_tokens: BTreeMap::from([("lab".to_owned(), "local-test".to_owned())]),
+        ..ServerConfig::default()
+    })
+    .await?;
+    let addr = server.local_addr();
+    let request = |op: &str, partition: &str, id: u8| {
+        coord_from_json(json!({
+            "op":op,"partition":partition,"peer_id":peer(id),"auth_token":"local-test"
+        }))
+    };
+    let register = |part: &str, id: u8| {
+        let mut req = request("register", part, id);
+        req.payload.insert("device_name".into(), json!("pc"));
+        req.payload.insert("addrs".into(), json!([]));
+        req
+    };
+    for req in [register("lab", 1), register("lab", 2), register("alt", 2)] {
+        assert!(send_coord_tcp(addr, &req).await.is_ok());
+    }
+    let mut issue = request("issue_relay", "lab", 1);
+    issue
+        .payload
+        .insert("target_peer_id".into(), json!(peer(2)));
+    let poll = request("poll_invites", "lab", 2);
+    let mut invalid = poll.clone();
+    invalid.payload.remove("auth_token");
+    let mut expected = Vec::new();
+    for _ in 0..9 {
+        let pair = send_coord_tcp(addr, &issue)
+            .await
+            .map_err(|code| format!("coord request failed: {code:?}"))?;
+        expected.push(json!({"peer_id":peer(1),"invite":pair.payload["receiver"]}));
+    }
+    assert_eq!(
+        send_coord_tcp(addr, &invalid).await,
+        Err(ErrorCode::PermissionDenied)
+    );
+    let invites = |reply: Coord| reply.payload["invites"].clone();
+    assert_eq!(
+        invites(
+            send_coord_tcp(addr, &request("poll_invites", "alt", 2))
+                .await
+                .map_err(|code| format!("alternate poll failed: {code:?}"))?
+        ),
+        json!([])
+    );
+    assert_eq!(
+        invites(
+            send_coord_tcp(addr, &poll)
+                .await
+                .map_err(|code| format!("coord request failed: {code:?}"))?
+        ),
+        json!(expected[1..])
+    );
+    assert_eq!(
+        invites(
+            send_coord_tcp(addr, &poll)
+                .await
+                .map_err(|code| format!("coord request failed: {code:?}"))?
+        ),
+        json!([])
+    );
+    for req in [
+        issue.clone(),
+        request("unregister", "lab", 2),
+        register("lab", 2),
+    ] {
+        assert!(send_coord_tcp(addr, &req).await.is_ok());
+    }
+    assert_eq!(
+        invites(
+            send_coord_tcp(addr, &poll)
+                .await
+                .map_err(|code| format!("coord request failed: {code:?}"))?
+        ),
+        json!([])
+    );
+    assert!(send_coord_tcp(addr, &issue).await.is_ok());
+    tokio::time::sleep(Duration::from_millis(1050)).await;
+    assert_eq!(
+        invites(
+            send_coord_tcp(addr, &poll)
+                .await
+                .map_err(|code| format!("coord request failed: {code:?}"))?
+        ),
+        json!([])
+    );
+    server.shutdown().await?;
+    Ok(())
 }

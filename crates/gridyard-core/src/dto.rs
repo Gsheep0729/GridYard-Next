@@ -357,10 +357,47 @@ fn read_connection_generation<'de, D: serde::Deserializer<'de>>(de: D) -> Result
         .ok_or_else(|| serde::de::Error::custom("invalid connection generation"))
 }
 
+/// 协调服的即时状态，不代表任何目录设备已通过信任校验。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoordState {
+    /// 未启用。
+    #[default]
+    Disabled,
+    /// 正在尝试连接。
+    Connecting,
+    /// 已完成目录注册与轮询。
+    Connected,
+    /// 连接出错，等待重试。
+    Error,
+}
+
+fn read_coord_token<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(de)
+        .map(Some)
+        .map_err(|_| serde::de::Error::custom("invalid coordination credential"))
+}
+
 /// 前端提交的用户意图。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CoreCommand {
+    /// 一次提交整组校内协调服配置，省略口令表示清空。
+    ConfigureCoordServer {
+        /// 是否启用。
+        enabled: bool,
+        /// 内网 IP 与端口。
+        addr: String,
+        /// 隔离分区。
+        partition: String,
+        /// 仅内存中有效的可选访问口令。
+        #[serde(
+            default,
+            deserialize_with = "read_coord_token",
+            skip_serializing_if = "Option::is_none"
+        )]
+        auth_token: Option<String>,
+    },
     /// 发起 `SAS` 配对（会先建连以取得 `TLS Exporter`）。
     StartPairing {
         /// 对端。
@@ -533,7 +570,7 @@ pub enum CoreCommand {
         /// 对端 64-hex ID。
         peer_id: String,
     },
-    /// B11：读取全部 14 个封闭偏好键快照。
+    /// B11：读取全部 17 个封闭偏好键快照。
     GetPreferences,
     /// B11：严格校验并写入单一偏好键（非法键/值显式拒为 `ProtocolViolation`）。
     SetPreference {
@@ -631,6 +668,15 @@ pub struct BackupSummaryDto {
     pub chat_count: u64,
 }
 
+// Never format raw command bodies (credentials, invitations or private file paths).
+impl std::fmt::Debug for CoreCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoreCommand")
+            .field("type", &self.tag())
+            .finish_non_exhaustive()
+    }
+}
+
 impl CoreCommand {
     /// 构造带本机批次 ID 的群发请求。
     pub fn broadcast_batch(
@@ -685,12 +731,14 @@ impl CoreCommand {
         "clear_missing_received_records",
         "shutdown",
         "set_relay_chat_policy",
+        "configure_coord_server",
     ];
 
     /// 该命令的 `type` 标签（穷尽匹配：新增变体而忘记登记 `TAGS` 时编译失败）。
     #[must_use]
     pub const fn tag(&self) -> &'static str {
         match self {
+            Self::ConfigureCoordServer { .. } => "configure_coord_server",
             Self::StartPairing { .. } => "start_pairing",
             Self::ConfirmPairing { .. } => "confirm_pairing",
             Self::ReportPairingMismatch { .. } => "report_pairing_mismatch",
@@ -736,6 +784,19 @@ impl CoreCommand {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CoreEvent {
+    /// 不包含任何口令的校内协调服状态。
+    CoordServerStatusChanged {
+        /// 是否启用。
+        enabled: bool,
+        /// 已配置的 IP 与端口。
+        addr: String,
+        /// 隔离分区。
+        partition: String,
+        /// 当前状态。
+        state: CoordState,
+        /// 仅允许本机生成的固定错误原因。
+        error: Option<String>,
+    },
     /// 组合根启动完成。
     Started {
         /// 本机对端标识。
@@ -759,7 +820,7 @@ pub enum CoreEvent {
         tcp_port: u16,
         /// 观察到的来源地址。
         address: String,
-        /// 可选发现来源：`broadcast` | `inquiry` | `presence`（向后兼容旧夹具可缺省）。
+        /// 可选发现来源：`broadcast` | `inquiry` | `presence` | `directory`（向后兼容旧夹具可缺省）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<String>,
     },
@@ -1107,9 +1168,9 @@ pub enum CoreEvent {
         /// 是否被截断。
         truncated: bool,
     },
-    /// B11：14 键封闭偏好快照。
+    /// B11：17 键封闭偏好快照。
     PreferencesSnapshot {
-        /// 固定包含全部 14 个封闭键。
+        /// 固定包含全部 17 个封闭键。
         values: BTreeMap<String, JsonValue>,
     },
     /// B11：单个偏好已生效并落库。
@@ -1230,6 +1291,7 @@ impl CoreEvent {
         "relay_invite_issued",
         "relay_chat_policy_changed",
         "broadcast_start_report",
+        "coord_server_status_changed",
         "error",
     ];
 
@@ -1237,6 +1299,7 @@ impl CoreEvent {
     #[must_use]
     pub const fn tag(&self) -> &'static str {
         match self {
+            Self::CoordServerStatusChanged { .. } => "coord_server_status_changed",
             Self::Started { .. } => "started",
             Self::PeerDiscovered { .. } => "peer_discovered",
             Self::PeerConnectionChanged { .. } => "peer_connection_changed",
@@ -1408,7 +1471,37 @@ impl CoreCommand {
                 }
                 Ok(())
             }
+            Self::ConfigureCoordServer {
+                enabled,
+                addr,
+                partition,
+                auth_token,
+            } => {
+                if (*enabled && (addr.is_empty() || partition.is_empty()))
+                    || PreferenceValue::CoordServerAddr(addr.clone())
+                        .validate()
+                        .is_err()
+                    || PreferenceValue::CoordPartition(partition.clone())
+                        .validate()
+                        .is_err()
+                    || auth_token
+                        .as_ref()
+                        .is_some_and(|s| s.is_empty() || s.len() > 256)
+                {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "invalid coordination settings",
+                    ));
+                }
+                Ok(())
+            }
             Self::SetPreference { key, value } => {
+                if key.starts_with("coord_") {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolViolation,
+                        "use configure_coord_server",
+                    ));
+                }
                 let parsed_key = PreferenceKey::parse(key).ok_or_else(|| {
                     CoreError::new(ErrorCode::ProtocolViolation, "preference key")
                 })?;
@@ -1801,6 +1894,7 @@ mod tests {
             "remove_received_records",
             "clear_missing_received_records",
             "set_relay_chat_policy",
+            "configure_coord_server",
         ];
         const V1_2_EVENT_INCREMENTAL: &[&str] = &[
             "transfer_started",
@@ -1820,6 +1914,7 @@ mod tests {
             "relay_invite_issued",
             "relay_chat_policy_changed",
             "broadcast_start_report",
+            "coord_server_status_changed",
         ];
         for tag in CoreCommand::TAGS {
             if V1_2_INCREMENTAL.contains(tag) {
@@ -1844,8 +1939,8 @@ mod tests {
             );
         }
         let listed = |tags: &'static [&'static str]| -> usize { tags.len() };
-        assert_eq!(listed(CoreCommand::TAGS), 37);
-        assert_eq!(listed(CoreEvent::TAGS), 46);
+        assert_eq!(listed(CoreCommand::TAGS), 38);
+        assert_eq!(listed(CoreEvent::TAGS), 47);
     }
 
     #[test]

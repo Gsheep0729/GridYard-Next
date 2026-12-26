@@ -404,6 +404,12 @@ pub struct RpkStream<S> {
     remote_port: Option<u16>,
 }
 
+impl RpkStream<tokio::net::TcpStream> {
+    pub(crate) fn peer_addr(&self) -> Option<std::net::SocketAddr> {
+        self.inner.get_ref().0.peer_addr().ok()
+    }
+}
+
 impl<S> std::fmt::Debug for RpkStream<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RpkStream")

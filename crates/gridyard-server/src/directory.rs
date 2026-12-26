@@ -132,8 +132,17 @@ pub struct PeerEntry {
     pub expires_at_ms: u64,
 }
 
+/// 仅交付给目标节点的接收端邀请。发起人 ID 仍须接收端以 RPK 验证。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingInvite {
+    /// 发起节点。
+    pub peer_id: Hex64,
+    /// 接收角色票据与中继地址。
+    pub invite: RelayInvite,
+}
+
 /// `Coord` 请求载荷（反序列化自 `gridyard_proto::control::Coord`）。
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CoordRequest {
     /// 注册或续租节点记录。
@@ -184,6 +193,19 @@ pub enum CoordRequest {
         #[serde(default)]
         session_id: Option<SessionId>,
     },
+    /// 原子领取本节点当前分区的邀请。
+    PollInvites {
+        /// 隔离分区。
+        partition: String,
+        /// 可选准入口令。
+        #[serde(default)]
+        auth_token: Option<String>,
+        /// 领取节点。
+        peer_id: Hex64,
+        /// 可选节点签名。
+        #[serde(default)]
+        pop: Option<DirectoryPop>,
+    },
     /// 主动注销本节点。
     Unregister {
         /// 所属隔离分区名。
@@ -197,6 +219,12 @@ pub enum CoordRequest {
         #[serde(default)]
         pop: Option<DirectoryPop>,
     },
+}
+
+impl std::fmt::Debug for CoordRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoordRequest").finish_non_exhaustive()
+    }
 }
 
 impl CoordRequest {
@@ -240,6 +268,13 @@ pub enum CoordResponse {
         sender: RelayInvite,
         /// 接收端邀请。
         receiver: RelayInvite,
+    },
+    /// 本轮取走的全部未过期邀请。
+    PendingInvites {
+        /// 隔离分区。
+        partition: String,
+        /// 最早签发的邀请在前。
+        invites: Vec<PendingInvite>,
     },
     /// 注销成功。
     UnregisterOk {
@@ -326,6 +361,7 @@ pub struct PartitionDirectory {
     directory_pop_max_skew_ms: u64,
     partition_tokens: BTreeMap<String, String>,
     partitions: BTreeMap<String, BTreeMap<Hex64, PeerEntry>>,
+    inboxes: BTreeMap<(String, Hex64), Vec<PendingInvite>>,
     peer_rates: HashMap<(String, Hex64), RateBucket>,
     partition_rates: HashMap<String, RateBucket>,
     /// 已受理 PoP 的有界防重放表：`SHA-256(message || signature) -> expires_at_ms`。
@@ -357,6 +393,7 @@ impl PartitionDirectory {
             directory_pop_max_skew_ms,
             partition_tokens,
             partitions: BTreeMap::new(),
+            inboxes: BTreeMap::new(),
             peer_rates: HashMap::new(),
             partition_rates: HashMap::new(),
             seen_pops: HashMap::new(),
@@ -626,10 +663,42 @@ impl PartitionDirectory {
         Ok(())
     }
 
+    /// 仅由目录 Actor 在 verify_pair_in_partition 成功且签出票据后调用。
+    pub(crate) fn enqueue(&mut self, partition: &str, target: Hex64, pending: PendingInvite) {
+        let inbox = self
+            .inboxes
+            .entry((partition.to_owned(), target))
+            .or_default();
+        // 保持 IssueRelay 的兼容响应。满时由新邀请替换最早的一条。
+        if inbox.len() == 8 {
+            inbox.remove(0);
+        }
+        inbox.push(pending);
+    }
+
+    pub(crate) fn take_invites(
+        &mut self,
+        partition: &str,
+        peer: Hex64,
+        now_ms: u64,
+    ) -> Vec<PendingInvite> {
+        self.sweep(now_ms);
+        self.inboxes
+            .remove(&(partition.to_owned(), peer))
+            .unwrap_or_default()
+    }
+
     /// 主动注销指定分区内的节点。
     pub fn unregister_peer(&mut self, partition: &str, peer_id: Hex64) {
         if let Some(table) = self.partitions.get_mut(partition) {
             table.remove(&peer_id);
+            self.inboxes.retain(|(name, target), entries| {
+                if name != partition {
+                    return true;
+                }
+                entries.retain(|item| item.peer_id != peer_id);
+                *target != peer_id && !entries.is_empty()
+            });
             if table.is_empty() {
                 self.partitions.remove(partition);
             }
@@ -641,6 +710,15 @@ impl PartitionDirectory {
         self.partitions.retain(|_, table| {
             table.retain(|_, entry| entry.expires_at_ms > now_ms);
             !table.is_empty()
+        });
+        self.inboxes.retain(|(name, target), entries| {
+            let Some(peers) = self.partitions.get(name) else {
+                return false;
+            };
+            entries.retain(|item| {
+                item.invite.ticket.expires_at_ms > now_ms && peers.contains_key(&item.peer_id)
+            });
+            peers.contains_key(target) && !entries.is_empty()
         });
         let rate_idle_ms = self.ttl_ms.max(60_000);
         self.peer_rates

@@ -31,8 +31,8 @@ use gridyard_storage::{
 };
 use serde_json::{Value, json};
 
-/// `03` §3.4 表序的 14 个封闭键名。
-const FROZEN_KEYS: [&str; 14] = [
+/// `03` §3.4 表序的 17 个封闭键名。
+const FROZEN_KEYS: [&str; 17] = [
     "receive_dir",
     "resume_quota_bytes",
     "resume_ttl_hours",
@@ -47,6 +47,9 @@ const FROZEN_KEYS: [&str; 14] = [
     "web_portal_port",
     "listen_port",
     "presence_auto_refresh",
+    "coord_server_enabled",
+    "coord_server_addr",
+    "coord_partition",
 ];
 
 /// 其中可导出的 6 个键。
@@ -60,7 +63,12 @@ const EXPORTED_KEYS: [&str; 6] = [
 ];
 
 /// 被放进应用数据目录各处、绝不允许出现在备份里的字符串。
-const SECRET_STRINGS: [&str; 20] = [
+const SECRET_STRINGS: [&str; 25] = [
+    "coord_server_enabled",
+    "coord_server_addr",
+    "coord_partition",
+    "auth_token",
+    "test-lab",
     "PIN-123456",
     "secret-vault",
     "token-device-9911",
@@ -86,9 +94,12 @@ const SECRET_STRINGS: [&str; 20] = [
 /// 每个键的样例值（`resume_quota_bytes` 取 `u64::MAX` 以验证十进制字符串口径）。
 fn sample(key: PreferenceKey) -> PreferenceValue {
     match key {
-        PreferenceKey::ReceiveDir => {
-            PreferenceValue::ReceiveDir("/home/u/secret-vault/接收".to_owned())
-        }
+        PreferenceKey::ReceiveDir => PreferenceValue::ReceiveDir(
+            std::env::temp_dir()
+                .join("secret-vault/接收")
+                .to_string_lossy()
+                .into_owned(),
+        ),
         PreferenceKey::ResumeQuotaBytes => PreferenceValue::ResumeQuotaBytes(u64::MAX),
         PreferenceKey::ResumeTtlHours => PreferenceValue::ResumeTtlHours(8760),
         PreferenceKey::CompatPublishMode => PreferenceValue::CompatPublishMode(true),
@@ -106,6 +117,9 @@ fn sample(key: PreferenceKey) -> PreferenceValue {
         PreferenceKey::WebPortalPort => PreferenceValue::WebPortalPort(9443),
         PreferenceKey::ListenPort => PreferenceValue::ListenPort(35200),
         PreferenceKey::PresenceAutoRefresh => PreferenceValue::PresenceAutoRefresh(true),
+        PreferenceKey::CoordServerEnabled => PreferenceValue::CoordServerEnabled(true),
+        PreferenceKey::CoordServerAddr => PreferenceValue::CoordServerAddr("[::1]:9000".to_owned()),
+        PreferenceKey::CoordPartition => PreferenceValue::CoordPartition("test-lab".to_owned()),
     }
 }
 
@@ -148,9 +162,9 @@ fn collect_keys(value: &Value, out: &mut Vec<String>) {
 }
 
 #[tokio::test]
-async fn twelve_keys_form_a_closed_set_that_round_trips_and_persists() {
+async fn seventeen_keys_form_a_closed_set_that_round_trips_and_persists() {
     // 键名、顺序与可导出标记逐项等于冻结规格
-    assert_eq!(PreferenceKey::ALL.len(), 14);
+    assert_eq!(PreferenceKey::ALL.len(), 17);
     let names: Vec<&str> = PreferenceKey::ALL.iter().map(|key| key.as_str()).collect();
     assert_eq!(names, FROZEN_KEYS);
     for (index, key) in PreferenceKey::ALL.into_iter().enumerate() {
@@ -251,7 +265,7 @@ async fn twelve_keys_form_a_closed_set_that_round_trips_and_persists() {
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM app_preferences", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(count, 14);
+        assert_eq!(count, 17);
         // 模拟未来版本写入的未知键
         connection
             .execute(
