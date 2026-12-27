@@ -43,14 +43,18 @@ async fn trusted_key_mismatch_closes_connection_without_business_frames() {
         .unwrap()
         .unwrap();
     let connect_error = result.unwrap_err();
-    // 错配由「对端」在授权裁决时判定并主动断开（本用例 `mismatched_peer` 的 trust 门返回
-    // `TrustedMismatch`）。客户端既可能抢先归类为 `TrustMismatch`，也可能在完成自身校验前
-    // 先看到对端关闭流，从而得到 `PeerDisconnected("stream_closed")`——两者都是「拒绝并断连」
-    // 的 fail-closed 结果；真正必须保证的「零业务流量」由下方 tap 断言强制校验。
+    // 「错配」在本用例中由**对端授权门**判定（`mismatched_peer` 的 trust 门返回 `TrustedMismatch`），
+    // 对端据此直接拒绝并关闭；客户端因此只能观测到「连接未建立」的传输级失败，具体错误码随关闭
+    // 发生的时点/平台而异（已实测：`TrustMismatch` / `NoReachablePath` / `PeerDisconnected("stream_closed")` /
+    // `IoError("yamux_open_dropped")`）。真正的安全契约是「失败 + 对端关闭 + 零业务帧」，由下方断言强制；
+    // 这里接受所有 fail-closed 的传输类错误码，不钉死单一取值。
     assert!(
         matches!(
             connect_error.code,
-            ErrorCode::TrustMismatch | ErrorCode::NoReachablePath | ErrorCode::PeerDisconnected
+            ErrorCode::TrustMismatch
+                | ErrorCode::NoReachablePath
+                | ErrorCode::PeerDisconnected
+                | ErrorCode::IoError
         ),
         "mismatch must fail connection setup, got {connect_error:?}"
     );
