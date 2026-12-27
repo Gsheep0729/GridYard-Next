@@ -117,8 +117,12 @@ pub async fn connect_tls(
     let tcp = TcpStream::connect(address(port)).await?;
     // TCP 始终连数字回环地址；name 仅交给 rustls 做真实 SAN 校验，绝不触发 DNS 查询。
     let name = ServerName::try_from(name.to_owned())?;
+    // 握手预算放宽到 10 s：CI 的 2 核 runner 上大量 4-worker 测试并发，握手本身只需
+    // 毫秒级，2 s 的紧上界会在高负载下把调度抖动误判为 `Elapsed` 假失败。W9 上传用例
+    // `same_name_upload_avoids_collision_without_overwrite` 在 CI 上即因测试侧 tokio
+    // 超时到期而失败，这里统一放宽该组紧预算。
     Ok(tokio::time::timeout(
-        Duration::from_secs(2),
+        Duration::from_secs(10),
         tls_connector(cert_der)?.connect(name, tcp),
     )
     .await??)
@@ -137,7 +141,9 @@ pub async fn request(
     path: &str,
     body: &str,
 ) -> TestResult<HttpReply> {
-    tokio::time::timeout(Duration::from_secs(3), async {
+    // 外层预算覆盖「握手 + 写请求 + 读响应」，放宽到 15 s 以免在慢 runner 上因调度
+    // 抖动误触发 `Elapsed`（真正的超时语义由被测服务端的 3 s 等内部预算断言）。
+    tokio::time::timeout(Duration::from_secs(15), async {
         let mut tls = connect_tls(port, cert_der, "127.0.0.1").await?;
         let host = address(port);
         tls.write_all(
@@ -280,7 +286,8 @@ pub async fn raw_request(
         .split_whitespace()
         .next()
         .is_some_and(|method| method.eq_ignore_ascii_case("HEAD"));
-    tokio::time::timeout(Duration::from_secs(3), async {
+    // 同 [`request`]：放宽到 15 s，避免慢 runner 上把调度抖动误判为超时。
+    tokio::time::timeout(Duration::from_secs(15), async {
         let mut wire = connect(port, cert).await?;
         wire.write_all(&bytes).await?;
         read_http_reply(&mut wire, !head_only).await

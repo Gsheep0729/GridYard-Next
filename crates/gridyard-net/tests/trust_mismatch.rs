@@ -43,10 +43,14 @@ async fn trusted_key_mismatch_closes_connection_without_business_frames() {
         .unwrap()
         .unwrap();
     let connect_error = result.unwrap_err();
+    // 错配由「对端」在授权裁决时判定并主动断开（本用例 `mismatched_peer` 的 trust 门返回
+    // `TrustedMismatch`）。客户端既可能抢先归类为 `TrustMismatch`，也可能在完成自身校验前
+    // 先看到对端关闭流，从而得到 `PeerDisconnected("stream_closed")`——两者都是「拒绝并断连」
+    // 的 fail-closed 结果；真正必须保证的「零业务流量」由下方 tap 断言强制校验。
     assert!(
         matches!(
             connect_error.code,
-            ErrorCode::TrustMismatch | ErrorCode::NoReachablePath
+            ErrorCode::TrustMismatch | ErrorCode::NoReachablePath | ErrorCode::PeerDisconnected
         ),
         "mismatch must fail connection setup, got {connect_error:?}"
     );

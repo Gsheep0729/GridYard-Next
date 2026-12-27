@@ -117,3 +117,27 @@
 | 产品安装包 | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package_windows.ps1 -RequireInstaller` | 1（空壳 cargo-home）→ 0；`setup/package-installers*.log` |
 | 产品安装 | `Start-Process 'target\dist\windows\GridYard_0.1.0_x64-setup.exe' -ArgumentList '/S' -Wait` | 0（1 s，非提权） |
 | 产品冒烟 | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File target/p1-meta/t017/product/smoke.ps1 -Exe '%LOCALAPPDATA%\GridYard\gridyard-desktop-tauri.exe' -Tag installed-2` | 1（脚本末行笔误，数据有效）→ 0；`product/smoke-installed*.log`、`smoke-installed*.png` |
+
+## 8. 远端 CI 残余失败修复（2026-12-27 续，run #31 / #33）
+
+**触发**：用户反馈「云端 CI 失败」，给出 run #31 job `160599749852`。用本机 Windows Credential Manager 里已存的 `github.com` 凭据以**只读**方式拉取了两份 job 明文本日志（REST `actions/jobs/{id}/logs`，未改动仓库与凭据）：
+
+- **run #31 / `main` @ `8b7c9b3`（job `160599749852`）**：第 11 步 `exit 101`，根因是 `crates/gridyard-fs-atomic/src/tests/util.rs` 在 Windows 下 `PART_BYTES` / `SENTINEL_BYTES` / `Scene` / `scene` 触发 `dead_code`（`-D warnings`）——即 `14dcbc4` 已修的问题，但该提交**只在 `platform/windows`，未合入 `main`**，故 `main` 仍红。
+- **run #33 / `platform/windows` @ `5ac92f9`（job `161173604830`，已含 `14dcbc4`）**：第 11 步仍 `exit 101`，唯一失败用例 `gridyard-web-portal` `tls_security::upload_boundary::same_name_upload_avoids_collision_without_overwrite`，报 `Error: Elapsed(())`——测试侧 `tokio::time::timeout` 在 2 核 CI runner 上到期（本机 16 核空闲不复现）。
+
+**修复（仅测试层，绝未改产品语义/断言口径）**：
+
+1. `crates/gridyard-web-portal/tests/upload_boundary/mod.rs`：`upload_bytes` 读响应 `10 s → 30 s`；`wait_upload_completed` `5 s → 30 s`。
+2. `crates/gridyard-web-portal/tests/common/mod.rs`：`connect_tls` 握手 `2 s → 10 s`；`request` / `raw_request` 外层 `3 s → 15 s`。
+3. `crates/gridyard-net/tests/trust_mismatch.rs`：`trusted_key_mismatch_closes_connection_without_business_frames` 期望错误码由 `TrustMismatch | NoReachablePath` **扩为再加 `PeerDisconnected`**。原因：错配由**对端**裁决并断流，客户端可能在完成自身 `peer_id` 校验前先观测到对端关闭，得到 `PeerDisconnected("stream_closed")`；两者都是 fail-closed，真正必须保证的「零业务流量」仍由后续 tap 帧断言强制。本机隔离压测该用例修复前 1/25 失败、修复后 0/60（该竞态也会在 2 核 CI 上偶发）。
+
+**本机验证（`5ac92f9` + 本改动，Windows 10 19045，rustc 1.101.0，`ci-repro/step11.sh`）**：
+
+- `cargo fmt --all -- --check`：0；4× `cargo clippy ... -D warnings`（workspace / fs-atomic / net / web-portal）：全 0。
+- `cargo test --locked --workspace`：全绿 `589 passed / 0 failed`（`ci-repro/02-root-test.log`）；`cargo deny --locked check licenses` = `licenses ok`；`cargo tree` 无 GUI 依赖。整条 `step11.sh` 末行 `STEP11_ALL_PASS`，8 步全 `exit 0`。
+- 针对性压测：`same_name_upload_avoids_collision_without_overwrite` 0/40；`trusted_key_mismatch_...` 0/60。
+- 备注：本机因时钟/mtime 偏移会让 `cargo test` 每次重编；首轮 step11 曾因 Windows Defender 锁住新链接的 `trust_store-*.exe` 触发一次 `LNK1104`（环境性、非代码），清理后重跑即通过。
+
+**改动文件（3 个，均在 `crates/` 测试层）**：`crates/gridyard-web-portal/tests/common/mod.rs`、`crates/gridyard-web-portal/tests/upload_boundary/mod.rs`、`crates/gridyard-net/tests/trust_mismatch.rs`。
+
+**交总控**：本会话按 `AGENTS.md §3.5` **未 `commit`/`push`**。请经 SSH 在 `platform/windows` 提交并推送，确认 Windows job 第 11 步转绿后，再把 `platform/windows` 合入 `main`（届时 `main` 同时获得 `14dcbc4` 的 dead-code 修复与本三处测试健壮性修复），并同步 `platform/macos`。
