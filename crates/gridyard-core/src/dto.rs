@@ -1851,14 +1851,35 @@ mod tests {
         for (name, json) in samples {
             let command: CoreCommand = serde_json::from_value(json.clone())
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
-            command
-                .validate()
-                .unwrap_or_else(|error| panic!("{name}: {error}"));
             assert_eq!(
                 serde_json::to_value(&command).unwrap(),
                 json,
                 "{name}: serialized form differs from fixture"
             );
+            // 冻结夹具的路径样本是 POSIX 绝对路径；Windows 上无盘符前缀的 `/srv/...` 不是本平台绝对路径，
+            // 产品校验按设计拒绝（见 `is_safe_absolute_source`）。与 t027 集成测试同一做法：仅在该平台
+            // 把路径改写为本平台绝对路径再校验，夹具文件与生产校验均不改动。
+            #[cfg(windows)]
+            let command = match command {
+                CoreCommand::SendFiles { target, sources: _ } => CoreCommand::SendFiles {
+                    target,
+                    sources: vec![r"C:\share\report.pdf".to_owned()],
+                },
+                CoreCommand::BroadcastFiles {
+                    targets,
+                    sources: _,
+                } => CoreCommand::BroadcastFiles {
+                    targets,
+                    sources: vec![r"C:\share\Photos".to_owned()],
+                },
+                CoreCommand::SetReceiveDir { path: _ } => CoreCommand::SetReceiveDir {
+                    path: r"C:\incoming".to_owned(),
+                },
+                other => other,
+            };
+            command
+                .validate()
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
         }
     }
 

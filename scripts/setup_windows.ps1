@@ -158,6 +158,7 @@ try {
     Test-GyRequirement 'license-checker' ((Test-GyTool 'license-checker.cmd') -or (Test-GyTool 'license-checker-rseidelsohn.cmd'))
     if ($Missing.Count) {
         $ExitStatus = 2
+        $Step = 'prerequisites'
         throw "Missing prerequisites. See WINDOWS-START-HERE.md ($($Missing -join ', '))"
     }
     if ($CheckOnly) {

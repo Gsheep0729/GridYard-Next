@@ -18,7 +18,7 @@
 | Visual Studio 2022 Build Tools | 在 Visual Studio Installer 勾选「使用 C++ 的桌面开发」、MSVC x64 工具和 Windows SDK。检测用 `vswhere.exe` 或开发者终端里的 `cl.exe`。 |
 | Node.js、Python | 建议 Node 22 LTS 配 npm、Python 3.12（最低 3.10）。重开终端，用 `node -v`、`py -3 -I -V` 检查。没有 `py` 时可用 `python -I`。 |
 | WebView2 Evergreen Runtime | 用系统安装渠道补齐。安装包的 `webviewInstallMode=skip` 不会代装。 |
-| NSIS 和 WiX | 仅需便携包可用 `-SkipInstaller`。制作安装包先装 `cargo install tauri-cli --version "^2" --locked`，首次运行可能下载工具到 Tauri 缓存。构建机需允许获取对应依赖。 |
+| NSIS 和 WiX | 仅需便携包可用 `-SkipInstaller`。制作安装包先装 `cargo install tauri-cli --version "^2" --locked`（仓库默认离线，需先 `$env:CARGO_NET_OFFLINE='false'`），首次运行可能下载工具到 Tauri 缓存。构建机需允许获取对应依赖。 |
 
 脚本仅在构建进程中设 `CARGO_NET_OFFLINE=false`。首次开发构建需要依赖源，应用局域网通信不依赖公网。验证覆盖图标、SBOM、前端类型与门户字节一致性、Node 测试、根仓零 GUI、三组 feature、两个 Rust 工作区的格式、clippy、测试和许可，以及桌面 dialog、notification、opener 三插件。`-SkipPackage` 只验不打包，`-SkipTests` 会跳过测试，不作验收凭证。退出 0 表示所选步骤通过，2 表示缺环境，1 表示执行失败。
 
@@ -48,7 +48,7 @@ Start-Process -FilePath (Join-Path $run 'gridyard-desktop.exe')
 - 用中文和空格文件名从资源管理器拖入未配对会话，核对配对码后再发送。检查已读行、离线发送保稿、实时来信与导航未读数同步。「文件管理」可定位、转发或复制已保存文件的路径，移走测试文件后应显示失效。清记录不得删文件。
 - 群发给两台已配对设备，其中一台暂时不可达。确认逐台结果，恢复连接后仅重试未启动设备，第一台不应重复收到。用第三台设备开启临时中继，双端逐一开启聊天，核对等待态、标题和输入框徽章、关闭以及重连复位。手机传文件默认关闭。
 - **P0-B2** 按 [现场工具箱 §4](docs/phase0/field-kit/README.md) 单独构建原型，填 [W-WEB-01 至 W-PKG-01](docs/phase0/field-kit/b2-windows-manual.template.json)。要求非管理员实测 NSIS、便携包、冷启毫秒和空闲 RSS。交回 `target/phase0/field-reports/b2-windows-manual.json`。
-- **P0-M2 已完成源码修复，待 Windows 实机采集 `windows.json`**。T-028 的独立原型通过 `GetFileInformationByHandle` 读取硬链接数，可使用稳定版 Rust。在全新测试目录按 [Windows full](docs/phase0/workspace/prototypes/m2-fs-atomic/README.md) 运行，保留 100/100/200 次无覆盖验证原始 `windows.json`，交回 `target/phase0/m2-platform-reports/`。若无法完成，记录命令、`rustc -vV`、首个诊断与退出码，标记实机门禁 `Blocked`。不要跳过硬链接计数检查或代填报告。
+- **P0-M2 已完成源码修复，待 Windows 实机采集 `windows.json`**。T-028 的独立原型通过 `GetFileInformationByHandle` 读取硬链接数，可使用稳定版 Rust。在全新测试目录按 [Windows full](docs/phase0/workspace/prototypes/m2-fs-atomic/README.md) 运行，保留 100/100/200 次无覆盖验证原始 `windows.json`，交回 `target/phase0/m2-platform-reports/`。采集完成后删除配方新建的 `target\phase0\cargo-home`（原型零依赖，它只是空壳），否则 `setup_windows.ps1` 与 `package_windows.ps1` 的 SBOM 步骤会把它误认为预置离线缓存而失败。若无法完成，记录命令、`rustc -vV`、首个诊断与退出码，标记实机门禁 `Blocked`。不要跳过硬链接计数检查或代填报告。
 - **P0-A** 按 [现场工具箱 §3](docs/phase0/field-kit/README.md) 仅在获准设备间记录 NET-01 至 NET-06 的现场事实，合并六份报告交回 `target/phase0/field-reports/p0-a-survey.json`。无对应现场时标 Blocked。
 
 ### 在独立副本构建 P0-B2 原型

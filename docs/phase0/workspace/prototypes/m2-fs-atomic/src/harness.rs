@@ -436,6 +436,9 @@ fn coordinate(
             }
             Err(error) => return Err(error.to_string()),
         };
+        // Windows 与 BSD/macOS 上 accept 返回的套接字继承监听器的非阻塞模式（Linux 不会）：
+        // 必须显式设回阻塞，否则 read_exact 在数据到达前就返回 WouldBlock。
+        io(stream.set_nonblocking(false))?;
         io(stream.set_read_timeout(Some(WAIT)))?;
         let raw = read_record(&mut stream)?;
         save(
