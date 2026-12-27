@@ -22,6 +22,8 @@
 
 脚本仅在构建进程中设 `CARGO_NET_OFFLINE=false`。首次开发构建需要依赖源，应用局域网通信不依赖公网。验证覆盖图标、SBOM、前端类型与门户字节一致性、Node 测试、根仓零 GUI、三组 feature、两个 Rust 工作区的格式、clippy、测试和许可，以及桌面 dialog、notification、opener 三插件。`-SkipPackage` 只验不打包，`-SkipTests` 会跳过测试，不作验收凭证。退出 0 表示所选步骤通过，2 表示缺环境，1 表示执行失败。
 
+全新构建后 `cargo test` 偶发在启动刚链接出的测试程序时报 `could not execute process ... (never executed)` 与 `os error 32`（链接期则表现为 `LNK1104`）。这是 Defender 实时扫描暂时占用了新文件，不是代码问题，原样重跑即可。CI 用 `scripts/ci_cargo_test.sh` 只对该签名做有界重试，其余失败照常终止。
+
 产物位于 `target\dist\windows\`。按本轮 `SHA256SUMS.txt` 选取文件，忽略目录里未列出的旧包。独立 `gridyard-server.exe` 无须为两台设备的直连启动。需要确保 NSIS 与 MSI 均出包时，运行 `.\scripts\package_windows.ps1 -RequireInstaller`。
 
 ```powershell

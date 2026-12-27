@@ -141,3 +141,26 @@
 **改动文件（3 个，均在 `crates/` 测试层）**：`crates/gridyard-web-portal/tests/common/mod.rs`、`crates/gridyard-web-portal/tests/upload_boundary/mod.rs`、`crates/gridyard-net/tests/trust_mismatch.rs`。
 
 **交总控**：本会话按 `AGENTS.md §3.5` **未 `commit`/`push`**。请经 SSH 在 `platform/windows` 提交并推送，确认 Windows job 第 11 步转绿后，再把 `platform/windows` 合入 `main`（届时 `main` 同时获得 `14dcbc4` 的 dead-code 修复与本三处测试健壮性修复），并同步 `platform/macos`。
+
+## 9. 总控会话续查：Defender 共享违例与 CI 加固（2026-12-27 续）
+
+§8 期间总控会话在同一工作树独立排查 run #33，未拿到日志，转为本地找「只在 runner 上出现」的差异，得到一项与 §8 **互补**的环境性缺陷：
+
+- **现象**：全新链接一批测试程序后立即执行，`cargo test` 在启动某个刚生成的 exe 时报 `could not execute process … (never executed)` / `os error 32`（文件被占用），fail-fast 下整个第 11 步即以 **101** 结束——与 run #33 相同的退出码。本机两次整批重链接后的完整运行**全部命中**：`D/ci/stress-test.log`（`gridyard-net --test transfer_symlink`，第 41/77 个二进制）、`D/ci/shorttemp-test.log`（`gridyard-storage --test single_instance_lock`）；未重链接的运行未命中。§8 记录的 `LNK1104` 是同一机制在链接期的表现。单独重链接一个小二进制 10 次未复现（`D/ci/flake-loop.tsv`），说明需要一批新 exe 同时涌入扫描队列。
+- **归因**：Windows Defender 实时防护对新可执行文件的扫描与 cargo 启动它相撞。托管 Windows runner 上实时防护开启且因篡改防护无法可靠关闭（[superci.dev 对 runner 的分析](https://superci.dev/blog/github-actions-windows-runners)、[actions/runner#4571](https://github.com/actions/runner/issues/4571)），同类报错见 [users.rust-lang.org 实例](https://users.rust-lang.org/t/at-a-specific-crate-the-security-software-detects-malware/100754)。本机未做提权验证（暂停防护需管理员且属安全设置变更），归因依据为签名、复现条件与外部佐证。
+- **排除项**：runner 的 8.3 短名 `TEMP`（`C:\Users\RUNNER~1\…`，本机构造 `RUNNER~1` 路径实跑，除上述竞态外 76/76 通过）；CRLF 检出（`.gitattributes` 已强制 `eol=lf`）；符号链接权限差异（相关测试为 `cfg(unix)`）；`connect_engine` 紧上界（产品侧 3 s 单候选 + 250 ms 交错封顶 ≈ 3.25 s < 4 s，与机器快慢无关）。
+
+**处理（`.github/workflows/ci.yml`、`scripts/ci_cargo_test.sh`、`WINDOWS-START-HERE.md`）**：
+
+- 新增 `scripts/ci_cargo_test.sh` 包装 CI 的两处 `cargo test`：仅当输出同时含 `(never executed)` 与 `(os error 32)`、且**不含** `test result: FAILED` / `panicked at` / `error[E…]` / `linking with` / `LNK…` 时重跑同一命令，最多 3 次、间隔 10 s；非 Windows 一律不重试；其余失败保持原退出码。两处片段均为 ASCII，不受 runner 语言影响。
+- ci.yml 第 11、12 步的 `cargo test` 改经该脚本（参数不变：`--locked --workspace` / `--locked`），输出同时落盘 `target/ci-{root,desktop}-test.log`。
+- 新增 `if: failure()` 步骤「Surface cargo test failures in the job summary」：把失败用例名、panic 与 `error:` 块摘录（上限 150 行）写入 job summary。仓库公开，summary 可匿名阅读，下次再红就不必依赖日志权限定位。
+- `setup_windows.ps1` **未改**：其 `Invoke-GyTool` 为流式 `& cargo @Arguments`，PowerShell 5.1 下截获 stderr 做签名匹配要改动已验证的门禁脚本；本地遇到按 `WINDOWS-START-HERE.md` 新增的一条说明原样重跑。
+
+**本机验证**：
+
+- 包装脚本自测 7/7（假 `cargo` + 空 `sleep`，`D/ci/selftest.sh`）：正常 1 次即过；AV 签名 1 次后重试通过；真实断言失败只跑 1 次；AV 签名连续 3 次后以 101 终止；AV 签名与真实失败并存不重试；假 `uname=Linux` 不重试；`GITHUB_ACTIONS=true` 时输出 `::notice`。
+- 摘要步骤用真实日志验证（`D/ci/summary-test.md`、`summary-test2.md`）：AV 块与早先真实断言失败块均被正确摘录。
+- 按 ci.yml **原样**抽取第 11、12 步（`D/ci/run_ci_step.sh`，以 `bash --noprofile --norc -e -o pipefail` 加工作流 env 执行，工作树含 §8 三处修复）：第 11 步 **exit 0**（fmt、4 组 clippy、`test` 77 个二进制全过、deny、tree 零 GUI），第 12 步 **exit 0**（桌面壳 19/19）。日志 `D/ci/verbatim-step11.out`、`verbatim-step12.out`。
+
+**提交与复核提示**：两个会话共用同一工作树，诊断会话已先把结果以两个提交落在 `platform/windows` 并经 SSH 推送（本机时间 23:22 / 23:24）：`80f7009`（§8 的 3 个测试文件与 §8 文字）、`0716636`（本节的 ci.yml 与 `scripts/ci_cargo_test.sh`，由诊断会话从工作树一并提交；总控会话已核对提交内容与本节描述一致）。本节文字与 `WINDOWS-START-HERE.md` 的说明随后以文档提交补上。其中 **`trust_mismatch.rs` 放宽错误码断言**一项虽保留「断连 + 两侧 tap 零业务帧」的核心断言，仍属测试容忍度调整，请总架构师复核是否需要改为让客户端单侧错配的确定性构造。远端 CI 结果见文首「结论」的后续更新。
