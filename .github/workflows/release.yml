@@ -5,12 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       release_mode:
-        description: "pilot builds without release signing, production requires all signing secrets"
+        description: "pilot build: unsigned/ad-hoc packages and a clearly labeled Draft Release"
         required: true
         type: choice
         options:
           - pilot
-          - production
         default: pilot
   push:
     tags:
@@ -198,8 +197,10 @@ jobs:
           path: target/dist/macos/*
 
   draft-release:
-    name: Create Draft GitHub Release (tags only)
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Create Draft GitHub Release (production tag or pilot)
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_mode == 'pilot')
     permissions:
       contents: write
       id-token: write
@@ -207,9 +208,35 @@ jobs:
     needs: [package-linux, package-windows, package-macos]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7
         with:
           path: artifacts
+      - name: Set Draft Release metadata
+        id: release-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 -I -c 'import json; print(json.load(open("apps/desktop-tauri/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')"
+          if [[ "$RELEASE_MODE" == production ]]; then
+            tag_name="$GITHUB_REF_NAME"
+            release_name="GridYard $tag_name"
+            prerelease="false"
+            notes=''
+          else
+            tag_name="pilot-${version}-run-${GITHUB_RUN_NUMBER}"
+            release_name="GridYard ${version} Pilot #${GITHUB_RUN_NUMBER}"
+            prerelease="true"
+            notes=$'Pilot / unsigned build.\n\nWindows packages are not Authenticode-signed. macOS packages use ad-hoc signing and are not notarized. Windows SmartScreen or macOS Gatekeeper may warn or block installation. Linux packages include SHA256, SBOM, and build provenance, but are not signed APT repository packages. Do not treat this pilot as a formally trusted release.'
+          fi
+          {
+            echo "tag_name=$tag_name"
+            echo "release_name=$release_name"
+            echo "prerelease=$prerelease"
+            echo 'notes<<RELEASE_NOTES'
+            printf '%s\n' "$notes"
+            echo 'RELEASE_NOTES'
+          } >> "$GITHUB_OUTPUT"
       - name: Verify each platform, disambiguate shared names and checksum release assets
         shell: bash
         run: |
@@ -238,7 +265,12 @@ jobs:
       - name: Upload all artifacts to Draft Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.release-meta.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.release-meta.outputs.release_name }}
+          body: ${{ steps.release-meta.outputs.notes }}
           draft: true
+          prerelease: ${{ steps.release-meta.outputs.prerelease }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: release/*

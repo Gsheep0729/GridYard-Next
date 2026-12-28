@@ -166,7 +166,7 @@ dpkg-deb -c target/dist/linux/gridyard-desktop_*.deb | grep -E 'usr/bin/gridyard
 ### 7.1 云端 CI / Release 矩阵（推荐）
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**：`push` 至 `main` 或 `platform/**`、以及面向 `main` 的 PR 自动触发 `ubuntu-24.04` / `windows-latest` / `macos-latest` 三端并行构建、检查与测试（最小权限 `contents: read`）。
-- **[.github/workflows/release.yml](../../.github/workflows/release.yml)**：支持在 GitHub Actions 页面手动 `workflow_dispatch` 试跑，或推送 `v*` 标签自动产三端安装包、`gridyard-server`、`sbom.json` 与 `SHA256SUMS.txt`；`v*` 标签仅创建 **Draft Release**，供负责人核验后发布。
+- **[.github/workflows/release.yml](../../.github/workflows/release.yml)**：支持在 GitHub Actions 页面手动 `workflow_dispatch` 试跑，或推送 `v*` 标签自动产三端安装包、`gridyard-server`、`sbom.json` 与 `SHA256SUMS.txt`；手动 `pilot` 会创建标明 `Pilot / unsigned` 的 Draft Release，`v*` production tag 会创建正式 Draft Release，均由负责人核验后发布。
 
 ### 7.2 切换到 Windows / macOS 实机自建与验包
 
@@ -175,7 +175,7 @@ dpkg-deb -c target/dist/linux/gridyard-desktop_*.deb | grep -E 'usr/bin/gridyard
 
 ### 7.3 发布、签名与 Draft Release
 
-正式发布不需要切换操作系统。GitHub Actions 会在原生 Ubuntu、Windows、macOS runner 上并行构建。手动 `workflow_dispatch` 的 `pilot` 模式用于无凭据试跑；推送严格匹配 metadata 的 `vX.Y.Z` tag 时进入 production，要求 Windows Authenticode 和 macOS Developer ID/notarization Secrets，完成后只创建 Draft Release，人工核验后再 Publish。
+正式发布不需要切换操作系统。GitHub Actions 会在原生 Ubuntu、Windows、macOS runner 上并行构建。个人开发者没有证书时，可以用手动 `workflow_dispatch` 的 `pilot` 模式创建未签名/未公证的 Draft Release；推送严格匹配 metadata 的 `vX.Y.Z` tag 时进入 production，要求 Windows Authenticode 和 macOS Developer ID/notarization Secrets，完成后创建正式 Draft Release，人工核验后再 Publish。
 
 完整的 Secrets 配置、证书准备、公证检查和操作顺序见 [发布签名指南](release-signing.md)。
 

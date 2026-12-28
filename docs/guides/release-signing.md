@@ -8,7 +8,7 @@
 - Windows：便携 ZIP、NSIS/MSI、`gridyard-server.exe`；
 - macOS：arm64 DMG、`gridyard-server`、SBOM、校验清单。
 
-手动 `workflow_dispatch` 默认是 **pilot**，没有签名凭据也可以验证打包流程；它只上传 Actions artifacts。`vX.Y.Z` tag 自动走 **production**，要求正式签名凭据，完成后创建 Draft Release。负责人检查安装包、签名、SBOM 和校验清单后，再在 GitHub 页面点击 Publish。
+手动 `workflow_dispatch` 默认是 **pilot**，没有签名凭据也可以验证打包流程，并自动创建一个明确标注 `Pilot / unsigned` 的 Draft Release。`vX.Y.Z` tag 自动走 **production**，要求正式签名凭据，完成后创建正式 Draft Release。负责人检查安装包、签名、SBOM 和校验清单后，再在 GitHub 页面点击 Publish。
 
 Release workflow 会校验 tag 版本与以下 metadata 一致：
 
@@ -23,8 +23,8 @@ Release workflow 会校验 tag 版本与以下 metadata 一致：
 
 | 模式 | 触发 | 签名要求 | Release 行为 |
 |---|---|---|---|
-| pilot | Actions → Run workflow → `release_mode=pilot` | Windows 不签名；macOS ad-hoc；Linux 无包签名 | 只保留 Actions artifacts |
-| production | 推送严格的 `vX.Y.Z` tag，或手动选择 production | Windows Authenticode；macOS Developer ID + notarization；缺任一 secret 立即失败 | 创建 Draft Release，人工 Publish |
+| pilot | Actions → Run workflow → `release_mode=pilot` | Windows 不签名；macOS ad-hoc；Linux 无包签名 | 创建 `Pilot / unsigned` Draft Release，人工 Publish |
+| production | 推送严格的 `vX.Y.Z` tag | Windows Authenticode；macOS Developer ID + notarization；缺任一 secret 立即失败 | 创建正式 Draft Release，人工 Publish |
 
 pilot 产物只能用于测试。它们不应被标作正式可信安装包。
 
@@ -59,8 +59,8 @@ pilot 产物只能用于测试。它们不应被标作正式可信安装包。
 
 1. 先在 `main` 合入已通过三端 CI 的代码。
 2. 确认四处版本 metadata 相同。
-3. 没有证书时，手动运行 pilot 验证三端打包。
-4. 准备好所有 production Secrets 后，创建与 metadata 一致的 tag，例如：
+3. 没有证书时，打开 Actions → Cross-Platform Release Matrix → Run workflow，选择 `main` 和 `release_mode=pilot`。三端完成后会创建唯一的 `pilot-<version>-run-<number>` Draft Release；检查后可以点击 Publish，下载者会看到未签名/未公证警告。
+4. 准备好所有 production Secrets 后，创建与 metadata 一致的 tag（production 不从手动 workflow 直接发布），例如：
 
    ```bash
    git tag -a v0.1.0 -m "GridYard v0.1.0"
