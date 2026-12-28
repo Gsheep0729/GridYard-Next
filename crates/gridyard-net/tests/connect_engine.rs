@@ -88,7 +88,13 @@ async fn all_unreachable_candidates_fail_well_before_the_eight_second_budget() {
     let started = tokio::time::Instant::now();
     let error = connect(&client, target).await.unwrap_err();
     let elapsed = started.elapsed();
-    assert!(elapsed < Duration::from_secs(2), "failed after {elapsed:?}");
+    // Windows 对已关闭端口的 connect 会重传 SYN，约 1 s 才报拒绝（Unix 立即 RST）；
+    // 紧上界按平台取值，8 s 预算断言不变。
+    let tight_bound_secs = if cfg!(windows) { 4 } else { 2 };
+    assert!(
+        elapsed < Duration::from_secs(tight_bound_secs),
+        "failed after {elapsed:?}"
+    );
     assert!(elapsed < Duration::from_secs(8));
     assert!(!error.detail.is_empty());
 

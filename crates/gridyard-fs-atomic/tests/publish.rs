@@ -164,6 +164,26 @@ fn publish_once_rejects_identical_source_and_destination() {
     assert!(trace.attempts.is_empty());
 }
 
+/// 目录源（信任库修复把占位目录整体隔离）：无文件数据可刷，Windows 不得因无法以写权限
+/// 打开目录而把这条修复路径判成不可恢复。
+#[test]
+fn publish_once_moves_a_directory_source_without_flushing_it() {
+    let root = TempDir::new();
+    let source = root.path().join("trust_pins.json");
+    fs::create_dir_all(source.join("keep")).unwrap();
+    fs::write(source.join("keep/note.txt"), b"user data").unwrap();
+    let destination = root.path().join("trust_pins.json.corrupt.1.0");
+
+    let mut trace = Trace::default();
+    publish_once(&source, &destination, &mut trace).unwrap();
+
+    assert!(!source.exists());
+    assert!(destination.join("keep/note.txt").is_file());
+    assert_bytes(&destination.join("keep/note.txt"), b"user data");
+    assert_eq!(trace.attempts.len(), 1);
+    assert_eq!(trace.attempts[0].os_error, None);
+}
+
 #[test]
 fn unsafe_desired_names_are_rejected_before_touching_the_filesystem() {
     let root = TempDir::new();

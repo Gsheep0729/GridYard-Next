@@ -111,7 +111,7 @@ jobs:
           cargo clippy --locked -p gridyard-fs-atomic --features audit-guard --all-targets -- -D warnings
           cargo clippy --locked -p gridyard-net --features audit-guard --all-targets -- -D warnings
           cargo clippy --locked -p gridyard-web-portal --features test-util --all-targets -- -D warnings
-          cargo test --locked --workspace
+          GY_CI_TEST_LOG=target/ci-root-test.log bash scripts/ci_cargo_test.sh --locked --workspace
           cargo deny --locked check licenses
           cargo tree --locked -e normal --prefix none > target/ci-core-tree.txt
           test -s target/ci-core-tree.txt
@@ -130,7 +130,7 @@ jobs:
           done
           cargo fmt -- --check
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
+          GY_CI_TEST_LOG=../../../target/ci-desktop-test.log bash ../../../scripts/ci_cargo_test.sh --locked
           cargo deny --locked check licenses
 
       - name: Verify single zbus 5.x on Linux desktop shell
@@ -144,3 +144,25 @@ jobs:
           echo "Unique zbus versions: ${ZBUS_VERSIONS}"
           test "$(printf '%s\n' "${ZBUS_VERSIONS}" | grep -c '^zbus v5\.')" -eq 1
           ! printf '%s\n' "${ZBUS_VERSIONS}" | grep -Eq '^zbus v([^5]|5[0-9])'
+
+      - name: Surface cargo test failures in the job summary
+        if: failure()
+        shell: bash
+        run: |
+          for log in target/ci-root-test.log target/ci-desktop-test.log; do
+            [ -s "$log" ] || continue
+            excerpt="$(
+              {
+                sed -n '/^failures:$/,/^test result:/p' "$log"
+                grep -n -A 6 -E '^error: (test failed|failed to run custom build command)' "$log"
+                grep -n -E '^test result: FAILED|^error: [0-9]+ targets? failed' "$log"
+              } || true
+            )"
+            [ -n "$excerpt" ] || continue
+            {
+              echo "### cargo test failure excerpt: \`${log}\`"
+              echo '```'
+              printf '%s\n' "$excerpt" | head -n 150
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done

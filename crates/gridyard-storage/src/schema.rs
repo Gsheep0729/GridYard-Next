@@ -802,15 +802,16 @@ mod tests {
         ));
         assert_eq!(read_user_version(&connection).unwrap(), 1);
         assert!(!connection.table_exists(None, "b").unwrap());
-        // 真实快照失败（库被占用以外的原因：目标是目录）同样归类为 Snapshot。
-        // 被测函数在调用时自行取 `now_ms()`：预建其后一秒内的全部同名目录，避免恰好跨毫秒边界时
-        // 得到另一个名字而偶发失败。
-        let start = now_ms();
-        for ts_ms in start..start + 1000 {
-            let _ = std::fs::create_dir(dir.join(snapshot_file_name(1, ts_ms)));
-        }
+        // 真实快照失败（库被占用以外的原因）同样归类为 Snapshot。
+        // 旧实现预建“未来 1 s 内的全部同名目录”来命中快照目标，但快照名由被测函数内部 `now_ms()`
+        // 决定；在慢文件系统上（如 CI 的 Windows + Defender，每次 mkdir 都要扫描）预建 1000 个
+        // 目录本身可能耗时 >1 s，导致 `now_ms()` 落在窗口之外、快照反而成功而偶发失败。
+        // 改为把快照目录设成一个普通文件：`snapshot()` 的 `VACUUM INTO <file>/<name>` 必然因
+        // “父路径不是目录”而失败，与时钟/耗时无关，确定性触发 Snapshot 归类。
+        let not_a_dir = dir.join("snapshot-target-is-a-file");
+        std::fs::write(&not_a_dir, b"not a directory").unwrap();
         let result = run_migrations(&mut connection, &table, 1, &mut |connection, from| {
-            snapshot(connection, &dir, from).map(|_| ())
+            snapshot(connection, &not_a_dir, from).map(|_| ())
         });
         assert!(matches!(result, Err(MigrationFailure::Snapshot(_))));
         assert_eq!(read_user_version(&connection).unwrap(), 1);

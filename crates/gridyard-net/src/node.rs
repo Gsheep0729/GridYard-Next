@@ -565,6 +565,14 @@ pub(crate) fn bind_listener(config: &NetConfig) -> Result<TcpListener, NetError>
             {
                 continue;
             }
+            // Windows 上反方向同样成立：已绑定的双栈 `[::]:port` 不阻止 `0.0.0.0:port` 绑定，
+            // 而 IPv4 连接会交给更具体的 IPv4 套接字。再按真实绑定口径探测一次双栈占用，
+            // 否则中继监听器会回退到 `0.0.0.0:port` 并接管主监听器的全部 IPv4 流量。
+            if let Err(err) = probe_dual_stack_port(port)
+                && err.kind() == std::io::ErrorKind::AddrInUse
+            {
+                continue;
+            }
         }
         // 无 IPv6 的宿主才使用 IPv4；两个 socket 均为 safe socket2 API。
         for ipv6 in [true, false] {
@@ -598,6 +606,19 @@ pub(crate) fn bind_listener(config: &NetConfig) -> Result<TcpListener, NetError>
         }
     }
     Err(NetError::io("listen_candidates_exhausted"))
+}
+
+/// 与 [`bind_listener`] 真实绑定同口径的双栈 `[::]:port` 占用探测：只绑定不监听，返回即释放。
+/// 无 IPv6 的宿主返回非 `AddrInUse` 的错误，调用方按「未知」放行。
+fn probe_dual_stack_port(port: u16) -> std::io::Result<()> {
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV6,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )?;
+    socket.set_only_v6(false)?;
+    socket.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)).into())?;
+    Ok(())
 }
 
 struct LiveLink {
@@ -2150,6 +2171,40 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// 回归：已绑定的双栈 `[::]:port` 必须视为占用。Windows 上 `0.0.0.0` / `127.0.0.1` 探测可与它共存，
+    /// 否则第二个 `bind_listener`（中继宿主）会回退到 `0.0.0.0:port` 并接管主监听器的 IPv4 流量。
+    #[tokio::test]
+    async fn bind_listener_treats_dual_stack_occupant_as_taken() {
+        let occupant = (|| -> std::io::Result<socket2::Socket> {
+            let socket = socket2::Socket::new(
+                socket2::Domain::IPV6,
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            )?;
+            socket.set_only_v6(false)?;
+            socket.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)).into())?;
+            socket.listen(1)?;
+            Ok(socket)
+        })();
+        // 宿主无 IPv6 时无从构造双栈占用者。
+        let Ok(occupant) = occupant else {
+            return;
+        };
+        let taken = occupant.local_addr().unwrap().as_socket().unwrap().port();
+        let dir = TestDir::new();
+        let mut config = dir.config();
+        config.listen.preferred_port = taken;
+        let listener = bind_listener(&config).unwrap();
+        let bound = listener.local_addr().unwrap().port();
+        assert_ne!(
+            bound, taken,
+            "dual-stack occupant shadowed by an IPv4 fallback"
+        );
+        assert!(
+            bound > taken && bound <= taken.saturating_add(crate::config::LISTEN_FALLBACK_PORTS)
+        );
     }
 
     #[tokio::test]

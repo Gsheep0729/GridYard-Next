@@ -62,7 +62,10 @@ async fn shutdown_command_interrupts_in_progress_manifest_hashing() {
     let source_path = source_dir.0.join("slow-plan.bin");
     let file = std::fs::File::create(&source_path).unwrap();
     // Sparse: the test writes no terabyte of data. Hashing cannot finish before cancellation.
-    file.set_len(1 << 40).unwrap();
+    // Windows 不会自动得到稀疏文件：`set_len` 同步零填充，1 TiB 直接 `ERROR_DISK_FULL`
+    //（exFAT 更无稀疏支持）。改用真实分配的 1 GiB，哈希耗时仍远超下方的 30 ms 窗口。
+    let bytes: u64 = if cfg!(windows) { 1 << 30 } else { 1 << 40 };
+    file.set_len(bytes).unwrap();
     let mut sender = Node::start(1).await;
     let receiver = Node::start(1).await;
     let target = sender.connect(&receiver).await;

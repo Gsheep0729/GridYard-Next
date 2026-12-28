@@ -113,7 +113,10 @@ async fn upload_bytes(
         ))
         .await?;
     stream.write_all(bytes).await?;
-    tokio::time::timeout(Duration::from_secs(10), read_http_reply(&mut stream, true)).await?
+    // 1 MiB 上传在慢的 2 核 Windows runner 上要经历 TLS 解密 + 落盘 + fsync + 无覆盖改名，
+    // Windows Defender 实时扫描会明显拖慢首写；把读取预算从 10 s 放宽到 30 s，避免把慢 IO
+    // 误判为失败（CI 曾报 `Elapsed`）。
+    tokio::time::timeout(Duration::from_secs(30), read_http_reply(&mut stream, true)).await?
 }
 
 async fn upload_without_body(
@@ -175,7 +178,9 @@ fn assert_error(reply: &HttpReply, status: u16, code: &str) -> TestResult {
 }
 
 async fn wait_upload_completed(portal: &mut Portal) -> TestResult<(String, u64, String)> {
-    Ok(tokio::time::timeout(Duration::from_secs(5), async {
+    // 30 s：等待服务端在 fsync + 无覆盖改名之后发出 `UploadCompleted` 事件；慢 runner 上
+    // 落盘/杀毒扫描可能远超原来的 5 s 预算，导致 W9 用例在 CI 上 `Elapsed`。
+    Ok(tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let event = portal
                 .events()
