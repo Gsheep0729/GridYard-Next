@@ -3,6 +3,15 @@ name: Cross-Platform Release Matrix
 
 on:
   workflow_dispatch:
+    inputs:
+      release_mode:
+        description: "pilot builds without release signing, production requires all signing secrets"
+        required: true
+        type: choice
+        options:
+          - pilot
+          - production
+        default: pilot
   push:
     tags:
       - "v*"
@@ -15,10 +24,28 @@ env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
   CARGO_NET_OFFLINE: "false"
+  RELEASE_MODE: ${{ github.event_name == 'push' && 'production' || inputs.release_mode || 'pilot' }}
 
 jobs:
+  validate-release:
+    name: Validate release mode and version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate package metadata and tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_MODE" == production && "$GITHUB_EVENT_NAME" == push ]]; then
+            python3 -I scripts/check_release_version.py --tag "$GITHUB_REF_NAME" --require-tag
+          else
+            python3 -I scripts/check_release_version.py
+          fi
+          echo "Release mode: $RELEASE_MODE"
+
   package-linux:
     name: Package Linux (amd64 .deb + server)
+    needs: validate-release
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -44,6 +71,7 @@ jobs:
         env:
           GY_ONLINE: "1"
         run: |
+          set -euo pipefail
           (cd apps/web-ui && npm ci)
           ZBUS_TREE="$(cargo tree --locked --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml -i zbus)"
           echo "${ZBUS_TREE}"
@@ -52,7 +80,9 @@ jobs:
           ! printf '%s\n' "${ZBUS_VERSIONS}" | grep -Eq '^zbus v([^5]|5[0-9])'
           bash scripts/build_server_release.sh
           bash scripts/package_linux.sh
-          (cd target/dist/linux && sha256sum gridyard-server gridyard-desktop_*.deb sbom.json deb-report.json > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          printf '%s\n' "$RELEASE_MODE" > target/dist/linux/RELEASE_MODE-linux-amd64.txt
+          python3 -I scripts/write_release_manifest.py target/dist/linux
+          (cd target/dist/linux && sha256sum --strict --check SHA256SUMS.txt)
       - uses: actions/upload-artifact@v6
         with:
           name: gridyard-linux-amd64
@@ -61,6 +91,7 @@ jobs:
 
   package-windows:
     name: Package Windows (x64 portable zip + installer + server)
+    needs: validate-release
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -77,6 +108,24 @@ jobs:
       - name: Build Windows artifacts
         shell: pwsh
         run: pwsh -NoProfile -File ./scripts/package_windows.ps1 -RequireInstaller
+      - name: Sign Windows artifacts in production mode
+        if: env.RELEASE_MODE == 'production'
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+          WINDOWS_SIGNING_TIMESTAMP_URL: ${{ secrets.WINDOWS_SIGNING_TIMESTAMP_URL }}
+        run: |
+          pwsh -NoProfile -File ./scripts/sign_windows.ps1 -ArtifactDir target/dist/windows
+      - name: Mark mode and verify Windows manifest
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path target/dist/windows) 'RELEASE_MODE-windows-x64.txt'), "$env:RELEASE_MODE`n")
+          py -3 -I scripts/write_release_manifest.py (Resolve-Path target/dist/windows)
+          $manifest = Join-Path (Resolve-Path target/dist/windows) 'SHA256SUMS.txt'
+          $files = @(Get-ChildItem (Resolve-Path target/dist/windows) -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' })
+          $lines = @(Get-Content $manifest)
+          if ($lines.Count -ne $files.Count) { throw 'Windows release manifest does not cover exactly the output files' }
       - uses: actions/upload-artifact@v6
         with:
           name: gridyard-windows-x64
@@ -84,7 +133,8 @@ jobs:
           path: target/dist/windows/*
 
   package-macos:
-    name: Package macOS (arm64 ad-hoc pilot dmg + server)
+    name: Package macOS (arm64 DMG + server)
+    needs: validate-release
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
@@ -94,8 +144,53 @@ jobs:
           node-version: "22"
       - name: Install packaging tools
         run: npm install -g typescript@5 license-checker-rseidelsohn
-      - name: Build macOS artifacts (ad-hoc, not notarized)
-        run: bash scripts/package_macos.sh --arch arm64
+      - name: Build, sign, and notarize macOS artifacts
+        shell: bash
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          keychain="${RUNNER_TEMP}/gridyard-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          cert_file="${RUNNER_TEMP}/gridyard-signing.p12"
+          cleanup() {
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -f "$cert_file"
+          }
+          trap cleanup EXIT
+
+          if [[ "$RELEASE_MODE" == production ]]; then
+            for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD MACOS_SIGNING_IDENTITY APPLE_API_KEY_ID APPLE_API_ISSUER_ID APPLE_API_KEY_P8_BASE64; do
+              [[ -n "${!name:-}" ]] || { echo "error: missing required production secret $name" >&2; exit 1; }
+            done
+            printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 -D > "$cert_file"
+            security create-keychain -p "$keychain_password" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$keychain_password" "$keychain"
+            security import "$cert_file" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security list-keychains -d user -s "$keychain"
+            security default-keychain -s "$keychain"
+            export CODESIGN_IDENTITY="$MACOS_SIGNING_IDENTITY"
+          fi
+
+          bash scripts/package_macos.sh --arch arm64
+          printf '%s\n' "$RELEASE_MODE" > target/dist/macos/RELEASE_MODE-macos-arm64.txt
+          if [[ "$RELEASE_MODE" == production ]]; then
+            dmg="$(find target/dist/macos -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+            [[ -n "$dmg" ]] || { echo 'error: macOS DMG was not produced' >&2; exit 1; }
+            bash scripts/notarize_macos.sh \
+              --dmg "$dmg" \
+              --key-id "$APPLE_API_KEY_ID" \
+              --issuer-id "$APPLE_API_ISSUER_ID" \
+              --key-p8-base64 "$APPLE_API_KEY_P8_BASE64"
+          fi
+          python3 -I scripts/write_release_manifest.py target/dist/macos
+          (cd target/dist/macos && shasum -a 256 -c SHA256SUMS.txt)
       - uses: actions/upload-artifact@v6
         with:
           name: gridyard-macos-arm64
@@ -107,6 +202,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     needs: [package-linux, package-windows, package-macos]
     runs-on: ubuntu-24.04
     steps:
@@ -121,7 +218,6 @@ jobs:
           for platform in linux-amd64 windows-x64 macos-arm64; do
             dir="artifacts/gridyard-$platform"
             (cd "$dir" && sha256sum --strict --check SHA256SUMS.txt)
-            # Reject stale build outputs that were never part of the verified manifest.
             test "$(wc -l < "$dir/SHA256SUMS.txt")" -eq "$(find "$dir" -maxdepth 1 -type f ! -name SHA256SUMS.txt | wc -l)"
             for file in "$dir"/*; do
               name="$(basename "$file")"
@@ -135,6 +231,10 @@ jobs:
             done
           done
           (cd release && sha256sum -- * > SHA256SUMS.txt && sha256sum --strict --check SHA256SUMS.txt)
+      - name: Attest finalized release assets
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/*
       - name: Upload all artifacts to Draft Release
         uses: softprops/action-gh-release@v2
         with:

@@ -42,7 +42,7 @@ New-Item -ItemType Directory -Path $env:GY_RECEIVE_DIR | Out-Null
 Start-Process -FilePath (Join-Path $run 'gridyard-desktop.exe')
 ```
 
-在同一窗口再次执行最后一行应唤回原窗口。并行启动第二个配置时，将 `GY_APP_DATA_DIR` 和 `GY_RECEIVE_DIR` 分别改为新目录（例如 `profile-b` 和 `received-b`），并为 `GY_LISTEN_PORT`、`GY_DISCO_PORT` 指定两个空闲高端口，避免端口占用干扰测试。用第二个配置再次启动，应只唤回它自己的窗口。互斥量 `Local\GridYard-Next.SingleInstance.<hash16>` 与激活管道按规范目录隔离。仅为本次测试设置的环境变量随终端退出而失效。便携包含 SBOM、双许可与第三方声明。试点包未作发布签名，来源不明或系统阻止时停止并记录提示。
+在同一窗口再次执行最后一行应唤回原窗口。并行启动第二个配置时，将 `GY_APP_DATA_DIR` 和 `GY_RECEIVE_DIR` 分别改为新目录（例如 `profile-b` 和 `received-b`），并为 `GY_LISTEN_PORT`、`GY_DISCO_PORT` 指定两个空闲高端口，避免端口占用干扰测试。用第二个配置再次启动，应只唤回它自己的窗口。互斥量 `Local\GridYard-Next.SingleInstance.<hash16>` 与激活管道按规范目录隔离。仅为本次测试设置的环境变量随终端退出而失效。便携包含 SBOM、双许可与第三方声明。源码本地打包默认是未签名试点包；正式 GitHub Release 会在 Windows runner 用 `scripts/sign_windows.ps1` 对 server、便携包内 exe、NSIS/MSI 做 Authenticode 签名并验证。签名所需的 PFX/密码/时间戳 URL 只配置在 GitHub Actions Secrets，绝不提交仓库。
 
 ## 2. 首轮人工验收
 

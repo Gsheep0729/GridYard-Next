@@ -15,7 +15,7 @@ bash scripts/setup_macos.sh --install-tools
 - 后续直接用 `bash scripts/setup_macos.sh`。依次核验品牌图标、SBOM、前端类型、内嵌门户字节一致、Node 测试、根仓零 GUI、三组 feature、两个 Rust 工作区的格式、clippy、测试与许可、桌面 dialog、notification、opener 三插件。`--skip-package` 只验不打包，`--skip-tests` 不可用作全量验收。环境缺项退出 2，其他错误保留失败步骤与原始非零退出码。
 - 默认按当前终端架构选择 `arm64` 或 `x64`。用 `bash scripts/setup_macos.sh --arch universal` 同时为 Apple Silicon 与 Intel 出包。仅预览时用 `bash scripts/package_macos.sh --arch universal --dry-run`，不会构建。
 
-每轮以 `target/dist/macos/SHA256SUMS.txt` 为准。内含独立服务端 `gridyard-server`、`GridYard_<版本>_<架构>.dmg` 与 `sbom.json` 的校验值。应用包 Resources 中附带 SBOM、双许可及第三方声明。未设置 `CODESIGN_IDENTITY` 时应用与服务端只做 ad-hoc 签名，供本机试点。配置本机可用的 Developer ID Application 身份后会签名并校验，**脚本不公证**。若 Gatekeeper 阻止运行，保留提示并核对来源，不要移除隔离标记。
+每轮以 `target/dist/macos/SHA256SUMS.txt` 为准。内含独立服务端 `gridyard-server`、`GridYard_<版本>_<架构>.dmg` 与 `sbom.json` 的校验值。应用包 Resources 中附带 SBOM、双许可及第三方声明。未设置 `CODESIGN_IDENTITY` 时应用与服务端只做 ad-hoc 签名，供本机试点。配置本机可用的 Developer ID Application 身份后会签名并校验；正式 GitHub Release 还会调用 `scripts/notarize_macos.sh` 完成 notarization、staple 和 Gatekeeper 验证。生产凭据只存在 GitHub Actions Secrets，不要提交 `.p12`、`.p8` 或密码。若 Gatekeeper 阻止 pilot 包，保留提示并核对来源，不要移除隔离标记。
 
 ```bash
 (

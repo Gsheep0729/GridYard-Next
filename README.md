@@ -62,7 +62,7 @@
 | **`T0`** | 双栈直连（TCP + TLS 1.3 RPK + `yamux`，LAN 不压缩） | **已实现** | 核心与压测均已通过 |
 | **`T1`** | `DCUtR` 协同打洞 + `quinn` QUIC 协议栈 | **规划中（`Phase 2`）** | 按 `DEC-017`/`DEC-018` 延后 |
 | **`T2`** | 客户端一键【临时 Peer Relay 宿主】（一次性 HMAC 票据，`zstd` 1 级） | **已实现** | 端点侧执行 `DEC-016` 禁聊 |
-| **`T3`** | 独立 `gridyard-server` 分区目录与盲中继（TCP / 外层 WSS 443） | **服务端 MVP 已实现 / 客户端自动接线待后续** | 服务端已过 220 MiB 零落盘压测；桌面端自动注册与目录建链尚未接线 |
+| **`T3`** | 独立 `gridyard-server` 分区目录与盲中继（TCP / 外层 WSS 443） | **服务端 MVP 与桌面客户端接线已实现** | 服务端与 T3 端到端测试已通过；校园实网参数仍待 P0-A，WSS 客户端路径不在当前 DEC-029 范围 |
 | **`T4` / `R3`** | 有界包速率物理观测与诊断报告 | **已实现** | 停止时诚实汇报已观测事实，不猜填根因 |
 
 ## 快速开始
@@ -125,6 +125,7 @@ GridYard-Next/
 | :--- | :--- |
 | 开发环境搭建与排障 | [docs/guides/dev-setup.md](docs/guides/dev-setup.md) |
 | 构建、SBOM 与跨平台打包 | [docs/guides/build-and-packaging.md](docs/guides/build-and-packaging.md) |
+| 发布、代码签名与 macOS 公证 | [docs/guides/release-signing.md](docs/guides/release-signing.md) |
 | `gridyard-server` 无头部署 | [docs/guides/server-deployment.md](docs/guides/server-deployment.md) |
 | 仓库实时状态仪表盘 | [docs/STATUS.md](docs/STATUS.md) |
 | 决策登记总表（`DEC-001`–`027`） | [docs/decisions/DECISION-REGISTER.md](docs/decisions/DECISION-REGISTER.md) |

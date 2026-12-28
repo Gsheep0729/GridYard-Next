@@ -13,7 +13,13 @@
 | [scripts/build_server_release.sh](../../scripts/build_server_release.sh) | 构建无头 `gridyard-server` release（零警告守卫），输出至 `target/dist/linux/` 并打印大小、`SHA-256`、`ldd` |
 | [scripts/package_linux.sh](../../scripts/package_linux.sh) | 一键串联前端检查 → 图标检查 → SBOM 与许可校验 → Tauri release（零警告）→ `.deb` 组装与自检 |
 | [scripts/package_windows.ps1](../../scripts/package_windows.ps1) | Windows 原生打包（PowerShell 5.1/7+）：产出 `gridyard-server.exe`、便携 `.zip` 与可选 NSIS/MSI（附合规声明与 `SHA256SUMS.txt`） |
-| [scripts/package_macos.sh](../../scripts/package_macos.sh) | macOS 原生打包（bash 3.2+，`--arch arm64|x64|universal`）：产出 `gridyard-server`、未签名试跑或签名 `.dmg`（附合规声明与 `SHA256SUMS.txt`） |
+| [scripts/package_macos.sh](../../scripts/package_macos.sh) | macOS 原生打包（bash 3.2+，`--arch arm64|x64|universal`）：产出 `gridyard-server`、ad-hoc 试跑或 Developer ID 签名 `.dmg`（附合规声明与 `SHA256SUMS.txt`） |
+| [scripts/check_release_version.py](../../scripts/check_release_version.py) | 校验 `vX.Y.Z` tag 与 Tauri/Cargo/Web metadata 版本一致 |
+| [scripts/sign_windows.ps1](../../scripts/sign_windows.ps1) | 使用临时 PFX 对 Windows exe/MSI/便携包内 exe 做 Authenticode 签名并验证 |
+| [scripts/notarize_macos.sh](../../scripts/notarize_macos.sh) | 使用 App Store Connect API key 提交、staple 和验证 macOS DMG |
+| [scripts/write_release_manifest.py](../../scripts/write_release_manifest.py) | 对签名完成后的最终 release 目录重新生成确定性 SHA256SUMS |
+| [.github/workflows/release.yml](../../.github/workflows/release.yml) | `pilot` 手动试跑或 `vX.Y.Z` production tag：三端原生并行打包、签名/公证、provenance、Draft Release |
+| [发布签名指南](release-signing.md) | GitHub Secrets、证书、公证和 Draft Release 操作流程 |
 | [apps/desktop-tauri/scripts/build_deb.py](../../apps/desktop-tauri/scripts/build_deb.py) | 底层 `.deb` 组装器与解压审计器（强制要求 `--sbom`，校验 `ldd`、图标尺寸/权限、合规文档哈希/权限） |
 
 ---
@@ -166,5 +172,11 @@ dpkg-deb -c target/dist/linux/gridyard-desktop_*.deb | grep -E 'usr/bin/gridyard
 
 - **Windows 实机**：仓库已提供独立分支 `platform/windows`（内含 `scripts/setup_windows.ps1` 与 `WINDOWS-START-HERE.md`），切换后执行 `pwsh ./scripts/package_windows.ps1`（支持 `-DryRun`、`-SkipTests`、`-SkipInstaller`），并按 [field-kit](../phase0/field-kit/README.md) 完成 `P0-B2` 实测。未设代码签名证书时产出未签名试跑包。
 - **macOS 实机**：仓库已提供独立分支 `platform/macos`（内含 `scripts/setup_macos.sh` 与 `MACOS-START-HERE.md`），切换后执行 `bash ./scripts/package_macos.sh --arch arm64`（可选 `x64` / `universal`、`--dry-run`、`--skip-tests`），并按 [field-kit](../phase0/field-kit/README.md) 完成 `P0-B3` 实测。未设 `CODESIGN_IDENTITY` 时默认做 ad-hoc 签名并明确提示「仅限本地试跑」。
+
+### 7.3 发布、签名与 Draft Release
+
+正式发布不需要切换操作系统。GitHub Actions 会在原生 Ubuntu、Windows、macOS runner 上并行构建。手动 `workflow_dispatch` 的 `pilot` 模式用于无凭据试跑；推送严格匹配 metadata 的 `vX.Y.Z` tag 时进入 production，要求 Windows Authenticode 和 macOS Developer ID/notarization Secrets，完成后只创建 Draft Release，人工核验后再 Publish。
+
+完整的 Secrets 配置、证书准备、公证检查和操作顺序见 [发布签名指南](release-signing.md)。
 
 相关阅读：[开发环境搭建](dev-setup.md) · [服务端部署](server-deployment.md) · [第三方许可声明](../../THIRD_PARTY_NOTICES.md)
