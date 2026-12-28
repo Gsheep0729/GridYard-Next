@@ -165,7 +165,12 @@ pub(crate) fn reserved_file_name_reason(name: &str) -> Option<&'static str> {
 ///
 /// `FlushFileBuffers` 要求句柄具有写访问权，故以读写方式打开；杀毒软件短暂占用导致的
 /// `ERROR_SHARING_VIOLATION` 按同一有界退避重试，其余错误原样返回（此时尚无副作用）。
+/// 目录源（信任库修复把占位目录整体隔离）无文件数据可刷，且目录不能以写权限打开：
+/// 与 [`sync_directory`] 同为有记录的空操作。
 pub(crate) fn sync_file_before_publish(source: &Path) -> io::Result<()> {
+    if std::fs::symlink_metadata(source).map(|meta| meta.is_dir())? {
+        return Ok(());
+    }
     let file = open_for_flush_with_retry(source)?;
     file.sync_all()
 }

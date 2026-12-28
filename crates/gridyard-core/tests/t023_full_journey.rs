@@ -829,7 +829,7 @@ async fn b11_b4_b18_b16_full_journey_preserves_disk_and_delivery_state() {
         })
         .await
         .expect("bad rel session");
-        h.upsert_transfer_item(TransferItem {
+        let bad_rel_item = TransferItem {
             session_id: sid_bad_rel.clone(),
             file_index: 0,
             rel_path: r"..\recv2\secret.txt".to_owned(),
@@ -838,9 +838,18 @@ async fn b11_b4_b18_b16_full_journey_preserves_disk_and_delivery_state() {
             blake3_root: None,
             item_state: ItemState::Saved,
             error_code: None,
-        })
-        .await
-        .expect("bad rel item");
+        };
+        // Unix 上 `..\recv2\secret.txt` 是一个普通文件名，可入库，留待 resolve 阶段按协议拒绝；
+        // Windows 的 `Path::components` 以 `\` 为分隔符，存储层在写入时就拒绝（更严格、正确）。
+        #[cfg(unix)]
+        h.upsert_transfer_item(bad_rel_item)
+            .await
+            .expect("bad rel item");
+        #[cfg(windows)]
+        assert!(matches!(
+            h.upsert_transfer_item(bad_rel_item).await,
+            Err(gridyard_storage::StorageError::InvalidArgument { field: "rel_path" })
+        ));
 
         h.insert_session(TransferSession {
             session_id: sid_escape.clone(),
@@ -1048,6 +1057,8 @@ async fn b11_b4_b18_b16_full_journey_preserves_disk_and_delivery_state() {
             .code,
         ErrorCode::UnsafePath
     );
+    // Windows 上该 rel_path 在写入时即被存储层拒绝（见上文），无从入库，故仅 Unix 断言 resolve 阶段。
+    #[cfg(unix)]
     assert_eq!(
         core.resolve_saved_item_path(&sid_bad_rel, 0)
             .await
